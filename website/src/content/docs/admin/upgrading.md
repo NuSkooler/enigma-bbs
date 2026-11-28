@@ -71,6 +71,10 @@ Upgrade side by side instead:
 Keep the old directory until you are happy with the new one. If you set paths in `config.hjson` that point outside the install, those need no copying. If you changed paths to point *inside* the old install, update them.
 
 ## Upgrading Docker
+:::caution
+`userdata/`, `drop/` and `www/` are **not** volumes. Anything in them is lost when you recreate the container in step 2 below, unless you mounted them yourself. See [Docker](../installation/docker.md#volumes).
+:::
+
 1. Stop the container, back up your volumes, and read the [Upgrade Notes](upgrade-notes.md). See [Backing Up Your System](administration.md#backing-up-your-system).
 2. Pull the image tag you run and recreate the container. See [Docker](../installation/docker.md) for the tags.
 3. Get the new release's stock files, so you can merge them in. The `art/`, `config/` and `mods/` volumes are filled from the image only the first time you start, when `config/config.hjson` does not exist yet. After that, your volumes keep the stock art, theme files, mods and `config/achievements.hjson` of the release you started with. The new release's copies are in the image, where the running container does not use them. Copy them out without starting it:
@@ -84,10 +88,6 @@ Keep the old directory until you are happy with the new one. If you set paths in
 
     `enigma-stock-X.Y.Z` now holds the stock `art/`, `config/` and `mods/`, plus the `misc/` templates.
 4. Merge the new files into your volumes as described in [Configuration File Updates](#configuration-file-updates) below, then restart the container.
-
-:::caution
-`userdata/`, `drop/` and `www/` are **not** volumes. Anything in them is lost when the container is recreated, unless you mounted them yourself. See [Docker](../installation/docker.md#volumes).
-:::
 
 ## Configuration File Updates
 After an upgrade, **it is possible that your system is missing new features exposed in the default theme/menu layout**. To check this, you can look at the template menu files in `misc/menu_templates`, and `config_template.in.hjson` as well as the default `luciano_blocktronics/theme.hjson` files for changes/additions.
