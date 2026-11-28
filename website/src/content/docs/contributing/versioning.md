@@ -166,8 +166,10 @@ For maintainers, in short:
    `package-lock.json`, and turns the `## Unreleased` sections of `WHATSNEW.md`
    and `UPGRADE.md` into the new version with its date.
 2. Once it is merged, the merge commit is tagged `vX.Y.Z` and the tag is pushed.
-3. The release workflow builds the archives, checksums and Docker images and
-   creates a draft GitHub release with the notes from `WHATSNEW.md`.
+3. The release workflow builds the archives and checksums and creates a draft
+   GitHub release with the notes from `WHATSNEW.md`. A separate Docker workflow
+   runs on the same tag and publishes the Docker images (`:X.Y.Z`, `:X.Y`, and
+   `:latest` for the highest plain release) straight away, not as a draft.
 4. After a fresh install and an upgrade from the previous release have been
    checked, the draft is published.
 
