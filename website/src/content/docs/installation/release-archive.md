@@ -33,6 +33,13 @@ gh attestation verify enigma-bbs-0.7.0.tar.gz \
 
 Use the version you downloaded in place of `0.7.0`, and the `.zip` name if you downloaded that.
 
+On Windows, use PowerShell. Print the archive's hash and compare it by eye with its line in `SHA256SUMS`:
+
+```powershell
+Get-FileHash enigma-bbs-0.7.0.tar.gz -Algorithm SHA256
+Select-String enigma-bbs-0.7.0.tar.gz SHA256SUMS
+```
+
 ## Install
 ```bash
 tar xzf enigma-bbs-0.7.0.tar.gz    # or: unzip enigma-bbs-0.7.0.zip
@@ -40,6 +47,8 @@ cd enigma-bbs-0.7.0
 npm ci              # or: npm ci --omit=dev, to leave out the development tools
 ./oputil.js config new
 ```
+
+On Windows, `tar -xzf` is built in (Windows 10 and later), or use `Expand-Archive` on the `.zip`. Run the last step as `node .\oputil.js config new`. See [Windows](windows.md) for the build tools the native modules need.
 
 `npm ci` installs exactly the packages the release was tested with. `./oputil.js config new` walks you through creating your configuration, as in a [manual installation](manual.md#config-files). Then read [External Binaries](../configuration/external-binaries.md), and [test your installation](testing.md).
 
