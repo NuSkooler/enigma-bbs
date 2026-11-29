@@ -76,4 +76,70 @@ describe('Version strings in interop formats', function () {
             assert.ok(!/\s/.test(clean), clean);
         });
     });
+
+    describe('SSH identification string (RFC 4253 section 4.2)', function () {
+        const { getSSHSoftwareVersion } = require('../core/misc_util.js');
+
+        //  softwareversion: printable US-ASCII, no whitespace, no minus sign
+        const SoftwareVersion = /^[\x21-\x2c\x2e-\x7e]+$/;
+
+        it('is ENiGMA_BBS_<release version>, with no hyphen or describe suffix', function () {
+            const ident = getSSHSoftwareVersion();
+            assert.ok(SoftwareVersion.test(ident), ident);
+            assert.equal(ident, `ENiGMA_BBS_${releaseVersion.replace(/-/g, '_')}`);
+            assert.ok(!DescribeSuffix.test(ident), ident);
+        });
+
+        it('turns a hyphen or other disallowed character into an underscore', function () {
+            assert.equal(getSSHSoftwareVersion('0.7.0'), 'ENiGMA_BBS_0.7.0');
+            assert.equal(getSSHSoftwareVersion('0.7.0-rc.1'), 'ENiGMA_BBS_0.7.0_rc.1');
+            assert.equal(getSSHSoftwareVersion('0.6.3-beta'), 'ENiGMA_BBS_0.6.3_beta');
+            assert.equal(getSSHSoftwareVersion('1.0 x½'), 'ENiGMA_BBS_1.0_x_');
+        });
+
+        it('the server sends SSH-2.0-ENiGMA_BBS_<version> on the wire', function (done) {
+            const net = require('net');
+            const { Server, utils } = require('ssh2');
+            const hostKey = utils.generateKeyPairSync('ed25519').private;
+            const server = new Server({
+                hostKeys: [hostKey],
+                ident: getSSHSoftwareVersion(),
+            });
+
+            server.listen(0, '127.0.0.1', () => {
+                const sock = net.connect(server.address().port, '127.0.0.1');
+                let buf = '';
+                const finish = err => {
+                    sock.destroy();
+                    server.close();
+                    done(err);
+                };
+                sock.on('error', finish);
+                sock.on('data', d => {
+                    buf += d.toString('latin1');
+                    const eol = buf.indexOf('\r\n');
+                    if (-1 === eol) {
+                        return;
+                    }
+                    const line = buf.slice(0, eol);
+                    try {
+                        assert.equal(line, `SSH-2.0-${getSSHSoftwareVersion()}`);
+                        //  255 characters at most, including the CR LF
+                        assert.ok(line.length + 2 <= 255, line);
+                        const [proto, protoVersion, ...rest] = line.split('-');
+                        assert.equal(proto, 'SSH');
+                        assert.equal(protoVersion, '2.0');
+                        assert.equal(
+                            rest.length,
+                            1,
+                            `hyphen in softwareversion: ${line}`
+                        );
+                    } catch (e) {
+                        return finish(e);
+                    }
+                    finish();
+                });
+            });
+        });
+    });
 });

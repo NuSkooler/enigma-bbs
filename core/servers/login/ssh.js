@@ -7,7 +7,7 @@ const baseClient = require('../../client.js');
 const Log = require('../../logger.js').log;
 const LoginServerModule = require('../../login_server_module.js');
 const { userLogin, checkSSHPubKey } = require('../../user_login.js');
-const enigVersion = require('../../version.js').getReleaseVersion();
+const { getSSHSoftwareVersion } = require('../../misc_util.js');
 const theme = require('../../theme.js');
 const stringFormat = require('../../string_format.js');
 const { Errors, ErrorReasons } = require('../../enig_error.js');
@@ -989,7 +989,8 @@ exports.getModule = class SSHServerModule extends LoginServerModule {
                     passphrase: config.loginServers.ssh.privateKeyPass,
                 },
             ],
-            ident: 'enigma-bbs-' + enigVersion + '-srv',
+            //  SSH-2.0-ENiGMA_BBS_<version>: RFC 4253 allows no hyphens here (#1193)
+            ident: getSSHSoftwareVersion(),
 
             //  Note that sending 'banner' breaks at least EtherTerm!
 
