@@ -24,6 +24,8 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
 _Notes for changes merged since the last release. They apply when you upgrade to the next release, or now if you track `master`._
 
+* **The SSH identification string changed** ([#1193](https://github.com/NuSkooler/enigma-bbs/issues/1193)), from `SSH-2.0-enigma-bbs-<version>-srv` to `SSH-2.0-ENiGMA_BBS_<version>`, so that strict clients such as SyncTERM can connect. Nothing to do unless something of yours matches the old string, such as a fail2ban filter, a monitoring check or a firewall rule: update it to the new one. A pre-release reads `SSH-2.0-ENiGMA_BBS_0.7.0_rc.1`.
+
 * **Docker: `:latest` becomes the latest release, and `master` moves to `:edge`** ([#1197](https://github.com/NuSkooler/enigma-bbs/issues/1197)). Until now every push to `master` was published as `enigmabbs/enigma-bbs:latest`, the only tag.
 
   **What changes by itself:** once 0.7.0 is released, `:latest` is the highest release and changes only when there is a new one; `master` is published as `:edge`. Each release is also published as `:X.Y.Z` (e.g. `:0.7.0`), which never changes, and `:X.Y` (e.g. `:0.7`), which follows that line's patch releases. A release candidate is published only as `:X.Y.Z-rc.N`. Until 0.7.0 is released, `:latest` still follows `master`, and `:edge` already does.
