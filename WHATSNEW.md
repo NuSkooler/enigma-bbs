@@ -5,7 +5,7 @@ This document attempts to track **major** changes and additions in ENiGMA½. For
 
 _Merged since the last release: on `master` now, and in the next release._
 
-* **SyncTERM and other strict SSH clients can connect** ([#1193](https://github.com/NuSkooler/enigma-bbs/issues/1193)). The SSH server identified itself as `SSH-2.0-enigma-bbs-0.6.3-beta-srv`. RFC 4253 allows no hyphens after `SSH-2.0-`, and clients that follow it, such as SyncTERM (DeuceSSH), dropped the connection during the handshake. It is now `SSH-2.0-ENiGMA_BBS_<version>`, e.g. `SSH-2.0-ENiGMA_BBS_0.7.0`, with any hyphen in the version written as an underscore. The legacy key exchanges and ciphers older clients need are unchanged.
+* **SyncTERM and other strict SSH clients can connect** ([#1193](https://github.com/NuSkooler/enigma-bbs/issues/1193)). The SSH server identified itself as `SSH-2.0-enigma-bbs-0.6.3-beta-srv`. RFC 4253 allows no hyphens after `SSH-2.0-`, and clients that follow it, such as SyncTERM (DeuceSSH), dropped the connection during the handshake. It is now `SSH-2.0-ENiGMA_BBS_<version>`, e.g. `SSH-2.0-ENiGMA_BBS_0.7.0`, with any hyphen (or other character the RFC disallows) in the version written as an underscore. The legacy key exchanges and ciphers older clients need are unchanged.
 
 * **The Docker image ships sexyz 3.7** ([#896](https://github.com/NuSkooler/enigma-bbs/pull/896)), rebuilt from Synchronet `4f87bfacac` for amd64, arm64 and armv7 (was 3.6).
 

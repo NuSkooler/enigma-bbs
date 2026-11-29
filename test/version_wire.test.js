@@ -97,6 +97,14 @@ describe('Version strings in interop formats', function () {
             assert.equal(getSSHSoftwareVersion('1.0 x½'), 'ENiGMA_BBS_1.0_x_');
         });
 
+        it('the SSH login server uses it as its ident', function () {
+            const src = fs.readFileSync(
+                paths.join(Root, 'core/servers/login/ssh.js'),
+                'utf8'
+            );
+            assert.ok(/\bident:\s*getSSHSoftwareVersion\(\)/.test(src), 'ssh.js ident');
+        });
+
         it('the server sends SSH-2.0-ENiGMA_BBS_<version> on the wire', function (done) {
             const net = require('net');
             const { Server, utils } = require('ssh2');
@@ -109,7 +117,12 @@ describe('Version strings in interop formats', function () {
             server.listen(0, '127.0.0.1', () => {
                 const sock = net.connect(server.address().port, '127.0.0.1');
                 let buf = '';
+                let finished = false;
                 const finish = err => {
+                    if (finished) {
+                        return;
+                    }
+                    finished = true;
                     sock.destroy();
                     server.close();
                     done(err);
