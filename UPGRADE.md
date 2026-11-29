@@ -23,6 +23,8 @@ Refer to [Upgrading](https://enigma-bbs.github.io/admin/upgrading/) for the step
 
 _Notes for changes merged since the last release. They apply when you upgrade to the next release, or now if you track `master`._
 
+* **The default `users.usernamePattern` rejects a leading dash.** It is now `^(?!-)[A-Za-z0-9~!@#$%^&*()\\-\\_+ .]+$`, so a new user name cannot start with `-`. Existing accounts are unaffected and keep working, including any that already start with a dash. A board that sets its own `users.usernamePattern` keeps it; add `(?!-)` after the `^` if you want the same rule.
+
 ## 0.6.3-beta to 0.7.0 (2026-12-04)
 
 * **Sysops with their own archivers: end option parsing with `--` in `extract` args.** ENiGMA½ now refuses to pass an archiver a member name that starts with `-` or `@`, and the default `7Zip`, `Arj`, `Rar` and `TarGz` extract arguments put `--` before the archive path or file list.

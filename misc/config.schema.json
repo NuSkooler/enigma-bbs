@@ -157,9 +157,9 @@
                     "default": 16
                 },
                 "usernamePattern": {
-                    "description": "Regular expression, as a string, that a new user name must match.",
+                    "description": "Regular expression, as a string, that a new user name must match. The default rejects a name that starts with a dash.",
                     "type": "string",
-                    "default": "^[A-Za-z0-9~!@#$%^&*()\\-\\_+ .]+$"
+                    "default": "^(?!-)[A-Za-z0-9~!@#$%^&*()\\-\\_+ .]+$"
                 },
                 "passwordMin": {
                     "type": "number",
