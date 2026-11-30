@@ -914,13 +914,14 @@ describe('docker/bin/docker-entrypoint.sh', () => {
         }
     });
 
-    it('copies stock files without ownership, which a chown-refusing mount fails (#1221)', () => {
+    it('copies stock files without ownership, which a chown-refusing mount refuses (#1221)', () => {
         //  cp -p on root_squash NFS or CIFS copies the file, then exits
         //  non-zero, and the copy is reported as failed
         const copies = lines.filter(
-            l => /\bcp\b/.test(l) && /\$src|BBS_STAGING_PATH\/www/.test(l)
+            l => /\bcp\b/.test(l) && /\$src|BBS_STAGING_PATH\/(www|\$VOLUME)/.test(l)
         );
-        assert.equal(copies.length, 2);
+        //  www seeding, copy-missing, and the first-run seeding of art/config/mods
+        assert.equal(copies.length, 3);
         for (const l of copies) {
             assert.match(l, /--preserve=mode,timestamps/);
             assert.doesNotMatch(l, /\bcp\s+(-\w*p|.*\s-\w*p\b)/);
