@@ -9,6 +9,7 @@
 
 const { strict: assert } = require('assert');
 const crypto = require('crypto');
+const { performance } = require('perf_hooks');
 const Database = require('better-sqlite3');
 const _ = require('lodash');
 
@@ -155,6 +156,7 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
         LoginLimiter.withHashSlot = realWithHashSlot;
         User.getUserIdAndName = realGetUserIdAndName;
         LoginLimiter._setTimer(null);
+        LoginLimiter._setClock(null);
         LoginLimiter._setSlots();
         LoginLimiter._reset();
     });
@@ -411,15 +413,51 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
             };
         }
 
+        //
+        //  Fill the gate (one running, the first tier full) with derivations
+        //  from |address| itself, within its budget: an arrival from it then
+        //  has the most queued, and is the one turned away. Logins from it
+        //  stay within budget until release().
+        //
+        async function floodFrom(address) {
+            const saved = config.users.failedLogin.perAddress;
+            config.users.failedLogin.perAddress = 1000;
+            //  a still clock: such a budget refills fast, which would blur
+            //  the token counts compared below
+            const stillAt = performance.now();
+            LoginLimiter._setClock(() => stillAt);
+            const releases = [];
+            for (let i = 0; i < 1 + LoginLimiter.MaxQueued; ++i) {
+                await new Promise(resolve =>
+                    LoginLimiter.beforeCheck(address, {}, (err, attempt) => {
+                        realWithHashSlot(
+                            done => releases.push(done),
+                            () => {}
+                        );
+                        attempt.finish();
+                        resolve();
+                    })
+                );
+            }
+            return () => {
+                for (let i = 0; i < releases.length; ++i) {
+                    releases[i](null, Buffer.alloc(1));
+                }
+                config.users.failedLogin.perAddress = saved;
+                LoginLimiter._setClock(null);
+            };
+        }
+
         it('Busy: a normal failure, not counted toward the account lock', async () => {
             LoginLimiter._setSlots(1);
-            const release = hold(1 + LoginLimiter.MaxQueued);
-            const { username, userId } = addUser();
             const remoteAddress = '203.0.113.18';
+            const release = await floodFrom(remoteAddress);
+            const before = tokensOf(remoteAddress);
+            const { username, userId } = addUser();
             const { err } = await login(username, RightPass, { remoteAddress });
             assert.equal(err.code, Errors.Busy().code);
             assert.equal(failedCount(userId), 0);
-            assert.equal(tokensOf(remoteAddress), 'full', 'its token back');
+            assert.equal(tokensOf(remoteAddress), before, 'its token back');
             release();
             assert.equal(LoginLimiter._state().running, 0);
         });
@@ -491,17 +529,18 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
                 it('a full queue answers Busy for both, token back for both', async () => {
                     const { username, userId } = addUser();
                     LoginLimiter._setSlots(1);
-                    const release = hold(1 + LoginLimiter.MaxQueued);
-                    const real = await attemptAs(username, {
-                        remoteAddress: '203.0.113.30',
-                    });
+                    const address = '203.0.113.30';
+                    const release = await floodFrom(address);
+                    const before = tokensOf(address);
+                    const real = await attemptAs(username, { remoteAddress: address });
+                    const afterReal = tokensOf(address);
                     const unknown = await attemptAs('no-such-user', {
-                        remoteAddress: '203.0.113.31',
+                        remoteAddress: address,
                     });
                     assert.equal(real.err.code, Errors.Busy().code);
                     assert.equal(unknown.err.code, Errors.Busy().code);
-                    assert.equal(tokensOf('203.0.113.30'), 'full');
-                    assert.equal(tokensOf('203.0.113.31'), 'full');
+                    assert.equal(afterReal, before, 'real: token back');
+                    assert.equal(tokensOf(address), before, 'unknown: token back');
                     assert.equal(failedCount(userId), 0);
                     release();
                 });
@@ -558,21 +597,23 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
         it('without a stand-in, an unknown name never reaches the gate (#1179)', async () => {
             const { username } = addUser();
             LoginLimiter._setSlots(1);
-            const release = hold(1 + LoginLimiter.MaxQueued);
-            const real = await login(username, 'wrong-pass', {
-                remoteAddress: '203.0.113.36',
-            });
+            const address = '203.0.113.36';
+            const release = await floodFrom(address);
+            const before = tokensOf(address);
+            const real = await login(username, 'wrong-pass', { remoteAddress: address });
+            const afterReal = tokensOf(address);
             const unknown = await login('no-such-user', 'wrong-pass', {
-                remoteAddress: '203.0.113.37',
+                remoteAddress: address,
             });
+            const afterUnknown = tokensOf(address);
             release();
             //  the real name is turned away by the gate, token back; the
             //  unknown one is answered at once, as before this limiter,
             //  and its token is spent
             assert.equal(real.err.code, Errors.Busy().code);
-            assert.equal(tokensOf('203.0.113.36'), 'full');
+            assert.equal(afterReal, before);
             assert.equal(unknown.err.code, ErrorCodes.DoesNotExist);
-            assert.equal(tokensOf('203.0.113.37'), 1);
+            assert.equal(afterUnknown, before - 1);
         });
 
         it('corrupt stored hash params: an error, and the slot is given back', async () => {

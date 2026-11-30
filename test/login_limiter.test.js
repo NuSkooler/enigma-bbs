@@ -887,6 +887,64 @@ describe('login limiter (#1224)', function () {
             await drain(releases);
         });
 
+        it('serves derivations of no address every other pick, next to many addresses', async () => {
+            LoginLimiter._setSlots(1);
+            const log = [];
+            const releases = [];
+            const attempts = [];
+            held(log, 'running', releases)();
+            for (let a = 0; a < 100; ++a) {
+                LoginLimiter.beforeCheck(
+                    `198.51.${a >> 8}.${a & 255}`,
+                    {},
+                    (err, attempt) => {
+                        attempts.push(attempt);
+                        held(log, `keyed${a}`, releases)();
+                    }
+                );
+            }
+            await tick();
+            await tick();
+            for (let i = 0; i < 10; ++i) {
+                held(log, `signup${i}`, releases)(); //  or a proxied login
+            }
+            for (let i = 0; i < 20; ++i) {
+                releases.shift()(null, Buffer.alloc(1));
+                await tick();
+            }
+            const signupsStarted = log.filter(l => /^start signup/.test(l)).length;
+            assert.ok(signupsStarted >= 9, `${signupsStarted} of 10 served in 20 picks`);
+            attempts.forEach(a => a.finish());
+            await drain(releases);
+        });
+
+        it('a flood of no-address derivations can not keep out an address', async () => {
+            LoginLimiter._setSlots(1);
+            const log = [];
+            const releases = [];
+            held(log, 'running', releases)();
+            for (let i = 0; i < LoginLimiter.MaxQueued; ++i) {
+                held(log, `shared${i}`, releases)(); //  a flood through a shared address
+            }
+            let attempt;
+            LoginLimiter.beforeCheck('192.0.2.77', {}, (err, a) => {
+                attempt = a;
+                held(log, 'clean', releases)();
+            });
+            for (let i = 0; i < 3; ++i) {
+                await tick();
+            }
+            assert.ok(!log.includes('busy clean'), 'admitted');
+            assert.deepEqual(
+                log.filter(l => l.startsWith('busy')),
+                [`busy shared${LoginLimiter.MaxQueued - 1}`],
+                'the newest shared one gave way'
+            );
+            attempt.finish();
+            await drain(releases);
+            assert.ok(log.includes('done clean'));
+        });
+
         it('drops gone callers from a full queue before answering Busy', async () => {
             LoginLimiter._setSlots(1);
             const log = [];

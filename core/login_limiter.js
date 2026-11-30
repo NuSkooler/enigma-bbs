@@ -595,30 +595,49 @@ const NoAddressKey = Symbol('no address');
 
 //
 //  The first tier: a queue per address key, served in turn (round robin),
-//  so many addresses within their budget can not crowd another out.
+//  so many addresses within their budget can not crowd another out. The
+//  derivations of no address (signups, password changes, logins through a
+//  shared address: perhaps a whole proxied board) are served on every other
+//  pick while they have any, not once a round.
 //
 class FairQueue {
     constructor() {
         this.byKey = new Map(); //  insertion order is the turn order
+        this.noAddress = [];
         this.length = 0;
+        this.lastWasNoAddress = false;
     }
 
     push(job) {
-        let queue = this.byKey.get(job.key);
-        if (!queue) {
-            queue = [];
-            this.byKey.set(job.key, queue);
+        if (NoAddressKey === job.key) {
+            this.noAddress.push(job);
+        } else {
+            let queue = this.byKey.get(job.key);
+            if (!queue) {
+                queue = [];
+                this.byKey.set(job.key, queue);
+            }
+            queue.push(job);
         }
-        queue.push(job);
         this.length += 1;
     }
 
-    //  the next key's oldest; that key then goes to the back of the turn
+    //  no address every other pick; else the next key's oldest, that key
+    //  then going to the back of the turn
     shift() {
+        if (
+            this.noAddress.length > 0 &&
+            (!this.lastWasNoAddress || 0 === this.byKey.size)
+        ) {
+            this.lastWasNoAddress = true;
+            this.length -= 1;
+            return this.noAddress.shift();
+        }
         const first = this.byKey.entries().next();
         if (first.done) {
             return undefined;
         }
+        this.lastWasNoAddress = false;
         const [key, queue] = first.value;
         const job = queue.shift();
         this.byKey.delete(key);
@@ -630,6 +649,9 @@ class FairQueue {
     }
 
     countOf(key) {
+        if (NoAddressKey === key) {
+            return this.noAddress.length;
+        }
         const queue = this.byKey.get(key);
         return queue ? queue.length : 0;
     }
@@ -639,7 +661,7 @@ class FairQueue {
         let largest = null;
         let most = 0;
         for (const [key, queue] of this.byKey) {
-            if (NoAddressKey !== key && queue.length > most) {
+            if (queue.length > most) {
                 largest = key;
                 most = queue.length;
             }
@@ -648,37 +670,44 @@ class FairQueue {
     }
 
     popNewest(key) {
+        this.length -= 1;
+        if (NoAddressKey === key) {
+            return this.noAddress.pop();
+        }
         const queue = this.byKey.get(key);
         const job = queue.pop();
         if (0 === queue.length) {
             this.byKey.delete(key);
         }
-        this.length -= 1;
         return job;
     }
 
     //  remove (and return) the jobs |pred| is true for
     removeWhere(pred) {
         const removed = [];
+        const keep = queue => queue.filter(job => !pred(job) || !removed.push(job));
         for (const [key, queue] of this.byKey) {
-            const kept = queue.filter(job => !pred(job) || !removed.push(job));
+            const kept = keep(queue);
             if (0 === kept.length) {
                 this.byKey.delete(key);
             } else {
                 this.byKey.set(key, kept);
             }
         }
+        this.noAddress = keep(this.noAddress);
         this.length -= removed.length;
         return removed;
     }
 
     toArray() {
-        return [].concat(...this.byKey.values());
+        return [].concat(this.noAddress, ...this.byKey.values());
     }
 
     clear() {
         this.byKey.clear();
+        this.noAddress = [];
         this.length = 0;
+        this.lastWasNoAddress = false;
     }
 }
 
@@ -766,13 +795,24 @@ function _refuseBusy(job) {
 //  Queue |job| in the first tier. When it is full, the newest job of the
 //  address with the most queued gives way (Busy), unless that is |job|'s
 //  own address (then |job| does). A derivation of no address (a signup, a
-//  shared address) never gives way to an address with more queued.
+//  shared address) never gives way to an address with more queued; but
+//  when those hold more than half the tier, an address with nothing queued
+//  takes the newest one's place, so a flood through a shared address can
+//  not keep everyone else out either.
 //
 function _queueFirstTier(job) {
     if (firstTier.length >= MaxQueued) {
         _purgeGone();
     }
     if (firstTier.length >= MaxQueued) {
+        if (
+            NoAddressKey !== job.key &&
+            0 === firstTier.countOf(job.key) &&
+            firstTier.countOf(NoAddressKey) > MaxQueued / 2
+        ) {
+            _refuseBusy(firstTier.popNewest(NoAddressKey));
+            return firstTier.push(job);
+        }
         const largest = firstTier.largestAddressKey();
         const own = firstTier.countOf(job.key);
         const ownLoses =
