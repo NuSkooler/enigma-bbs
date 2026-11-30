@@ -32,6 +32,22 @@ _Notes for changes merged since the last release. They apply when you upgrade to
 
   **Action:** Docker users who want to keep getting every change on `master` switch their image to `enigmabbs/enigma-bbs:edge`. To stay on a release line, use `:0.7`; to pin one release, `:0.7.0`. If you stay on `:latest`, you get releases only, starting with 0.7.0. See [Docker](https://enigma-bbs.github.io/installation/docker/#image-tags).
 
+* **Docker: copy uploads, mail, avatars and web content out of the old container before you recreate it** ([#1217](https://github.com/NuSkooler/enigma-bbs/issues/1217), [#1221](https://github.com/NuSkooler/enigma-bbs/issues/1221), [#1227](https://github.com/NuSkooler/enigma-bbs/issues/1227)). Until now, unless you mounted them yourself or pointed your config at the volumes, four directories were kept inside the container and were lost whenever it was recreated: `file_base/`, where the file base stores uploads by default (the image's volume is `filebase/`), `mail/`, where the default FTN/BSO paths and inbound email keep queued and untossed mail (the volume is `/mail`), `userdata/` (avatars) and `www/`.
+
+  **What changes by itself:** when nothing is mounted at `/enigma-bbs/file_base`, the container links it to the `filebase` volume, and when nothing is mounted at `/enigma-bbs/mail`, it links that to the `/mail` volume, so the default paths store into the volumes. No config change is needed. A `fileBase.areaStoragePrefix` you already pointed at `/enigma-bbs/filebase/`, mail paths that already point at `/mail/...`, and a mount of your own at either path keep working as they are. `userdata` is now a volume. At each start the container logs how many of the image's stock art, config, mods and web files your mounted directories lack; see [Docker](https://enigma-bbs.github.io/installation/docker/#stock-files-after-an-upgrade).
+
+  **Action:** before you recreate the container with the new image, and while the old one is still **running** (`docker exec` needs a running container; `docker start ENiGMABBS` first if it's stopped), copy what it holds onto the host. From the directory with your other volumes:
+
+  ```bash
+  docker exec ENiGMABBS sh -c 'cp -a /enigma-bbs/file_base/. /enigma-bbs/filebase/'
+  docker exec ENiGMABBS sh -c 'cp -a /enigma-bbs/mail/. /mail/'
+  docker cp ENiGMABBS:/enigma-bbs/userdata/. ./userdata/
+  ```
+
+  The first two copy uploads and mail into your `filebase` and `/mail` volumes from inside the container, where they can write to them. A copy of a directory that is not there just fails: nothing was stored in it. Skip the first if you mounted `file_base` yourself, and the second if you mounted `/enigma-bbs/mail` yourself; those are already on the host. Stop your mailer (or the BBS's own BinkP polling) first if you can, so nothing is half written while you copy. Then add `-v "$(pwd)/userdata:/enigma-bbs/userdata"` to your `docker run` (or the same volume to your compose file). Without it the container still starts, but `userdata` is not kept when it is recreated.
+
+  If you changed or added files in `www/`, also `docker cp ENiGMABBS:/enigma-bbs/www/. ./www/` and mount it with `-v "$(pwd)/www:/enigma-bbs/www"`. A mounted `www` no longer gets the stock templates from new images, so after each upgrade compare it with the image's: `docker exec ENiGMABBS diff -ru /enigma-bbs-pre/www /enigma-bbs/www`. If you never changed `www`, leave it unmounted and it comes from each new image.
+
 ## 0.6.2-beta to 0.6.3-beta
 
 * **Sysops: a disabled or inactive account is answered before the password is checked.** Nothing in your configuration, menus, art or themes needs to change.

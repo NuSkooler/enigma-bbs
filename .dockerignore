@@ -12,6 +12,7 @@ drop
 file_base
 logs
 mail
+userdata
 docs/_site
 docs/.sass-cache
 website/dist

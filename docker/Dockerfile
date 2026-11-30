@@ -230,17 +230,33 @@ RUN sed -i 's/\r$//' /enigma-bbs/docker/bin/docker-entrypoint.sh \
     && mkdir -p /enigma-bbs-pre/art \
     && mkdir /enigma-bbs-pre/mods \
     && mkdir /enigma-bbs-pre/config \
+    && mkdir /enigma-bbs-pre/www \
     && cp -rp art/* ../enigma-bbs-pre/art/ \
     && cp -rp mods/* ../enigma-bbs-pre/mods/ \
-    && cp -rp config/* ../enigma-bbs-pre/config/
+    && cp -rp config/* ../enigma-bbs-pre/config/ \
+    && cp -rp www/* ../enigma-bbs-pre/www/
 
-# enigma storage mounts
+#  enigma storage mounts. /enigma-bbs-pre above is the image's own copy of
+#  the stock files in art, config, mods and www: a mounted directory hides
+#  the image's, so the entrypoint seeds a new (empty) mount from it, and
+#  reports, or copies in, stock files a mount lacks (#1221).
+#
+#  userdata (avatars) is a volume from 0.7.0 on (#1221). www is not: it holds
+#  stock templates that should arrive with each new image, and an anonymous
+#  volume (which compose keeps across a recreate) would pin the old ones; a
+#  sysop with custom web content mounts it. drop is not either: door drop
+#  files are written for each session.
+#
+#  The file base's default areaStoragePrefix is file_base/, not filebase/,
+#  and the default mail paths are under mail/, not /mail; the entrypoint
+#  links each to its volume (#1217, #1227).
 VOLUME /enigma-bbs/art
 VOLUME /enigma-bbs/config
 VOLUME /enigma-bbs/db
 VOLUME /enigma-bbs/filebase
 VOLUME /enigma-bbs/logs
 VOLUME /enigma-bbs/mods
+VOLUME /enigma-bbs/userdata
 VOLUME /mail
 
 # Enigma default port
