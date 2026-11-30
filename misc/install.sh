@@ -7,8 +7,14 @@ set -euo pipefail
 #  ENIGMA_VERSION     What to install: "latest" (the default) for the latest
 #                     release, a version such as 0.7.0 for that release (tag
 #                     v0.7.0), or a branch name such as "master". Until there
-#                     is a release, or if GitHub cannot be reached, "latest"
-#                     installs master, and says so.
+#                     is a release, "latest" installs master, and says so.
+#                     If GitHub cannot be asked (rate limited, no network),
+#                     "latest" stops with an error: it never installs master
+#                     because of a failed lookup. An existing install on a
+#                     branch stays on it when ENIGMA_VERSION is not set; set
+#                     ENIGMA_VERSION=latest to move it to the latest release.
+#  GITHUB_TOKEN       Optional. Sent to api.github.com only, for the release
+#                     lookup, to avoid the unauthenticated rate limit.
 #  ENIGMA_BRANCH      Older name for a branch to install, such as "master";
 #                     used as given when ENIGMA_VERSION is not set.
 #  ENIGMA_INSTALL_DIR Where to install (default ~/enigma-bbs).
@@ -100,7 +106,7 @@ EndOfMessage
 }
 
 fatal_error() {
-    log "${TIME_FORMAT} ERROR: %b\n $*" >&2;
+    log "ERROR: $*" >&2
     exit 1
 }
 
@@ -126,7 +132,7 @@ log() {
 
     local COLOUR=""
     case $LOG_CONTENT in
-        "ERROR")
+        "ERROR"*)
             COLOUR="${FOREGROUND_STRONG_RED}"
             ;;
         *)
@@ -137,9 +143,14 @@ log() {
     printf "${TIME_FORMAT} %b\n" "${COLOUR}${LOG_CONTENT}${RESET}";
 }
 
-enigma_install_init() {
+#  What fetching the source needs: all that installing ENiGMA½ itself does
+enigma_install_check_basics() {
     enigma_install_needs git
     enigma_install_needs curl
+}
+
+enigma_install_init() {
+    enigma_install_check_basics
     enigma_install_needs_ex make "Examples:\n  sudo apt install build-essential # Debian/Ubuntu\n  sudo yum groupinstall 'Development Tools' # CentOS"
     enigma_install_needs make
     enigma_install_needs gcc
@@ -157,8 +168,11 @@ enigma_github_repo() {
 
 #  Decides what download_enigma_source checks out, from ENIGMA_VERSION (or
 #  ENIGMA_BRANCH), once, before the header shows it. "latest" asks GitHub for
-#  the latest release (pre-releases and drafts never are); when there is none,
-#  or GitHub cannot be reached or refuses (rate limited), it is master.
+#  the latest release (pre-releases and drafts never are). When GitHub answers
+#  that there is none, it is master. When GitHub cannot be asked or refuses
+#  (rate limited, timeout, no network) that is an error, not master: nothing
+#  is known about whether a release exists. An existing install on a branch,
+#  with ENIGMA_VERSION unset, stays on that branch without asking GitHub.
 enigma_resolve_version() {
     local WANT="${ENIGMA_VERSION}"
 
@@ -179,19 +193,35 @@ enigma_resolve_version() {
         ENIGMA_CHECKOUT_BRANCH="$WANT"
         ENIGMA_VERSION_LABEL="${WANT} branch"
     elif [[ "$WANT" == latest ]]; then
-        local REPO TAG=""
+        local REPO TAG="" RC=0 CURRENT=""
+        #  An install that tracks a branch is not moved to a release unless
+        #  that was asked for by setting ENIGMA_VERSION
+        if [[ -z "${ENIGMA_VERSION}" && -d "${ENIGMA_INSTALL_DIR}/.git" ]]; then
+            CURRENT=$(command git -C "${ENIGMA_INSTALL_DIR}" symbolic-ref -q --short HEAD 2>/dev/null || true)
+        fi
+        if [[ -n "$CURRENT" ]]; then
+            ENIGMA_CHECKOUT_BRANCH="$CURRENT"
+            ENIGMA_VERSION_LABEL="${CURRENT} branch (existing install)"
+            ENIGMA_VERSION_NOTE="The existing install in ${ENIGMA_INSTALL_DIR} is on the '${CURRENT}' branch and stays on it. To move it to the latest release, run again with ENIGMA_VERSION=latest, or give a version such as ENIGMA_VERSION=0.7.0."
+            return 0
+        fi
         REPO=$(enigma_github_repo)
-        if [[ -n "$REPO" ]] && TAG=$(github_latest_tag "$REPO" 2>/dev/null); then
-            ENIGMA_CHECKOUT_TAG="$TAG"
-            ENIGMA_VERSION_LABEL="${TAG#v} (the latest release)"
-        else
-            if [[ -z "$REPO" ]]; then
-                ENIGMA_VERSION_NOTE="The latest release is looked up on GitHub, and ${ENIGMA_SOURCE} is not on GitHub: installing master instead. Set ENIGMA_VERSION to install a version."
-            else
-                ENIGMA_VERSION_NOTE="No release of ${REPO} found on GitHub (none published yet, or GitHub could not be reached): installing master instead. Set ENIGMA_VERSION to install a version."
-            fi
+        if [[ -z "$REPO" ]]; then
+            ENIGMA_VERSION_NOTE="The latest release is looked up on GitHub, and ${ENIGMA_SOURCE} is not on GitHub: installing master instead. Set ENIGMA_VERSION to install a version."
             ENIGMA_CHECKOUT_BRANCH=master
             ENIGMA_VERSION_LABEL="master branch"
+            return 0
+        fi
+        TAG=$(github_latest_tag "$REPO" 2>/dev/null) || RC=$?
+        if [[ "$RC" -eq 0 ]]; then
+            ENIGMA_CHECKOUT_TAG="$TAG"
+            ENIGMA_VERSION_LABEL="${TAG#v} (the latest release)"
+        elif [[ "$RC" -eq 2 ]]; then
+            ENIGMA_VERSION_NOTE="No release of ${REPO} has been published yet: installing master instead. Set ENIGMA_VERSION to install a version."
+            ENIGMA_CHECKOUT_BRANCH=master
+            ENIGMA_VERSION_LABEL="master branch"
+        else
+            fatal_error "Could not look up the latest release of ${REPO} on GitHub (rate limited, or it could not be reached), so nothing was installed.\nTry again later, set GITHUB_TOKEN to a GitHub token to avoid the rate limit, or choose what to install yourself:\n  ENIGMA_VERSION=X.Y.Z  for a release, or\n  ENIGMA_VERSION=master for the development branch."
         fi
     elif [[ "$WANT" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$ ]]; then
         ENIGMA_CHECKOUT_TAG="v${WANT#v}"
@@ -404,21 +434,54 @@ fetch_url() {
     if check_exists curl; then
         curl -fsSL --connect-timeout 15 "$URL" -o "$OUT"
     else
-        wget -q --connect-timeout=15 "$URL" -O "$OUT"
+        wget -q --connect-timeout=15 --tries=3 "$URL" -O "$OUT"
     fi
 }
 
+#  GETs a GitHub API URL into OUT and prints the HTTP status: 000 when there
+#  was no answer at all (no network, timeout). Bounded in time. GITHUB_TOKEN,
+#  if set, goes to GitHub's API and nowhere else.
+github_api_get() {
+    local URL=$1
+    local OUT=$2
+    local STATUS=""
+    local TOKEN="${GITHUB_TOKEN:-}"
+
+    if check_exists curl; then
+        local -a AUTH=()
+        if [[ -n "$TOKEN" ]]; then
+            AUTH=(-H "Authorization: Bearer ${TOKEN}")
+        fi
+        STATUS=$(curl -sSL --connect-timeout 15 --max-time 30 "${AUTH[@]+"${AUTH[@]}"}" \
+            -o "$OUT" -w '%{http_code}' "$URL" 2>/dev/null) || true
+    else
+        local -a AUTH=()
+        if [[ -n "$TOKEN" ]]; then
+            AUTH=(--header "Authorization: Bearer ${TOKEN}")
+        fi
+        STATUS=$(wget -nv -S --timeout=15 --tries=2 "${AUTH[@]+"${AUTH[@]}"}" "$URL" -O "$OUT" 2>&1 |
+            sed -n 's/^[[:space:]]*HTTP\/[0-9.]*[[:space:]]*\([0-9][0-9][0-9]\).*/\1/p' | tail -n 1) || true
+    fi
+
+    [[ "$STATUS" =~ ^[0-9]{3}$ ]] || STATUS=000
+    printf '%s\n' "$STATUS"
+}
+
 #  The tag of the latest release of a GitHub repo (owner/repo), as tagged
-#  (v0.7.0). Fails if it has none, or GitHub cannot be reached or refuses.
+#  (v0.7.0). Returns 0 and prints it; 2 when GitHub answered that the repo has
+#  no release; 1 when that could not be found out (no answer, rate limited,
+#  any other error, or an answer that is not a tag).
 github_latest_tag() {
     local REPO=$1
-    local JSON TAG
+    local JSON TAG STATUS
 
     JSON=$(mktemp "${TMPDIR:-/tmp}/enigma-release.XXXXXX") || return 1
-    if ! fetch_url "https://api.github.com/repos/${REPO}/releases/latest" "$JSON"; then
-        rm -f "$JSON"
-        return 1
-    fi
+    STATUS=$(github_api_get "https://api.github.com/repos/${REPO}/releases/latest" "$JSON")
+    case "$STATUS" in
+        200) ;;
+        404) rm -f "$JSON"; return 2 ;;
+        *) rm -f "$JSON"; return 1 ;;
+    esac
     TAG=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$JSON" | head -n 1)
     rm -f "$JSON"
 
@@ -657,6 +720,7 @@ install_dependencies() {
 }
 
 install_bbs() {
+    enigma_install_check_basics
     ask_enig_term
     log "Installing ENiGMA½..."
 
@@ -669,7 +733,7 @@ install_bbs() {
 install_everything() {
     ask_enig_term
     log "Installing Everything..."
-    download_enigma_source
+    #  install_dependencies downloads the source
     install_dependencies
     copy_template_files
     download_v86_bios
