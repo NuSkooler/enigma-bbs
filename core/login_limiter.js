@@ -109,8 +109,8 @@ const entries = new Map();
 //  keys warned about in their current over-budget episode
 const warned = new Set();
 let lastSweep = 0;
-//  key -> { active, waiting: [ { attempt, start } ] }: over-budget checks,
-//  one at a time per address
+//  key -> lane (see _laneEnter()): over-budget checks, one at a time per
+//  address
 const lanes = new Map();
 
 const storage = new AsyncLocalStorage();
@@ -369,27 +369,34 @@ function _refund(key, amount) {
 
 //  ── One over-budget check at a time per address ─────────────────────────
 
+//
+//  A lane: |key|'s current over-budget check (active) and those waiting
+//  their turn, in order (queue, from head). A waiter that leaves early (it
+//  went ahead, or finished) is marked and skipped when its turn comes, so
+//  no step costs more than the waiters it passes over.
+//
+
 //  |attempt| is |key|'s current over-budget check, or waits its turn
 function _laneEnter(key, attempt, start) {
     let lane = lanes.get(key);
     if (!lane) {
-        lane = { active: null, waiting: [], holdTimer: null };
+        lane = { active: null, queue: [], head: 0, live: 0, holdTimer: null };
         lanes.set(key, lane);
     }
     if (lane.active) {
-        const waiter = { attempt, start, escapeTimer: null };
+        const waiter = { attempt, start, lane, escapeTimer: null, left: false };
+        attempt.laneWaiter = waiter;
         //  waited its turn too long: it goes ahead alongside the others
         waiter.escapeTimer = setLaneTimer(() => {
             waiter.escapeTimer = null;
-            const current = lanes.get(key);
-            if (!current || !current.waiting.includes(waiter)) {
+            if (waiter.left) {
                 return;
             }
-            current.waiting = current.waiting.filter(w => w !== waiter);
-            _laneTidy(key, current);
+            _laneDropWaiter(key, lane, waiter);
             return start();
         }, MaxLaneWaitMs);
-        lane.waiting.push(waiter);
+        lane.queue.push(waiter);
+        lane.live += 1;
         return;
     }
     _laneActivate(key, lane, attempt);
@@ -398,14 +405,36 @@ function _laneEnter(key, attempt, start) {
 
 function _laneActivate(key, lane, attempt) {
     lane.active = attempt;
-    lane.holdTimer = setTimeout(() => _laneLeave(key, attempt), MaxLaneHoldMs);
-    lane.holdTimer.unref();
+    lane.holdTimer = setLaneTimer(() => _laneLeave(key, attempt), MaxLaneHoldMs);
+}
+
+function _laneDropWaiter(key, lane, waiter) {
+    waiter.left = true;
+    clearLaneTimer(waiter.escapeTimer);
+    waiter.escapeTimer = null;
+    lane.live -= 1;
+    _laneTidy(key, lane);
 }
 
 function _laneTidy(key, lane) {
-    if (!lane.active && 0 === lane.waiting.length) {
+    if (!lane.active && 0 === lane.live && lanes.get(key) === lane) {
         lanes.delete(key);
     }
+}
+
+//  the next waiter still waiting, or null; what it passes over is let go
+function _laneNext(lane) {
+    while (lane.head < lane.queue.length) {
+        const waiter = lane.queue[lane.head];
+        lane.queue[lane.head] = null;
+        lane.head += 1;
+        if (!waiter.left) {
+            return waiter;
+        }
+    }
+    lane.queue = [];
+    lane.head = 0;
+    return null;
 }
 
 //  |attempt| is done (or gone): the next of |key|'s checks, if any, starts
@@ -416,25 +445,25 @@ function _laneLeave(key, attempt) {
     }
     if (lane.active !== attempt) {
         //  finished while it still waited its turn (or after going ahead)
-        lane.waiting = lane.waiting.filter(w => {
-            if (w.attempt !== attempt) {
-                return true;
-            }
-            clearLaneTimer(w.escapeTimer);
-            return false;
-        });
-    } else {
-        clearTimeout(lane.holdTimer);
-        lane.active = null;
-        lane.holdTimer = null;
-        const next = lane.waiting.shift();
-        if (next) {
-            clearLaneTimer(next.escapeTimer);
-            _laneActivate(key, lane, next.attempt);
-            //  not from inside this check's finish(): whatever the next one
-            //  does (or throws) is not this caller's
-            return process.nextTick(next.start);
+        const waiter = attempt.laneWaiter;
+        if (waiter && !waiter.left) {
+            _laneDropWaiter(key, waiter.lane, waiter);
         }
+        return;
+    }
+    clearLaneTimer(lane.holdTimer);
+    lane.active = null;
+    lane.holdTimer = null;
+    const next = _laneNext(lane);
+    if (next) {
+        next.left = true;
+        clearLaneTimer(next.escapeTimer);
+        next.escapeTimer = null;
+        lane.live -= 1;
+        _laneActivate(key, lane, next.attempt);
+        //  not from inside this check's finish(): whatever the next one
+        //  does (or throws) is not this caller's
+        return process.nextTick(next.start);
     }
     _laneTidy(key, lane);
 }
@@ -930,8 +959,8 @@ module.exports = {
         running = 0;
         tier1Picks = 0;
         lanes.forEach(lane => {
-            clearTimeout(lane.holdTimer);
-            lane.waiting.forEach(w => clearLaneTimer(w.escapeTimer));
+            clearLaneTimer(lane.holdTimer);
+            lane.queue.forEach(w => w && clearLaneTimer(w.escapeTimer));
         });
         lanes.clear();
     },

@@ -181,7 +181,7 @@ describe('login limiter (#1224)', function () {
             await tick();
             assert.deepEqual(started, [0], 'the others wait their turn');
             assert.deepEqual(timers, [1000], 'and have not begun their wait');
-            assert.equal(LoginLimiter._state().lanes.get(Public).waiting.length, 2);
+            assert.equal(LoginLimiter._state().lanes.get(Public).live, 2);
             results[0].finish();
             results[0].finish(); //  once only
             await tick();
@@ -265,6 +265,33 @@ describe('login limiter (#1224)', function () {
             }
         });
 
+        it('lets 30,000 waiters go ahead in linear time', async () => {
+            const escapes = [];
+            LoginLimiter._setLaneTimer((fn, ms) => {
+                if (LoginLimiter.MaxLaneWaitMs === ms) {
+                    escapes.push(fn);
+                }
+                return fn;
+            });
+            LoginLimiter._setTimer(() => ({})); //  the head never finishes its wait
+            try {
+                failedLogin.perAddress = 1;
+                const callbacks = [];
+                for (let i = 0; i < 30001; ++i) {
+                    LoginLimiter.beforeCheck(Public, {}, () => callbacks.push(i));
+                }
+                const waiterEscapes = escapes;
+                assert.equal(waiterEscapes.length, 29999);
+                const t0 = Date.now();
+                waiterEscapes.forEach(fn => fn());
+                const ms = Date.now() - t0;
+                assert.ok(ms < 1000, `${ms} ms`);
+                assert.equal(LoginLimiter._state().lanes.get(Public).live, 0);
+            } finally {
+                LoginLimiter._setLaneTimer(null);
+            }
+        });
+
         it('a check that fails to start is answered with the error; the one that let it go is not', async () => {
             for (let i = 0; i < 10; ++i) {
                 await fail(Public);
@@ -292,21 +319,20 @@ describe('login limiter (#1224)', function () {
             for (let i = 0; i < 10; ++i) {
                 await fail(Public);
             }
-            const realSetTimeout = global.setTimeout;
+            //  through the lane's own (injectable) timer
             const holds = [];
-            global.setTimeout = (fn, ms) => {
+            LoginLimiter._setLaneTimer((fn, ms) => {
                 if (ms >= 60000) {
                     holds.push(fn);
-                    return { unref() {} };
                 }
-                return realSetTimeout(fn, ms);
-            };
+                return fn;
+            });
             let next;
             try {
                 await check(Public); //  never finished
                 next = check(Public);
             } finally {
-                global.setTimeout = realSetTimeout;
+                LoginLimiter._setLaneTimer(null);
             }
             assert.equal(holds.length, 1);
             holds[0]();
@@ -813,7 +839,7 @@ describe('login limiter (#1224)', function () {
             }
             const { queues, lanes } = LoginLimiter._state();
             assert.ok(queues[1].length <= 1, `${queues[1].length} over budget queued`);
-            assert.equal(lanes.get(attacker).waiting.length, 312 - 11);
+            assert.equal(lanes.get(attacker).live, 312 - 11);
 
             //  a clean address, and a signup's derivation
             LoginLimiter.beforeCheck('203.0.113.9', {}, (err, attempt) => {
