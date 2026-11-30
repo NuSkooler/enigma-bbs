@@ -65,11 +65,26 @@ const SHUTDOWN_SESSIONS_MAX_MS = 4000;
 //  Only an unset port takes the default. A port of 0 is kept, and as with any
 //  listen(0) the OS picks a free port (mostly useful for tests); the
 //  "listening" log line reports the port actually bound.
+//
+//  Anything else must be a whole number from 0 to 65535 (a number, or a string
+//  of digits). Otherwise this throws: listen() throws synchronously on a bad
+//  port instead of emitting 'error', so a bad one is caught here, before
+//  anything is started.
 function listenPort(configured, defaultPort) {
     if (undefined === configured || null === configured || '' === configured) {
         return defaultPort;
     }
-    return parseInt(configured);
+    const port =
+        'string' === typeof configured && /^\s*\d+\s*$/.test(configured)
+            ? parseInt(configured, 10)
+            : configured;
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+        throw new Error(
+            `Invalid port ${JSON.stringify(configured)}; ` +
+                'it must be a whole number from 0 to 65535'
+        );
+    }
+    return port;
 }
 
 exports.moduleInfo = {
@@ -303,7 +318,23 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
             Log.error({ error: err.message }, '[BinkP] Server error');
         });
 
-        const plainPort = listenPort(inbound.port, 24554);
+        //  Both ports are checked before anything starts, so a bad one never
+        //  leaves the other listener running.
+        const tlsCfg = inbound.tls;
+        const tlsEnabled = tlsCfg && tlsCfg.enabled;
+        let plainPort;
+        let tlsPort;
+        try {
+            plainPort = listenPort(inbound.port, 24554);
+            tlsPort = tlsEnabled ? listenPort(tlsCfg.port, 24555) : undefined;
+        } catch (err) {
+            Log.error(
+                { error: err.message },
+                '[BinkP] Could not start the inbound server; BinkP inbound is off'
+            );
+            this._server = null;
+            return cb(err);
+        }
 
         //  A listen that fails (the port is in use, say) only emits 'error',
         //  and the callback given to listen() is then never called: startup
@@ -328,7 +359,13 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
                 onListening();
             };
             server.once('error', failed);
-            server.listen(port, bindAddress, listening);
+            try {
+                server.listen(port, bindAddress, listening);
+            } catch (err) {
+                //  listen() throws, rather than emitting 'error', for an
+                //  argument it rejects.
+                failed(err);
+            }
         };
 
         const startPlain = done => {
@@ -346,8 +383,7 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
             );
         };
 
-        const tlsCfg = inbound.tls;
-        if (!tlsCfg || !tlsCfg.enabled) {
+        if (!tlsEnabled) {
             return startPlain(cb);
         }
 
@@ -367,7 +403,6 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
                     Log.error({ error: err.message }, '[BinkP] TLS server error');
                 });
 
-                const tlsPort = listenPort(tlsCfg.port, 24555);
                 listen(
                     this._tlsServer,
                     tlsPort,

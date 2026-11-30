@@ -24,6 +24,7 @@ docker run -it -p 8888:8888 \
 -v "$(pwd)/filebase:/enigma-bbs/filebase" \
 -v "$(pwd)/art:/enigma-bbs/art" \
 -v "$(pwd)/mods:/enigma-bbs/mods" \
+-v "$(pwd)/userdata:/enigma-bbs/userdata" \
 -v "$(pwd)/mail:/mail" \
 enigmabbs/enigma-bbs:latest
 ```
@@ -39,6 +40,7 @@ docker run -d -p 8888:8888 \
 -v "$(pwd)/filebase:/enigma-bbs/filebase" \
 -v "$(pwd)/art:/enigma-bbs/art" \
 -v "$(pwd)/mods:/enigma-bbs/mods" \
+-v "$(pwd)/userdata:/enigma-bbs/userdata" \
 -v "$(pwd)/mail:/mail" \
 enigmabbs/enigma-bbs:latest
 ```
@@ -216,7 +218,60 @@ to be stored outside of the running container. As such, the following volumes ar
 | /enigma-bbs/filebase    | Filebase                                                             |
 | /enigma-bbs/logs        | Logs                                                                 |
 | /enigma-bbs/mods        | ENiGMA mods                                                          |
+| /enigma-bbs/userdata    | Per-user files, such as avatars                                      |
+| /enigma-bbs/www         | Optional: custom web server content (see below)                      |
 | /mail                   | FTN mail (for use with an external mailer)                           |
+
+`userdata` is a volume from 0.7.0 on ([#1221](https://github.com/NuSkooler/enigma-bbs/issues/1221)).
+
+Mount `www` only if you have custom web content, for example
+`-v "$(pwd)/www:/enigma-bbs/www"`. It also holds the stock templates the web server uses
+(password reset, 2FA registration, the profile page). An empty `www` mount is given the image's
+copies when the container starts, but after that a mounted `www` no longer gets the stock
+templates from new images: compare yours with the image's after an upgrade, as in
+[Stock files after an upgrade](#stock-files-after-an-upgrade). Left unmounted, `www` comes from
+each new image.
+
+The file base stores uploads under `fileBase.areaStoragePrefix`, which defaults to
+`/enigma-bbs/file_base/`, and `config new` writes that. When nothing is mounted at
+`/enigma-bbs/file_base`, the container links it to the `filebase` volume, so files stored there
+are in `filebase` on the host ([#1217](https://github.com/NuSkooler/enigma-bbs/issues/1217)). If
+you mounted `file_base` yourself, your mount is used, as before. A prefix that already points at
+`/enigma-bbs/filebase/` needs no change.
+
+Mail is handled the same way ([#1227](https://github.com/NuSkooler/enigma-bbs/issues/1227)). The
+default FTN/BSO paths (outbound, inbound, secure inbound, reject, TIC transit) and inbound
+email's are under `/enigma-bbs/mail/`. When nothing is mounted at `/enigma-bbs/mail`, the
+container links it to the `/mail` volume, so queued and untossed mail is kept on the host. Paths
+in your config that already point at `/mail/...`, or a mount of your own at `/enigma-bbs/mail`,
+are used as they are.
+
+### Stock files after an upgrade
+
+The `art`, `config` and `mods` volumes, and `www` if you mount it, are filled from the image the
+first time, when they are empty. After that, a new image's stock files never replace yours: a file you keep may be
+your own edit. The image keeps its own copy of them in `/enigma-bbs-pre`, which no volume hides.
+
+Each time the container starts, it logs how many of those stock files your volumes lack, such as
+the art for a new feature. `ENIGMA_STOCK_FILES` chooses what it does about them:
+
+| Value | Does |
+|:------|:-----|
+| `report` | Logs how many are missing, and one example (the default) |
+| `copy-missing` | Copies in each missing file, and logs it. Files you have are never changed, but a stock file you deleted comes back |
+| `off` | Nothing |
+
+For example, `-e ENIGMA_STOCK_FILES=copy-missing` on `docker run`. Stock files that changed,
+such as `art/themes/luciano_blocktronics/theme.hjson`, are not reported, since yours may be an
+edited copy. To see how yours differ from the image's:
+
+```bash
+docker exec ENiGMABBS diff -ru /enigma-bbs-pre/art /enigma-bbs/art
+docker exec ENiGMABBS diff -ru /enigma-bbs-pre/www /enigma-bbs/www
+```
+
+`docker cp ENiGMABBS:/enigma-bbs-pre ./enigma-stock` copies them all out, and
+`docker cp ENiGMABBS:/enigma-bbs/misc ./enigma-stock/misc` the config and menu templates.
 
 
 ## Building your own image
@@ -249,5 +304,5 @@ already have.
 
 3. Run the image
 ```bash
-docker run -it -p 8888:8888 --name "ENiGMABBS" -v "$(pwd)/config:/enigma-bbs/config" -v "$(pwd)/db:/enigma-bbs/db" -v "$(pwd)/logs:/enigma-bbs/logs" -v "$(pwd)/filebase:/enigma-bbs/filebase" -v "$(pwd)/art:/enigma-bbs/art" -v "$(pwd)/mods:/enigma-bbs/mods" -v "$(pwd)/mail:/mail" enigmabbs
+docker run -it -p 8888:8888 --name "ENiGMABBS" -v "$(pwd)/config:/enigma-bbs/config" -v "$(pwd)/db:/enigma-bbs/db" -v "$(pwd)/logs:/enigma-bbs/logs" -v "$(pwd)/filebase:/enigma-bbs/filebase" -v "$(pwd)/art:/enigma-bbs/art" -v "$(pwd)/mods:/enigma-bbs/mods" -v "$(pwd)/userdata:/enigma-bbs/userdata" -v "$(pwd)/mail:/mail" enigmabbs
 ```

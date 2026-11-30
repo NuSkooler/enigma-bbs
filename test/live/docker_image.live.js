@@ -17,6 +17,8 @@
 //
 
 const { strict: assert } = require('assert');
+const fs = require('fs');
+const os = require('os');
 const paths = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 
@@ -199,13 +201,165 @@ function inImageOk(script) {
 
     it('has an executable entrypoint with LF line endings', () => {
         inImageOk('test -x /enigma-bbs/docker/bin/docker-entrypoint.sh');
-        const r = inImage("grep -c $'\\r' /enigma-bbs/docker/bin/docker-entrypoint.sh");
+        //  /bin/sh is dash, which has no $'\r': that spelling searched for a
+        //  literal "$r", and found "$rel" in the entrypoint
+        const r = inImage(
+            `grep -c "$(printf '\\r')" /enigma-bbs/docker/bin/docker-entrypoint.sh`
+        );
         assert.notEqual(r.status, 0, 'entrypoint still has CR line endings');
     });
 
-    it('stages art, mods and config for the entrypoint to seed empty volumes', () => {
-        for (const dir of ['art', 'mods', 'config']) {
+    it('stages art, mods, config and www for the entrypoint to seed empty volumes', () => {
+        for (const dir of ['art', 'mods', 'config', 'www']) {
             inImageOk(`test -n "$(ls -A /enigma-bbs-pre/${dir})"`);
         }
+    });
+
+    //
+    //  The real entrypoint, run up to the point where it execs pm2-runtime.
+    //  A stub on PATH stands in for pm2-runtime and runs |probe| instead, so
+    //  what the entrypoint did can be looked at in the container it did it
+    //  in. A config.hjson is mounted, so the first-run setup is skipped, as
+    //  on every start after the first (#1217, #1221).
+    //
+    describe('entrypoint', () => {
+        let tmp;
+        let configDir;
+        let stubDir;
+
+        before(() => {
+            tmp = fs.mkdtempSync(paths.join(os.tmpdir(), 'enigma-docker-entry-'));
+            stubDir = paths.join(tmp, 'stub');
+            configDir = paths.join(tmp, 'config');
+            fs.mkdirSync(stubDir);
+            fs.mkdirSync(configDir);
+            fs.writeFileSync(
+                paths.join(stubDir, 'pm2-runtime'),
+                '#!/bin/sh\nexec sh -c "$PROBE"\n',
+                {
+                    mode: 0o755,
+                }
+            );
+            fs.writeFileSync(paths.join(configDir, 'config.hjson'), '{}\n');
+            fs.writeFileSync(paths.join(configDir, 'achievements.hjson'), 'MINE\n');
+        });
+
+        after(() => {
+            //  the container writes as root: clean up from inside one
+            if (tmp) {
+                spawnSync(
+                    'docker',
+                    [
+                        'run',
+                        '--rm',
+                        '--entrypoint',
+                        '/bin/rm',
+                        '-v',
+                        `${tmp}:/t`,
+                        IMAGE,
+                        '-rf',
+                        '/t/stub',
+                        '/t/config',
+                        '/t/own',
+                        '/t/ownmail',
+                    ],
+                    { stdio: 'ignore' }
+                );
+                fs.rmSync(tmp, { recursive: true, force: true });
+            }
+        });
+
+        function entry(args, probe) {
+            const r = spawnSync(
+                'docker',
+                [
+                    'run',
+                    '--rm',
+                    '-v',
+                    `${stubDir}:/stub:ro`,
+                    '-v',
+                    `${configDir}:/enigma-bbs/config`,
+                    '-e',
+                    'PATH=/stub:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+                    '-e',
+                    `PROBE=${probe}`,
+                    ...args,
+                    IMAGE,
+                ],
+                { encoding: 'utf8' }
+            );
+            assert.equal(r.status, 0, `entrypoint: ${probe}\n${r.stdout}${r.stderr}`);
+            return r.stdout;
+        }
+
+        it('links file_base, the default areaStoragePrefix, to the filebase volume (#1217)', () => {
+            assert.equal(
+                entry([], 'readlink /enigma-bbs/file_base').trim().split('\n').pop(),
+                'filebase'
+            );
+        });
+
+        it("keeps a file_base mount of the sysop's own (#1217)", () => {
+            const own = paths.join(tmp, 'own');
+            fs.mkdirSync(own);
+            fs.writeFileSync(paths.join(own, 'own.txt'), 'mine');
+            entry(
+                ['-v', `${own}:/enigma-bbs/file_base`],
+                'test ! -L /enigma-bbs/file_base && test -f /enigma-bbs/file_base/own.txt'
+            );
+        });
+
+        it('links mail, where the default FTN and email paths are, to the /mail volume (#1227)', () => {
+            entry(
+                [],
+                'test "$(readlink /enigma-bbs/mail)" = /mail && ' +
+                    'mkdir -p /enigma-bbs/mail/ftn_out && touch /enigma-bbs/mail/ftn_out/q.flo && ' +
+                    'test -f /mail/ftn_out/q.flo'
+            );
+        });
+
+        it("keeps a mail mount of the sysop's own (#1227)", () => {
+            const ownMail = paths.join(tmp, 'ownmail');
+            fs.mkdirSync(ownMail);
+            fs.writeFileSync(paths.join(ownMail, 'own.pkt'), 'mine');
+            entry(
+                ['-v', `${ownMail}:/enigma-bbs/mail`],
+                'test ! -L /enigma-bbs/mail && test -f /enigma-bbs/mail/own.pkt && test ! -e /mail/own.pkt'
+            );
+        });
+
+        it('gives an empty www mount the stock web files (#1221)', () => {
+            const out = entry(
+                ['--tmpfs', '/enigma-bbs/www'],
+                'diff -r /enigma-bbs-pre/www /enigma-bbs/www'
+            );
+            assert.match(out, /www was empty/);
+        });
+
+        it('reports stock files a volume lacks, and changes nothing (#1221)', () => {
+            const out = entry(
+                ['--tmpfs', '/enigma-bbs/art'],
+                'test -z "$(ls -A /enigma-bbs/art)"'
+            );
+            assert.match(out, /\/enigma-bbs\/art lacks \d+ stock file\(s\)/);
+            assert.match(out, /ENIGMA_STOCK_FILES=copy-missing/);
+        });
+
+        it('copies in only missing stock files with ENIGMA_STOCK_FILES=copy-missing (#1221)', () => {
+            const out = entry(
+                ['--tmpfs', '/enigma-bbs/art', '-e', 'ENIGMA_STOCK_FILES=copy-missing'],
+                'diff -r /enigma-bbs-pre/art /enigma-bbs/art && grep -qx MINE /enigma-bbs/config/achievements.hjson'
+            );
+            assert.match(out, /copied in stock file art\//);
+            assert.doesNotMatch(out, /achievements/);
+        });
+
+        it('says nothing about stock files with ENIGMA_STOCK_FILES=off', () => {
+            const out = entry(
+                ['--tmpfs', '/enigma-bbs/art', '-e', 'ENIGMA_STOCK_FILES=off'],
+                'true'
+            );
+            assert.doesNotMatch(out, /stock file/);
+        });
     });
 });

@@ -1202,7 +1202,7 @@
         //  user preference with PV, keeping this entry last as the board
         //  default, and offer the choice with a user_pref_select menu.
         //  Not wired up in stock. See the User Preference Select docs page
-        //  (website/src/content/docs/modules/user-pref-select.md). Example:
+        //  (https://enigma-bbs.github.io/modules/user-pref-select/). Example:
         //
         //  In mainMenu's submit:
         //      {

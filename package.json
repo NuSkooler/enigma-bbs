@@ -108,7 +108,14 @@
         "avatar-generator": {
             "sharp": "^0.35.5"
         },
-        "micromatch": "^4.0.8"
+        "micromatch": "^4.0.8",
+        "mocha": {
+            "minimatch": "^11.0.3",
+            "glob": "^14.0.2"
+        },
+        "lint-staged": {
+            "yaml": "^2.8.3"
+        }
     },
     "engines": {
         "node": ">=22"
