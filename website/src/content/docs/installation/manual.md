@@ -8,8 +8,8 @@ For Linux environments it's recommended you run the [install script](install-scr
 do things manually, read on...
 
 ## Prerequisites
-* [Node.js](https://nodejs.org/) version **v22.x LTS or higher**.
-  * **Tip:** It is **highly** recommended to use [Node Version Manager (NVM)](https://github.com/creationix/nvm) to manage your Node.js installation if you're on a Linux/Unix environment.
+* [Node.js](https://nodejs.org/): the version in `package.json`'s `engines` field, currently **22 or higher**.
+  * **Tip:** on Linux/UNIX, use a version manager such as [mise](https://mise.jdx.dev/), which the [install script](install-script.md) uses.
 
 * [Python](https://www.python.org/downloads/) for compiling Node.js packages with native extensions via `node-gyp`.
 
@@ -20,26 +20,17 @@ are OK) for Windows users. Note that you **should only need the Visual C++ compo
 * [Git](https://git-scm.com/downloads) to check out the ENiGMA source code.
 
 ## Node.js
-### With NVM
-Node Version Manager (NVM) is an excellent way to install and manage Node.js versions on most UNIX-like environments. [Get the latest version here](https://github.com/creationix/nvm). The nvm install may look _something_ like this:
+### With mise
+[mise](https://mise.jdx.dev/) installs and manages Node.js versions on most UNIX-like systems, and is what the [install script](install-script.md) uses. Install it following [its instructions](https://mise.jdx.dev/getting-started.html), then install Node.js. Use the major version from the `engines` field in ENiGMA½'s `package.json` (22 at the time of writing):
 
 ```bash
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
-```
-:::note
-Do not cut+paste the above command! Visit the [NVM](https://github.com/creationix/nvm) page and run the latest version!
-:::
-
-Next, install Node.js with NVM:
-```bash
-nvm install 22
-nvm use 22
-nvm alias default 22
+mise use -g node@22
+node -v
 ```
 
-If the above steps completed without errors, you should now have `nvm`, `node`, and `npm` installed and in your environment.
+Other version managers, such as [nvm](https://github.com/nvm-sh/nvm), work too.
 
-For Windows nvm-like systems exist ([nvm-windows](https://github.com/coreybutler/nvm-windows), ...) or [just download the installer](https://nodejs.org/en/download/).
+On Windows, [download the installer](https://nodejs.org/en/download/) or use a version manager such as [nvm-windows](https://github.com/coreybutler/nvm-windows).
 
 ## ENiGMA BBS
 Clone the repository, then check out the release you want to run:
