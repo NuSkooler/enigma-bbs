@@ -49,6 +49,15 @@ const PAGES = [
 function rewriteLinks(md) {
     return (
         md
+            //  The source files link to the docs site by absolute URL, because a
+            //  release archive has no website/ directory. On the site itself
+            //  those become internal links, so they follow the site's own origin.
+            //  https://enigma-bbs.github.io/a/b/#c  ->  /a/b/#c
+            .replace(
+                /\]\(https:\/\/enigma-bbs\.github\.io\/([^)\s]*)\)/g,
+                (_m, rest) => `](/${rest})`
+            )
+            //  Legacy repo-relative form, still handled:
             //  ./website/src/content/docs/a/b.md#c  ->  /a/b/#c
             .replace(
                 /\]\(\.?\/?website\/src\/content\/docs\/([^)#]+?)(?:\/index)?\.md(#[^)]*)?\)/g,
