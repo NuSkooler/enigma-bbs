@@ -751,13 +751,15 @@ function _purgeGone() {
 }
 
 //  too much waiting: Busy for |job|, and its attempt's token back
+//  (recorded on the attempt, as is a drop: authenticateFactor1() answers
+//  with it, whatever the derivation's caller made of it)
 function _refuseBusy(job) {
+    const err = Errors.Busy('Too many password checks waiting; try again later');
     if (job.attempt) {
         job.attempt.succeeded();
+        job.attempt.gateError = err;
     }
-    process.nextTick(() =>
-        job.cb(Errors.Busy('Too many password checks waiting; try again later'))
-    );
+    process.nextTick(() => job.cb(err));
 }
 
 //
@@ -787,8 +789,10 @@ function _queueFirstTier(job) {
 //  nobody waits for this one any more: no hashing, and its attempt's
 //  token back, as for a caller gone after the wait
 function _dropGone(job) {
+    const err = _callerGoneError();
     job.attempt.succeeded();
-    process.nextTick(() => job.cb(_callerGoneError()));
+    job.attempt.gateError = err;
+    process.nextTick(() => job.cb(err));
 }
 
 function _pump() {

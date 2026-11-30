@@ -18,7 +18,7 @@ const dbModule = require('../core/database.js');
 const Events = require('../core/events.js');
 const UserProps = require('../core/user_property.js');
 const LoginLimiter = require('../core/login_limiter.js');
-const { Errors, ErrorReasons } = require('../core/enig_error.js');
+const { Errors, ErrorReasons, ErrorCodes } = require('../core/enig_error.js');
 
 const FreshPaths = [
     '../core/stat_log.js',
@@ -450,98 +450,129 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
         });
 
         //
-        //  An unknown name with a stand-in derivation of the shape the note
-        //  at fetchUserId asks for (as #1186 makes one): the gate's errors
-        //  pass through, so it answers as a real name does.
+        //  An unknown name with a stand-in derivation (as #1186 makes one),
+        //  whether it passes the gate's errors on or not: the gate's error
+        //  is the answer either way, so it answers as a real name does.
         //
-        describe('with a stand-in derivation for an unknown name', () => {
-            let currentPassword;
-            let stubbedLookup;
+        const StandInShapes = {
+            'passing gate errors on': (e, err) => (LoginLimiter.isGateError(e) ? e : err),
+            'swallowing them, () => callback(err)': (e, err) => err,
+        };
+        Object.entries(StandInShapes).forEach(([shapeName, shape]) =>
+            describe(`with a stand-in derivation for an unknown name, ${shapeName}`, () => {
+                let currentPassword;
+                let stubbedLookup;
 
-            beforeEach(() => {
-                stubbedLookup = User.getUserIdAndName;
-                User.getUserIdAndName = (name, cb) =>
-                    stubbedLookup(name, (err, uid, un) => {
-                        if (err) {
-                            return User.generatePasswordDerivedKey(
-                                currentPassword,
-                                'unknown-user-salt',
-                                User.PBKDF2,
-                                e => cb(LoginLimiter.isGateError(e) ? e : err)
-                            );
-                        }
-                        return cb(null, uid, un);
-                    });
-            });
-
-            afterEach(() => {
-                User.getUserIdAndName = stubbedLookup;
-            });
-
-            const attemptAs = (username, extra) => {
-                currentPassword = 'wrong-pass';
-                return login(username, currentPassword, extra);
-            };
-
-            it('a full queue answers Busy for both, token back for both', async () => {
-                const { username, userId } = addUser();
-                LoginLimiter._setSlots(1);
-                const release = hold(1 + LoginLimiter.MaxQueued);
-                const real = await attemptAs(username, { remoteAddress: '203.0.113.30' });
-                const unknown = await attemptAs('no-such-user', {
-                    remoteAddress: '203.0.113.31',
+                beforeEach(() => {
+                    stubbedLookup = User.getUserIdAndName;
+                    User.getUserIdAndName = (name, cb) =>
+                        stubbedLookup(name, (err, uid, un) => {
+                            if (err) {
+                                return User.generatePasswordDerivedKey(
+                                    currentPassword,
+                                    'unknown-user-salt',
+                                    User.PBKDF2,
+                                    e => cb(shape(e, err))
+                                );
+                            }
+                            return cb(null, uid, un);
+                        });
                 });
-                assert.equal(real.err.code, Errors.Busy().code);
-                assert.equal(unknown.err.code, Errors.Busy().code);
-                assert.equal(tokensOf('203.0.113.30'), 'full');
-                assert.equal(tokensOf('203.0.113.31'), 'full');
-                assert.equal(failedCount(userId), 0);
-                release();
-            });
 
-            it('a caller gone while queued: ClientEnded for both', async () => {
-                const { username } = addUser();
-                const results = [];
-                for (const [name, remoteAddress] of [
-                    [username, '203.0.113.32'],
-                    ['no-such-user', '203.0.113.33'],
-                ]) {
-                    LoginLimiter._setSlots(1);
-                    const release = hold(1);
-                    let gone = false;
-                    const pending = attemptAs(name, {
-                        remoteAddress,
-                        isCallerGone: () => gone,
-                    });
-                    for (let i = 0; i < 5; ++i) {
-                        await new Promise(resolve => setImmediate(resolve));
-                    }
-                    gone = true;
-                    release();
-                    const { err } = await pending;
-                    results.push([err.reasonCode, tokensOf(remoteAddress)]);
-                }
-                assert.deepEqual(results, [
-                    [ErrorReasons.ClientEnded, 'full'],
-                    [ErrorReasons.ClientEnded, 'full'],
-                ]);
-            });
+                afterEach(() => {
+                    User.getUserIdAndName = stubbedLookup;
+                });
 
-            it('otherwise one derivation each, and the same wait', async () => {
-                const { username } = addUser();
-                const run = async (name, remoteAddress) => {
-                    waits.length = 0;
-                    const before = derivations;
-                    for (let i = 0; i < 4; ++i) {
-                        await attemptAs(name, { remoteAddress });
-                    }
-                    return { waits: waits.slice(), derivations: derivations - before };
+                const attemptAs = (username, extra) => {
+                    currentPassword = 'wrong-pass';
+                    return login(username, currentPassword, extra);
                 };
-                const real = await run(username, '203.0.113.34');
-                const unknown = await run('no-such-user', '203.0.113.35');
-                assert.deepEqual(unknown, real);
-                assert.equal(real.derivations, 4);
+
+                it('a full queue answers Busy for both, token back for both', async () => {
+                    const { username, userId } = addUser();
+                    LoginLimiter._setSlots(1);
+                    const release = hold(1 + LoginLimiter.MaxQueued);
+                    const real = await attemptAs(username, {
+                        remoteAddress: '203.0.113.30',
+                    });
+                    const unknown = await attemptAs('no-such-user', {
+                        remoteAddress: '203.0.113.31',
+                    });
+                    assert.equal(real.err.code, Errors.Busy().code);
+                    assert.equal(unknown.err.code, Errors.Busy().code);
+                    assert.equal(tokensOf('203.0.113.30'), 'full');
+                    assert.equal(tokensOf('203.0.113.31'), 'full');
+                    assert.equal(failedCount(userId), 0);
+                    release();
+                });
+
+                it('a caller gone while queued: ClientEnded for both', async () => {
+                    const { username } = addUser();
+                    const results = [];
+                    for (const [name, remoteAddress] of [
+                        [username, '203.0.113.32'],
+                        ['no-such-user', '203.0.113.33'],
+                    ]) {
+                        LoginLimiter._setSlots(1);
+                        const release = hold(1);
+                        let gone = false;
+                        const pending = attemptAs(name, {
+                            remoteAddress,
+                            isCallerGone: () => gone,
+                        });
+                        for (let i = 0; i < 5; ++i) {
+                            await new Promise(resolve => setImmediate(resolve));
+                        }
+                        gone = true;
+                        release();
+                        const { err } = await pending;
+                        results.push([err.reasonCode, tokensOf(remoteAddress)]);
+                    }
+                    assert.deepEqual(results, [
+                        [ErrorReasons.ClientEnded, 'full'],
+                        [ErrorReasons.ClientEnded, 'full'],
+                    ]);
+                });
+
+                it('otherwise one derivation each, and the same wait', async () => {
+                    const { username } = addUser();
+                    const run = async (name, remoteAddress) => {
+                        waits.length = 0;
+                        const before = derivations;
+                        for (let i = 0; i < 4; ++i) {
+                            await attemptAs(name, { remoteAddress });
+                        }
+                        return {
+                            waits: waits.slice(),
+                            derivations: derivations - before,
+                        };
+                    };
+                    const real = await run(username, '203.0.113.34');
+                    const unknown = await run('no-such-user', '203.0.113.35');
+                    assert.deepEqual(unknown, real);
+                    assert.equal(real.derivations, 4);
+                });
+            })
+        );
+
+        it('without a stand-in, an unknown name never reaches the gate (#1179)', async () => {
+            const { username } = addUser();
+            LoginLimiter._setSlots(1);
+            const release = hold(1 + LoginLimiter.MaxQueued);
+            const real = await login(username, 'wrong-pass', {
+                remoteAddress: '203.0.113.36',
             });
+            const unknown = await login('no-such-user', 'wrong-pass', {
+                remoteAddress: '203.0.113.37',
+            });
+            release();
+            //  the real name is turned away by the gate, token back; the
+            //  unknown one is answered at once, as before this limiter,
+            //  and its token is spent
+            assert.equal(real.err.code, Errors.Busy().code);
+            assert.equal(tokensOf('203.0.113.36'), 'full');
+            assert.equal(unknown.err.code, ErrorCodes.DoesNotExist);
+            assert.equal(tokensOf('203.0.113.37'), 1);
         });
 
         it('corrupt stored hash params: an error, and the slot is given back', async () => {

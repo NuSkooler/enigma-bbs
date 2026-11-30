@@ -816,18 +816,11 @@ module.exports = class User {
                 },
                 function fetchUserId(callback) {
                     //
-                    //  A user name that does not exist answers here. Any
-                    //  stand-in derivation made for it (so the answer takes
-                    //  as long as a wrong password's; #1179) must go through
-                    //  User.generatePasswordDerivedKey() from this callback,
-                    //  inside the attempt, and pass the gate's errors on as
-                    //  a real name's check does, keeping its own otherwise:
-                    //
-                    //      e => callback(LoginLimiter.isGateError(e) ? e : err)
-                    //
-                    //  Swallowing them would answer Busy, or a caller gone
-                    //  (ClientEnded, which SSH shows through the disconnect
-                    //  count), for a real name only.
+                    //  A stand-in derivation for a name that does not exist
+                    //  (#1179) goes through User.generatePasswordDerivedKey()
+                    //  from this callback, inside the attempt. If the gate
+                    //  gives up on it, the answer is the gate's (see the end),
+                    //  whatever it passes on.
                     //
                     User.getUserIdAndName(username, (err, uid, un) => {
                         tempAuthInfo.userId = uid;
@@ -959,6 +952,22 @@ module.exports = class User {
                 //  for) is the same as to a wrong one (REST).
                 //
                 const attempt = tempAuthInfo.limiterAttempt;
+
+                //
+                //  A derivation the gate gave up on (too busy, or the caller
+                //  went) answers with the gate's error, real name or not,
+                //  and counts toward nothing: the same answer and effects
+                //  for a name that does not exist (its stand-in derivation,
+                //  if any) as for one that does.
+                //
+                if (attempt && attempt.gateError) {
+                    attempt.finish();
+                    if (authInfo.deferRefund) {
+                        authInfo.refundAttempt = () => {};
+                    }
+                    return cb(attempt.gateError);
+                }
+
                 const accepted = !err && true === tempAuthInfo.passwordOk;
                 if (attempt) {
                     if (accepted && !authInfo.deferRefund) {
