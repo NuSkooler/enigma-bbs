@@ -437,6 +437,11 @@ function _laneNext(lane) {
         const waiter = lane.queue[lane.head];
         lane.queue[lane.head] = null;
         lane.head += 1;
+        if (lane.head > 64 && lane.head * 2 > lane.queue.length) {
+            //  past half: drop the spent slots before the head
+            lane.queue = lane.queue.slice(lane.head);
+            lane.head = 0;
+        }
         if (!waiter.left) {
             return waiter;
         }
@@ -834,11 +839,10 @@ function _refuseBusy(job) {
 //
 //  Queue |job| in the first tier. When it is full, the newest job of the
 //  address with the most queued gives way (Busy), unless that is |job|'s
-//  own address (then |job| does). A derivation of no address (a signup, a
-//  shared address) never gives way to an address with more queued; but
-//  when those hold more than half the tier, an address with nothing queued
-//  takes the newest one's place, so a flood through a shared address can
-//  not keep everyone else out either.
+//  own address (then |job| does). Derivations of no address (signups, a
+//  shared address) never give way to an address with more queued, except
+//  while they hold more than half the tier: then a new one of them is
+//  refused, and an address with nothing queued takes the newest one's place.
 //
 function _queueFirstTier(job) {
     if (firstTier.length >= MaxQueued) {
@@ -852,6 +856,9 @@ function _queueFirstTier(job) {
         ) {
             _refuseBusy(firstTier.popNewest(NoAddressKey));
             return firstTier.push(job);
+        }
+        if (NoAddressKey === job.key && firstTier.countOf(NoAddressKey) > MaxQueued / 2) {
+            return _refuseBusy(job);
         }
         const largest = firstTier.largestAddressKey();
         const own = firstTier.countOf(job.key);

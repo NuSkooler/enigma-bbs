@@ -292,6 +292,31 @@ describe('login limiter (#1224)', function () {
             }
         });
 
+        it('drops the spent places from an address’s queue as it moves on', async () => {
+            failedLogin.perAddress = 1;
+            const attempts = [];
+            for (let i = 0; i < 301; ++i) {
+                LoginLimiter.beforeCheck(Public, {}, (err, attempt) =>
+                    attempts.push(attempt)
+                );
+            }
+            await tick();
+            attempts.shift().finish(); //  the free one, not in the queue
+            for (let i = 0; i < 200; ++i) {
+                while (0 === attempts.length) {
+                    await tick();
+                }
+                attempts.shift().finish();
+            }
+            const lane = LoginLimiter._state().lanes.get(Public);
+            assert.ok(lane.queue.length - lane.head <= 100, 'what is left');
+            assert.ok(lane.queue.length < 200, `${lane.queue.length} places held`);
+            while (attempts.length > 0 || lane.live > 0) {
+                await tick();
+                attempts.splice(0).forEach(a => a.finish());
+            }
+        });
+
         it('a check that fails to start is answered with the error; the one that let it go is not', async () => {
             for (let i = 0; i < 10; ++i) {
                 await fail(Public);
@@ -999,6 +1024,82 @@ describe('login limiter (#1224)', function () {
             assert.ok(log.includes('start k0'), 'the next in turn still goes next');
             attempts.forEach(a => a.finish());
             await drain(releases);
+        });
+
+        it('a sustained no-address flood can not turn keyed logins away', async () => {
+            //  one stand-in clock for the waits, the lane and the hashing
+            let virtual = 0;
+            let pending = [];
+            const schedule = (fn, ms) => {
+                const t = { due: virtual + ms, fn, dead: false };
+                pending.push(t);
+                return t;
+            };
+            const cancel = t => {
+                if (t) {
+                    t.dead = true;
+                }
+            };
+            LoginLimiter._setClock(() => clock + virtual);
+            LoginLimiter._setTimer(schedule);
+            LoginLimiter._setLaneTimer(schedule, cancel);
+            LoginLimiter._setSlots(2);
+            const derive = done => schedule(() => done(null, Buffer.alloc(1)), 50); //  40/s
+            try {
+                const until = 30000;
+                const flood = { hashed: 0, busy: 0 };
+                const keyed = { hashed: 0, busy: 0 };
+                //  ~10x what the gate serves, at times that are not multiples
+                //  of the hash time
+                const arrive = () => {
+                    if (virtual < until) {
+                        LoginLimiter.withHashSlot(
+                            derive,
+                            e => ++flood[e ? 'busy' : 'hashed']
+                        );
+                        schedule(arrive, 2.47);
+                    }
+                };
+                let n = 0;
+                const login = () => {
+                    if (virtual < until) {
+                        LoginLimiter.beforeCheck(
+                            `192.0.2.${1 + (n++ % 5)}`,
+                            {},
+                            (err, attempt) =>
+                                LoginLimiter.withHashSlot(derive, e => {
+                                    ++keyed[e ? 'busy' : 'hashed'];
+                                    attempt.finish();
+                                })
+                        );
+                        schedule(login, 2013);
+                    }
+                };
+                arrive();
+                schedule(login, 1007);
+                while (pending.length > 0 && virtual < until + 10000) {
+                    await tick();
+                    pending = pending.filter(t => !t.dead);
+                    if (0 === pending.length) {
+                        break;
+                    }
+                    let next = pending[0];
+                    for (const t of pending) {
+                        if (t.due < next.due) {
+                            next = t;
+                        }
+                    }
+                    next.dead = true;
+                    virtual = Math.max(virtual, next.due);
+                    next.fn();
+                }
+                await tick();
+                assert.ok(keyed.hashed >= 14, JSON.stringify(keyed));
+                assert.equal(keyed.busy, 0, 'no keyed login turned away');
+                assert.ok(flood.busy > 0, 'the flood is what gave way');
+            } finally {
+                LoginLimiter._setLaneTimer(null);
+            }
         });
 
         it('drops gone callers from a full queue before answering Busy', async () => {
