@@ -5,6 +5,7 @@ This document attempts to track **major** changes and additions in ENiGMA½. For
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **A bad BinkP inbound port no longer crashes startup or leaves the TLS listener up** ([#1222](https://github.com/NuSkooler/enigma-bbs/issues/1222)). A non-numeric, negative or out-of-range `inbound.port` (or `inbound.tls.port`) made Node throw from `listen()` instead of reporting an error, so BinkP startup failed with no clear message and, with TLS on, the TLS listener could stay up. Both ports are now checked first (a whole number from 0 to 65535; 0 still means any free port): a bad one is logged as "Could not start the inbound server" and BinkP inbound stays off.
 * **SyncTERM and other strict SSH clients can connect** ([#1193](https://github.com/NuSkooler/enigma-bbs/issues/1193)). The SSH server identified itself as `SSH-2.0-enigma-bbs-0.6.3-beta-srv`. RFC 4253 allows no hyphens after `SSH-2.0-`, and clients that follow it, such as SyncTERM (DeuceSSH), dropped the connection during the handshake. It is now `SSH-2.0-ENiGMA_BBS_<version>`, e.g. `SSH-2.0-ENiGMA_BBS_0.7.0`, with any hyphen (or other character the RFC disallows) in the version written as an underscore. The legacy key exchanges and ciphers older clients need are unchanged.
 
 * **The Docker image ships sexyz 3.7** ([#896](https://github.com/NuSkooler/enigma-bbs/pull/896)), rebuilt from Synchronet `4f87bfacac` for amd64, arm64 and armv7 (was 3.6).
