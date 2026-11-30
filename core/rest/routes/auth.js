@@ -100,7 +100,15 @@ function _loginHandler(req, resp, webServer, log) {
                 );
             }
 
-            user.authenticateFactor1({ username, password }, authErr => {
+            const authInfo = {
+                username,
+                password,
+                //  the per-address limit on password checks
+                //  (core/login_limiter.js)
+                remoteAddress: webServer.getClientAddress(req),
+                isCallerGone: () => !!req.socket && true === req.socket.destroyed,
+            };
+            user.authenticateFactor1(authInfo, authErr => {
                 if (authErr || !user.authenticated) {
                     log.info({ username }, 'REST API login failed');
                     return problemDetail(

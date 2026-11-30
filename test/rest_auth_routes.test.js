@@ -68,6 +68,9 @@ function makeRoutes() {
             checkRateLimit() {
                 return true;
             },
+            getClientAddress(req) {
+                return req.socket && req.socket.remoteAddress;
+            },
         },
         {
             info() {},

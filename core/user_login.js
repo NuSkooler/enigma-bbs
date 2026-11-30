@@ -55,6 +55,13 @@ function userLogin(client, username, password, options, cb) {
     authInfo.type = options.authType || User.AuthFactor1Types.Password;
     authInfo.pubKey = options.ctx;
 
+    //  the per-address limit on password checks (see core/login_limiter.js):
+    //  whose budget this is, and whether anyone still waits for the answer
+    authInfo.remoteAddress = client.remoteAddress;
+    authInfo.isCallerGone = () =>
+        true === client.clientEnded ||
+        (_.isFunction(options.isAbandoned) && true === options.isAbandoned());
+
     //  the User this login is for; see the check after authentication
     const loginUser = client.user;
 
@@ -68,6 +75,22 @@ function userLogin(client, username, password, options, cb) {
         //
         if (client.clientEnded) {
             return cb(abandonLogin(client, username, err));
+        }
+
+        //
+        //  Given up on before the password was checked, as the caller had
+        //  moved on (see authInfo.isCallerGone): no attempt, so not a failed
+        //  one either.
+        //
+        if (err && ErrorReasons.ClientEnded === err.reasonCode) {
+            return cb(
+                abandonLogin(
+                    client,
+                    username,
+                    err,
+                    'Login abandoned: the client moved on before its password was checked'
+                )
+            );
         }
 
         if (err) {

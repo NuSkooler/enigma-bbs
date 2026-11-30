@@ -176,7 +176,16 @@ class NNTPServer extends NNTPServerBase {
         return new Promise(resolve => {
             const user = new User();
             user.authenticateFactor1(
-                { type: User.AuthFactor1Types.Password, username, password },
+                {
+                    type: User.AuthFactor1Types.Password,
+                    username,
+                    password,
+                    //  the raw socket address: the per-address limit on
+                    //  password checks keys on it (core/login_limiter.js)
+                    remoteAddress: session.in_stream && session.in_stream.remoteAddress,
+                    isCallerGone: () =>
+                        !!session.out_stream && !session.out_stream.writable,
+                },
                 err => {
                     if (err) {
                         this.log.warn(

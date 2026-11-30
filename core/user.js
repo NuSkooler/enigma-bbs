@@ -11,6 +11,7 @@ const Events = require('./events.js');
 const UserProps = require('./user_property.js');
 const Log = require('./logger.js').log;
 const StatLog = require('./stat_log.js');
+const LoginLimiter = require('./login_limiter.js');
 const { generateActorKeyPair } = require('./activitypub/key_pair.js');
 
 //  deps
@@ -692,6 +693,12 @@ module.exports = class User {
                 hashParams,
                 (err, dk) => {
                     if (err) {
+                        //  given up on without hashing (the caller went, or
+                        //  too much was waiting): no attempt at the password
+                        if (LoginLimiter.isGateError(err)) {
+                            tempAuthInfo.notCounted = true;
+                            tempAuthInfo.gateErr = err;
+                        }
                         return callback(err);
                     }
 
@@ -706,6 +713,8 @@ module.exports = class User {
                     ) {
                         return callback(Errors.AccessDenied('Invalid password'));
                     }
+
+                    tempAuthInfo.passwordOk = true;
 
                     //  a legacy hash is upgraded once the login is accepted
                     //  (see upgradePasswordHash()), never for a refused one
@@ -785,6 +794,27 @@ module.exports = class User {
 
         async.waterfall(
             [
+                function checkAddressBudget(callback) {
+                    //
+                    //  A password check from an address over its failed
+                    //  login budget waits first (see core/login_limiter.js).
+                    //  Before the user name is looked up: the wait depends
+                    //  on the address alone. What follows runs in the
+                    //  attempt's store, so its derivation takes the
+                    //  attempt's place in the hash queue.
+                    //
+                    if (User.AuthFactor1Types.SSHPubKey === authInfo.type) {
+                        return callback(null);
+                    }
+                    LoginLimiter.beforeCheck(
+                        authInfo.remoteAddress,
+                        { isCallerGone: authInfo.isCallerGone },
+                        (err, attempt) => {
+                            tempAuthInfo.limiterAttempt = attempt;
+                            return callback(err);
+                        }
+                    );
+                },
                 function fetchUserId(callback) {
                     //  get user ID
                     User.getUserIdAndName(username, (err, uid, un) => {
@@ -902,6 +932,23 @@ module.exports = class User {
                 },
             ],
             err => {
+                //
+                //  The address's token comes back for a password that
+                //  checked out, or a check given up on before hashing as
+                //  its caller went; it is spent otherwise.
+                //
+                const attempt = tempAuthInfo.limiterAttempt;
+                if (attempt) {
+                    if (
+                        tempAuthInfo.passwordOk ||
+                        (tempAuthInfo.gateErr &&
+                            ErrorReasons.ClientEnded === tempAuthInfo.gateErr.reasonCode)
+                    ) {
+                        attempt.succeeded();
+                    }
+                    attempt.finish();
+                }
+
                 if (err) {
                     const isAccountStatusErr = [
                         ErrorReasons.Disabled,
@@ -1730,14 +1777,22 @@ module.exports = class User {
             options = User.PBKDF2;
         }
 
-        password = Buffer.from(password).toString('hex');
-
-        crypto.pbkdf2(
-            password,
-            salt,
-            options.iterations,
-            options.keyLen,
-            options.digest,
+        //
+        //  Within the board-wide limit on derivations (see
+        //  core/login_limiter.js). Bad input throws here, inside the gate,
+        //  which gives the slot back and calls back with the error.
+        //
+        LoginLimiter.withHashSlot(
+            done => {
+                crypto.pbkdf2(
+                    Buffer.from(password).toString('hex'),
+                    salt,
+                    options.iterations,
+                    options.keyLen,
+                    options.digest,
+                    done
+                );
+            },
             (err, dk) => {
                 if (err) {
                     return cb(err);
