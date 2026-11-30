@@ -42,7 +42,9 @@ curl -o- https://raw.githubusercontent.com/NuSkooler/enigma-bbs/master/misc/inst
 The script itself always comes from `master`, as above; it can install any version.
 
 :::note
-Until the first release is published, `latest` finds none and the script installs `master`, saying so. It does the same if GitHub cannot be reached or refuses the request (GitHub limits how often a machine can ask without signing in), so the installation carries on either way. Set `ENIGMA_VERSION` if you need a particular version.
+Until the first release is published, GitHub answers that there is none and the script installs `master`, saying so. If GitHub cannot be asked, because it cannot be reached or refuses the request (GitHub limits how often a machine can ask without signing in), the header shows the version as unknown, and the script stops with an error rather than guess when an option that installs ENiGMA½ runs: nothing is installed. A token GitHub rejects is ignored with a warning. Try again later, set `GITHUB_TOKEN` to a GitHub token (it is sent to `api.github.com` only, for this lookup), or set `ENIGMA_VERSION` to a version or branch.
+
+Running the script again over an existing install that is on a branch, such as `master`, leaves it on that branch (or on its commit, if that is not a release) and brings it up to date, unless `ENIGMA_VERSION` is set. To move it to the latest release, run it with `ENIGMA_VERSION=latest`.
 :::
 
 `ENIGMA_BRANCH`, the setting before `ENIGMA_VERSION`, still works: `ENIGMA_BRANCH=master` installs `master`. If both are set, `ENIGMA_VERSION` is used.
