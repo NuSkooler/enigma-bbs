@@ -36,7 +36,7 @@ _Notes for changes merged since the last release. They apply when you upgrade to
 
   **What changes by itself:** when nothing is mounted at `/enigma-bbs/file_base`, the container links it to the `filebase` volume, and when nothing is mounted at `/enigma-bbs/mail`, it links that to the `/mail` volume, so the default paths store into the volumes. No config change is needed. A `fileBase.areaStoragePrefix` you already pointed at `/enigma-bbs/filebase/`, mail paths that already point at `/mail/...`, and a mount of your own at either path keep working as they are. `userdata` is now a volume. At each start the container logs how many of the image's stock art, config, mods and web files your mounted directories lack; see [Docker](./website/src/content/docs/installation/docker.md#stock-files-after-an-upgrade).
 
-  **Action:** before you recreate the container with the new image, while the old one is still there, copy what it holds onto the host. From the directory with your other volumes:
+  **Action:** before you recreate the container with the new image, and while the old one is still **running** (`docker exec` needs a running container; `docker start ENiGMABBS` first if it's stopped), copy what it holds onto the host. From the directory with your other volumes:
 
   ```bash
   docker exec ENiGMABBS sh -c 'cp -a /enigma-bbs/file_base/. /enigma-bbs/filebase/'
