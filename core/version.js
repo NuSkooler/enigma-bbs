@@ -4,10 +4,10 @@
 //
 //  The ENiGMA½ version, for everything that shows or sends one (#1194).
 //
-//  Two forms:
+//  Three forms:
 //
-//  getVersion() -- what this install really is. Shown by --version, the WFC
-//  and %VN / %VL, logged at startup, and served by NodeInfo and the REST API:
+//  getVersion() -- what this install really is. Shown by --version, logged
+//  at startup, and served by NodeInfo and the REST API:
 //
 //    * Exactly on a release tag (vX.Y.Z or vX.Y.Z-rc.N): X.Y.Z (X.Y.Z-rc.N).
 //    * Commits after one:   X.Y.Z-14-gabc1234 -- the nearest v[0-9]* tag,
@@ -22,6 +22,10 @@
 //  at a release. For places with a length or format limit, or that another
 //  system parses: the FTN tearline, PID and Via, QWK, drop files, the SSH
 //  identification string, MRC and bbs_link.
+//
+//  getShortVersion() -- just X.Y.Z of the release version (0.7.0 for
+//  0.7.0-beta), what callers are shown: %VN and %VL, so the login screen,
+//  the WFC and the like say no more than that, and fit the art.
 //
 //  Worked out once, on first call (startup asks for it early), never per
 //  call. This module requires nothing of ENiGMA's -- no config, no logger --
@@ -49,6 +53,7 @@ const GitLocationEnvVars = [
 
 exports.getVersion = getVersion;
 exports.getReleaseVersion = getReleaseVersion;
+exports.getShortVersion = getShortVersion;
 
 //  for tests
 exports.formatDescribe = formatDescribe;
@@ -60,6 +65,15 @@ let cachedVersion;
 
 function getReleaseVersion() {
     return require('../package.json').version;
+}
+
+//  |releaseVersion| is for tests; the package.json version otherwise. One
+//  that does not start with X.Y.Z is returned as it is.
+function getShortVersion(releaseVersion) {
+    const release =
+        undefined === releaseVersion ? getReleaseVersion() : String(releaseVersion);
+    const m = /^(\d+\.\d+\.\d+)/.exec(release);
+    return m ? m[1] : release;
 }
 
 function getVersion() {

@@ -238,6 +238,25 @@ describe('version (core/version.js)', function () {
             assert.equal(version.getVersion(), v);
         });
 
+        it('getShortVersion is X.Y.Z of the package.json version', () => {
+            const short = version.getShortVersion();
+            assert.match(short, /^\d+\.\d+\.\d+$/);
+            assert.ok(version.getReleaseVersion().startsWith(short));
+        });
+
+        [
+            ['0.7.0', '0.7.0'],
+            ['0.6.3-beta', '0.6.3'],
+            ['0.7.0-rc.1', '0.7.0'],
+            ['10.20.30-alpha.2+build', '10.20.30'],
+            ['1.2', '1.2'],
+            ['unknown', 'unknown'],
+        ].forEach(([release, expected]) => {
+            it(`getShortVersion: ${release} -> ${expected}`, () => {
+                assert.equal(version.getShortVersion(release), expected);
+            });
+        });
+
         it('the install root is the ENiGMA tree, not the process cwd', () => {
             assert.equal(version.InstallRoot, paths.resolve(__dirname, '..'));
         });

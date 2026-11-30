@@ -33,7 +33,7 @@ There are many predefined MCI codes that can be used anywhere on the system (pla
 |------|--------------|
 | `BN` | Board Name |
 | `VL` | Version *label*, e.g. "ENiGMA½ v0.7.0" |
-| `VN` | Version *number*, e.g. "0.7.0", or "0.7.0-14-gabc1234" on a git checkout between releases |
+| `VN` | Version *number*, e.g. "0.7.0": the release's major.minor.patch only (no pre-release tag or git commit; `--version` shows the full version) |
 | `SN` | SysOp username |
 | `SR` | SysOp real name |
 | `SL` | SysOp location |
