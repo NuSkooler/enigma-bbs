@@ -120,6 +120,12 @@ fatal_error() {
     exit 1
 }
 
+#  Text to put in a message that log prints through printf %b: backslashes
+#  made literal, so git's own words, or a path, print as they are.
+enigma_literal() {
+    printf '%s' "${1//\\/\\\\}"
+}
+
 check_exists() {
     command -v "$1" >/dev/null 2>&1
 }
@@ -216,18 +222,25 @@ enigma_resolve_version() {
             elif [[ "$GIT_RC" -ne 1 ]]; then
                 #  1 is "not on a branch"; anything else is git failing
                 ENIGMA_VERSION_LABEL="unknown (cannot read the existing install)"
-                ENIGMA_RESOLVE_ERROR="Could not read the existing install in ${DIR} with git: ${CURRENT}\nIf git says the repository has 'dubious ownership', run: git config --global --add safe.directory ${DIR}\nThen run the installer again."
+                ENIGMA_RESOLVE_ERROR="Could not read the existing install in $(enigma_literal "${DIR}") with git: $(enigma_literal "${CURRENT}")\nIf git says the repository has 'dubious ownership', run: git config --global --add safe.directory \"$(enigma_literal "${DIR}")\"\nThen run the installer again."
                 ENIGMA_VERSION_NOTE="Could not read the existing install in ${DIR} with git; the installer stops before it changes anything."
                 return 0
             fi
             #  detached: a release (exactly on a vX.Y.Z tag) goes on to the
             #  latest one; anything else is somebody's own commit
             local AT_TAG SHA
-            AT_TAG=$(command git -C "$DIR" describe --tags --exact-match HEAD 2>/dev/null || true)
-            if ! [[ "$AT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$ ]]; then
+            #  any tag on the commit will do, lightweight or annotated
+            local ON_RELEASE=""
+            while IFS= read -r AT_TAG; do
+                if [[ "$AT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$ ]]; then
+                    ON_RELEASE=yes
+                    break
+                fi
+            done < <(command git -C "$DIR" tag --points-at HEAD 2>/dev/null || true)
+            if [[ -z "$ON_RELEASE" ]]; then
                 if ! SHA=$(command git -C "$DIR" rev-parse -q --verify HEAD 2>&1); then
                     ENIGMA_VERSION_LABEL="unknown (cannot read the existing install)"
-                    ENIGMA_RESOLVE_ERROR="Could not read the existing install in ${DIR} with git: ${SHA}\nIf git says the repository has 'dubious ownership', run: git config --global --add safe.directory ${DIR}\nThen run the installer again."
+                    ENIGMA_RESOLVE_ERROR="Could not read the existing install in $(enigma_literal "${DIR}") with git: $(enigma_literal "${SHA}")\nIf git says the repository has 'dubious ownership', run: git config --global --add safe.directory \"$(enigma_literal "${DIR}")\"\nThen run the installer again."
                     ENIGMA_VERSION_NOTE="Could not read the existing install in ${DIR} with git; the installer stops before it changes anything."
                     return 0
                 fi
@@ -265,6 +278,8 @@ enigma_resolve_version() {
             local WHY="it could not be reached, or it is rate limited"
             if [[ "$RC" -eq 3 ]]; then
                 WHY="it rejected GITHUB_TOKEN (HTTP 401), and the lookup without it failed too"
+            elif [[ -n "$GITHUB_TOKEN_REJECTED" ]]; then
+                WHY="it rejected GITHUB_TOKEN (HTTP 401), and the answer to the lookup without it was not a usable release"
             fi
             ENIGMA_VERSION_LABEL="unknown (the latest release could not be looked up)"
             ENIGMA_VERSION_NOTE="Could not look up the latest release of ${REPO} on GitHub: ${WHY}. Quit, or choose an option that does not install ENiGMA½ itself."

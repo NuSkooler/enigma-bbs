@@ -197,6 +197,17 @@ exit 0
                 assert.doesNotMatch(r.stderr, /rate limited, or/);
             });
 
+            it('keeps the rejected-token note when the retry answers with no usable tag', function () {
+                const r = run(`${RESOLVE}; enigma_require_resolved`, {
+                    ...TOKEN,
+                    FAKE_STATUS_NOTOKEN: '200',
+                    FAKE_BODY: '{"tag_name": "../x y"}',
+                });
+                assert.notEqual(r.status, 0);
+                assert.match(r.stderr, /rejected GITHUB_TOKEN/);
+                assert.match(r.stderr, /not a usable release/);
+            });
+
             it('does not retry a 401 when there was no token', function () {
                 const r = run(RESOLVE, { FAKE_STATUS: '401' });
                 assert.equal(r.curlLog.trim().split('\n').length, 1);
@@ -335,6 +346,38 @@ exit 0
                 g('checkout', '-q', '--detach');
                 const r = run(RESOLVE, { ENIGMA_INSTALL_DIR: d, ...OK });
                 assert.match(r.stdout, /tag=v0\.7\.0 branch=$/m);
+            });
+
+            it('with a lightweight release tag and an annotated tag of another name, upgrades', function () {
+                const { d, g } = mk('two-tags');
+                g('tag', 'v0.6.9');
+                g(
+                    '-c',
+                    'user.name=t',
+                    '-c',
+                    'user.email=t@t',
+                    'tag',
+                    '-a',
+                    'build-1',
+                    '-m',
+                    'x'
+                );
+                g('checkout', '-q', '--detach');
+                const r = run(RESOLVE, { ENIGMA_INSTALL_DIR: d, ...OK });
+                assert.match(r.stdout, /tag=v0\.7\.0 branch=$/m);
+            });
+
+            it("prints git's words and the path literally, and quotes the path", function () {
+                const d = paths.join(tmp, 'we ird\\nname');
+                fs.mkdirSync(paths.join(d, '.git'), { recursive: true });
+                const r = run(
+                    //  git's message is replaced by one with backslashes in it
+                    `command() { if [ "$1" = git ]; then echo 'bad \\n \\t \\\\ thing'; return 128; fi; builtin command "$@"; }; ${RESOLVE}; enigma_require_resolved`,
+                    { ENIGMA_INSTALL_DIR: d, ...OK }
+                );
+                assert.notEqual(r.status, 0);
+                assert.ok(r.stderr.includes('bad \\n \\t \\\\ thing'), r.stderr);
+                assert.ok(r.stderr.includes(`safe.directory "${d}"`), r.stderr);
             });
 
             it('past a release tag (a commit on top), stays where it is', function () {
