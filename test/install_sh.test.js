@@ -43,7 +43,9 @@ describe('misc/install.sh', function () {
             paths.join(bin, 'curl'),
             `#!/usr/bin/env bash
 echo "$@" >> "$FAKE_CURL_LOG"
-out=""; want_code=""
+out=""; want_code=""; has_auth=""
+for a in "$@"; do case "$a" in Authorization*) has_auth=1;; esac; done
+[ -z "$has_auth" ] && [ -n "\${FAKE_STATUS_NOTOKEN:-}" ] && FAKE_STATUS=$FAKE_STATUS_NOTOKEN
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift;;
@@ -107,26 +109,98 @@ exit 0
             assert.match(r.stdout, /note=No release of .* has been published yet/);
         });
 
+        const FAILED = `${RESOLVE}; echo "label=$ENIGMA_VERSION_LABEL"; enigma_require_resolved`;
         for (const [what, status] of [
             ['rate limited (403)', '403'],
             ['a server error (500)', '500'],
             ['a timeout', '000'],
         ]) {
-            it(`stops, and installs nothing, when the lookup fails: ${what}`, function () {
-                const r = run(RESOLVE, { FAKE_STATUS: status });
-                assert.notEqual(r.status, 0);
+            it(`resolves, but stops at the source, when the lookup fails: ${what}`, function () {
+                const r = run(FAILED, { FAKE_STATUS: status });
+                //  resolving (the header, the menu) goes on, with nothing chosen
+                assert.match(r.stdout, /tag= branch=\n/);
+                assert.match(r.stdout, /label=unknown/);
                 assert.doesNotMatch(r.stdout, /branch=master/);
-                assert.match(r.stderr + r.stdout, /Could not look up the latest release/);
-                assert.match(r.stderr + r.stdout, /ENIGMA_VERSION=X\.Y\.Z/);
+                //  what needs the source stops
+                assert.notEqual(r.status, 0);
+                assert.match(r.stderr, /Could not look up the latest release/);
+                assert.match(r.stderr, /ENIGMA_VERSION=X\.Y\.Z/);
+            });
+        }
+
+        it('does not stop Quit or the header: nothing needing the source has run', function () {
+            const r = run(`${RESOLVE}; echo reached-the-menu`, { FAKE_STATUS: '403' });
+            assert.equal(r.status, 0, r.stderr);
+            assert.match(r.stdout, /reached-the-menu/);
+        });
+
+        it('stops download_enigma_source before it touches anything', function () {
+            const dest = paths.join(tmp, 'never-created');
+            const r = run(`${RESOLVE}; download_enigma_source`, {
+                FAKE_STATUS: '403',
+                ENIGMA_INSTALL_DIR: dest,
+            });
+            assert.notEqual(r.status, 0);
+            assert.equal(fs.existsSync(dest), false);
+        });
+
+        for (const fn of ['install_bbs', 'install_dependencies', 'install_everything']) {
+            it(`${fn} stops before asking or installing anything`, function () {
+                const r = run(
+                    `ask_enig_term() { echo ASKED; }; enigma_install_needs() { echo CHECKED; }; ${RESOLVE}; ${fn}`,
+                    { FAKE_STATUS: '403' }
+                );
+                assert.notEqual(r.status, 0);
+                assert.doesNotMatch(r.stdout, /ASKED|CHECKED/);
             });
         }
 
         it('stops when the answer has no usable tag', function () {
-            const r = run(RESOLVE, {
+            const r = run(FAILED, {
                 FAKE_STATUS: '200',
                 FAKE_BODY: '{"tag_name": "../x y"}',
             });
             assert.notEqual(r.status, 0);
+            assert.match(r.stdout, /label=unknown/);
+        });
+
+        describe('a rejected GITHUB_TOKEN (401)', function () {
+            const TOKEN = { GITHUB_TOKEN: 'bad', FAKE_STATUS: '401' };
+            const SHOW = `${RESOLVE}; echo "note=$ENIGMA_VERSION_NOTE"`;
+
+            it('retries without it, and carries on with a warning', function () {
+                const r = run(SHOW, {
+                    ...TOKEN,
+                    FAKE_STATUS_NOTOKEN: '200',
+                    FAKE_BODY: RELEASE,
+                });
+                assert.equal(r.status, 0, r.stderr);
+                assert.match(r.stdout, /tag=v0\.7\.0/);
+                assert.match(r.stdout, /note=GITHUB_TOKEN was rejected/);
+                assert.equal(r.curlLog.trim().split('\n').length, 2);
+                assert.equal((r.curlLog.match(/Authorization/g) || []).length, 1);
+            });
+
+            it('still treats a 404 without it as no release yet', function () {
+                const r = run(SHOW, { ...TOKEN, FAKE_STATUS_NOTOKEN: '404' });
+                assert.match(r.stdout, /branch=master/);
+                assert.match(r.stdout, /GITHUB_TOKEN was rejected/);
+            });
+
+            it('says the token was rejected when the retry fails too', function () {
+                const r = run(`${RESOLVE}; enigma_require_resolved`, {
+                    ...TOKEN,
+                    FAKE_STATUS_NOTOKEN: '403',
+                });
+                assert.notEqual(r.status, 0);
+                assert.match(r.stderr, /rejected GITHUB_TOKEN/);
+                assert.doesNotMatch(r.stderr, /rate limited, or/);
+            });
+
+            it('does not retry a 401 when there was no token', function () {
+                const r = run(RESOLVE, { FAKE_STATUS: '401' });
+                assert.equal(r.curlLog.trim().split('\n').length, 1);
+            });
         });
 
         it('installs master, without asking GitHub, for a source that is not on GitHub', function () {
@@ -205,6 +279,103 @@ exit 0
             const r = run(RESOLVE, { ENIGMA_INSTALL_DIR: dir, FAKE_STATUS: '403' });
             assert.equal(r.status, 0, r.stderr);
             assert.match(r.stdout, /branch=master/);
+        });
+
+        describe('on a detached HEAD, or unreadable', function () {
+            const mk = name => {
+                const d = paths.join(tmp, name);
+                const g = (...a) =>
+                    spawnSync('git', ['-C', d, ...a], { encoding: 'utf8' });
+                fs.mkdirSync(d);
+                g('init', '-q', '-b', 'master');
+                const commit = m =>
+                    g(
+                        '-c',
+                        'user.name=t',
+                        '-c',
+                        'user.email=t@t',
+                        'commit',
+                        '-q',
+                        '--allow-empty',
+                        '-m',
+                        m
+                    );
+                commit('a');
+                return { d, g, commit };
+            };
+            const OK = { FAKE_STATUS: '200', FAKE_BODY: RELEASE };
+
+            it('on its own commit, stays where it is with a note, no lookup', function () {
+                const { d, g, commit } = mk('own-commit');
+                commit('mine');
+                g('checkout', '-q', '--detach');
+                const sha = g('rev-parse', 'HEAD').stdout.trim();
+                const r = run(`${RESOLVE}; echo "note=$ENIGMA_VERSION_NOTE"`, {
+                    ENIGMA_INSTALL_DIR: d,
+                    ...OK,
+                });
+                assert.equal(r.status, 0, r.stderr);
+                assert.match(r.stdout, new RegExp(`tag= branch=${sha}`));
+                assert.match(r.stdout, /not a release, and stays on it/);
+                assert.equal(r.curlLog, '');
+            });
+
+            it('on a tag that is not a release, stays where it is', function () {
+                const { d, g } = mk('odd-tag');
+                g('tag', 'mine-v1');
+                g('checkout', '-q', '--detach');
+                const r = run(RESOLVE, { ENIGMA_INSTALL_DIR: d, ...OK });
+                assert.doesNotMatch(r.stdout, /tag=v0\.7\.0/);
+                assert.equal(r.curlLog, '');
+            });
+
+            it('exactly on a vX.Y.Z tag, upgrades to the latest release', function () {
+                const { d, g } = mk('on-release');
+                g('tag', 'v0.6.9');
+                g('checkout', '-q', '--detach');
+                const r = run(RESOLVE, { ENIGMA_INSTALL_DIR: d, ...OK });
+                assert.match(r.stdout, /tag=v0\.7\.0 branch=$/m);
+            });
+
+            it('past a release tag (a commit on top), stays where it is', function () {
+                const { d, g, commit } = mk('past-release');
+                g('tag', 'v0.6.9');
+                commit('after');
+                g('checkout', '-q', '--detach');
+                const r = run(RESOLVE, { ENIGMA_INSTALL_DIR: d, ...OK });
+                assert.doesNotMatch(r.stdout, /tag=v0\.7\.0/);
+            });
+
+            it('reports git failing, rather than reading it as no branch', function () {
+                //  a .git that git cannot read: the same family as "dubious ownership"
+                const d = paths.join(tmp, 'broken');
+                fs.mkdirSync(paths.join(d, '.git'), { recursive: true });
+                const r = run(
+                    `${RESOLVE}; echo "label=$ENIGMA_VERSION_LABEL"; enigma_require_resolved`,
+                    {
+                        ENIGMA_INSTALL_DIR: d,
+                        ...OK,
+                    }
+                );
+                assert.match(
+                    r.stdout,
+                    /label=unknown \(cannot read the existing install/
+                );
+                assert.notEqual(r.status, 0);
+                assert.match(r.stderr, /Could not read the existing install/);
+                assert.match(r.stderr, /safe\.directory/);
+                assert.equal(r.curlLog, '');
+            });
+
+            it('resolving still succeeds for the menu when git fails', function () {
+                const d = paths.join(tmp, 'broken');
+                const r = run(`${RESOLVE}; echo reached-the-menu`, {
+                    ENIGMA_INSTALL_DIR: d,
+                    ...OK,
+                });
+                assert.equal(r.status, 0, r.stderr);
+                assert.match(r.stdout, /reached-the-menu/);
+            });
         });
 
         it('moves to the release when ENIGMA_VERSION=latest asks for it', function () {
