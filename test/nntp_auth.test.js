@@ -60,6 +60,33 @@ describe('NNTP authentication', function () {
         };
     };
 
+    describe('the per-address limit (#1224)', function () {
+        it('passes the raw socket address, and whether the caller is gone', async function () {
+            let info;
+            User.prototype.authenticateFactor1 = function (authInfo, cb) {
+                info = authInfo;
+                this.authenticated = true;
+                return cb(null);
+            };
+            const server = makeServer();
+            const session = makeSession();
+            session.in_stream.remoteAddress = '::ffff:203.0.113.5';
+            session.out_stream = { writable: true };
+            await server._authenticate(session);
+            assert.equal(info.remoteAddress, '::ffff:203.0.113.5');
+            assert.equal(info.isCallerGone(), false);
+            session.out_stream.writable = false;
+            assert.equal(info.isCallerGone(), true);
+        });
+
+        it('answers a Busy check as any failed login', async function () {
+            const { Errors } = require('../core/enig_error.js');
+            stubFactor1(Errors.Busy('busy'), false);
+            const server = makeServer();
+            assert.equal(await server._authenticate(makeSession()), false);
+        });
+    });
+
     it('accepts a user who passed factor 1 and needs no second factor', async function () {
         stubFactor1(null, true);
         const server = makeServer();

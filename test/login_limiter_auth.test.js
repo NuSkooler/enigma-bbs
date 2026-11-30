@@ -1,0 +1,378 @@
+'use strict';
+
+//
+//  #1224: the per-address budget and the hash gate (core/login_limiter.js)
+//  as User.authenticateFactor1() uses them. On an in-memory user database,
+//  with user.js loaded afresh (it captures the database and Config), as in
+//  user_lockout.test.js.
+//
+
+const { strict: assert } = require('assert');
+const crypto = require('crypto');
+const Database = require('better-sqlite3');
+const _ = require('lodash');
+
+const configModule = require('../core/config.js');
+const configDefault = require('../core/config_default.js');
+const dbModule = require('../core/database.js');
+const Events = require('../core/events.js');
+const UserProps = require('../core/user_property.js');
+const LoginLimiter = require('../core/login_limiter.js');
+const { Errors, ErrorReasons } = require('../core/enig_error.js');
+
+const FreshPaths = [
+    '../core/stat_log.js',
+    '../core/user_group.js',
+    '../core/user.js',
+].map(p => require.resolve(p));
+
+const RightPass = 'right-pass';
+
+describe('login limiter in authenticateFactor1() (#1224)', function () {
+    this.timeout(20000); //  PBKDF2
+
+    let saved;
+    let previousConfig;
+    let config;
+    let db;
+    let User;
+    let passProps;
+    let order;
+    let waits;
+    let derivations;
+    let gated;
+    let realPbkdf2;
+    let realWithHashSlot;
+    let realGetUserIdAndName;
+
+    before(done => {
+        config = _.merge(configDefault(), {
+            debug: { assertsEnabled: false },
+            users: {
+                failedLogin: {
+                    disconnect: 0,
+                    lockAccount: 50,
+                    autoUnlockMinutes: 60,
+                    perAddress: 2,
+                    perAddressWindowMinutes: 10,
+                },
+            },
+        });
+        previousConfig = configModule._pushTestConfig(config);
+
+        db = new Database(':memory:');
+        db.exec(`
+            CREATE TABLE user (
+                id          INTEGER PRIMARY KEY,
+                user_name   VARCHAR NOT NULL,
+                UNIQUE(user_name)
+            );
+            CREATE TABLE user_property (
+                user_id     INTEGER NOT NULL,
+                prop_name   VARCHAR NOT NULL,
+                prop_value  VARCHAR,
+                UNIQUE(user_id, prop_name)
+            );
+            CREATE TABLE user_group_member (
+                group_name  VARCHAR NOT NULL,
+                user_id     INTEGER NOT NULL,
+                UNIQUE(group_name, user_id)
+            );
+        `);
+
+        saved = {
+            modules: FreshPaths.map(p => require.cache[p]),
+            userDb: dbModule.dbs.user,
+            emit: Events.emit,
+        };
+        dbModule.dbs.user = db;
+        FreshPaths.forEach(p => delete require.cache[p]);
+        Events.emit = () => true;
+
+        require(FreshPaths[0]);
+        require(FreshPaths[1]);
+        User = require(FreshPaths[2]);
+
+        User.generatePasswordDerivedKeyAndSalt(RightPass, (err, info) => {
+            if (err) {
+                return done(err);
+            }
+            passProps = {
+                [UserProps.PassPbkdf2Salt]: info.salt,
+                [UserProps.PassPbkdf2Dk]: info.dk,
+                [UserProps.PassHashParams]: JSON.stringify(User.PBKDF2),
+            };
+            return done();
+        });
+    });
+
+    after(() => {
+        FreshPaths.forEach((p, i) => {
+            if (saved.modules[i]) {
+                require.cache[p] = saved.modules[i];
+            } else {
+                delete require.cache[p];
+            }
+        });
+        dbModule.dbs.user = saved.userDb;
+        Events.emit = saved.emit;
+        configModule._popTestConfig(previousConfig);
+        db.close();
+    });
+
+    beforeEach(() => {
+        LoginLimiter._reset();
+        order = [];
+        waits = [];
+        derivations = 0;
+        gated = 0;
+
+        LoginLimiter._setTimer((fn, ms) => {
+            order.push('wait');
+            waits.push(ms);
+            return setImmediate(fn);
+        });
+
+        realPbkdf2 = crypto.pbkdf2;
+        crypto.pbkdf2 = (...args) => {
+            derivations += 1;
+            return realPbkdf2(...args);
+        };
+        realWithHashSlot = LoginLimiter.withHashSlot;
+        LoginLimiter.withHashSlot = (...args) => {
+            gated += 1;
+            return realWithHashSlot(...args);
+        };
+        realGetUserIdAndName = User.getUserIdAndName;
+        User.getUserIdAndName = (...args) => {
+            order.push('lookup');
+            return realGetUserIdAndName(...args);
+        };
+    });
+
+    afterEach(() => {
+        crypto.pbkdf2 = realPbkdf2;
+        LoginLimiter.withHashSlot = realWithHashSlot;
+        User.getUserIdAndName = realGetUserIdAndName;
+        LoginLimiter._setTimer(null);
+        LoginLimiter._setSlots();
+        LoginLimiter._reset();
+    });
+
+    let userSeq = 0;
+    function addUser(props = {}) {
+        const username = `limituser${++userSeq}`;
+        const userId = Number(
+            db.prepare('INSERT INTO user (user_name) VALUES (?)').run(username)
+                .lastInsertRowid
+        );
+        const stmt = db.prepare(
+            'INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, ?, ?)'
+        );
+        _.each(
+            Object.assign(
+                { [UserProps.AccountStatus]: String(User.AccountStatus.active) },
+                passProps,
+                props
+            ),
+            (value, name) => stmt.run(userId, name, String(value))
+        );
+        return { username, userId };
+    }
+
+    const failedCount = userId => {
+        const row = db
+            .prepare(
+                'SELECT prop_value FROM user_property WHERE user_id = ? AND prop_name = ?'
+            )
+            .get(userId, UserProps.FailedLoginAttempts);
+        return row ? parseInt(row.prop_value, 10) : 0;
+    };
+
+    function login(username, password, extra = {}) {
+        return new Promise(resolve => {
+            const user = new User();
+            user.authenticateFactor1(
+                Object.assign(
+                    { username, password, type: User.AuthFactor1Types.Password },
+                    extra
+                ),
+                err => resolve({ err, user })
+            );
+        });
+    }
+
+    const tokensOf = address => {
+        const entry = LoginLimiter._state().entries.get(LoginLimiter.addressKey(address));
+        return entry ? Math.round(entry.tokens * 100) / 100 : 'full';
+    };
+
+    it('waits before the user name is looked up', async () => {
+        const remoteAddress = '203.0.113.10';
+        await login('nobody-here', 'x', { remoteAddress });
+        await login('nobody-here', 'x', { remoteAddress });
+        order.length = 0;
+        await login('nobody-here', 'x', { remoteAddress });
+        assert.deepEqual(order, ['wait', 'lookup']);
+    });
+
+    it('waits the same for a real name as for an unknown one', async () => {
+        const { username } = addUser();
+        const run = async (name, remoteAddress) => {
+            waits.length = 0;
+            for (let i = 0; i < 5; ++i) {
+                await login(name, 'wrong-pass', { remoteAddress });
+            }
+            return waits.slice();
+        };
+        const real = await run(username, '203.0.113.11');
+        const unknown = await run('no-such-user', '203.0.113.12');
+        assert.deepEqual(real, [1000, 2000, 4000]);
+        assert.deepEqual(unknown, real);
+    });
+
+    it('a wrong password: one token, one derivation through the gate, one failure', async () => {
+        const { username, userId } = addUser();
+        const remoteAddress = '203.0.113.13';
+        const { err } = await login(username, 'wrong-pass', { remoteAddress });
+        assert.ok(err);
+        assert.equal(tokensOf(remoteAddress), 1);
+        assert.equal(derivations, 1);
+        assert.equal(gated, 1);
+        assert.equal(failedCount(userId), 1);
+    });
+
+    it('an unknown name: one token; every derivation it makes goes through the gate', async () => {
+        const remoteAddress = '203.0.113.14';
+        const { err } = await login('no-such-user', 'wrong-pass', { remoteAddress });
+        assert.ok(err);
+        assert.equal(tokensOf(remoteAddress), 1);
+        //  none before #1186, one after it: either way, through the gate
+        assert.equal(gated, derivations);
+    });
+
+    it('a locked account: a token, no derivation', async () => {
+        const { username } = addUser({
+            [UserProps.AccountStatus]: String(User.AccountStatus.locked),
+            [UserProps.AccountLockedTs]: new Date().toISOString(),
+            [UserProps.AccountLockedPrevStatus]: String(User.AccountStatus.active),
+        });
+        const remoteAddress = '203.0.113.15';
+        const { err } = await login(username, RightPass, { remoteAddress });
+        assert.equal(err.reasonCode, ErrorReasons.Locked);
+        assert.equal(tokensOf(remoteAddress), 1);
+        assert.equal(derivations, 0);
+    });
+
+    it('the right password gives the token back', async () => {
+        const { username, userId } = addUser();
+        const remoteAddress = '203.0.113.16';
+        await login(username, 'wrong-pass', { remoteAddress });
+        const { err } = await login(username, RightPass, { remoteAddress });
+        assert.ifError(err);
+        assert.equal(tokensOf(remoteAddress), 1, 'only its own token');
+        assert.equal(failedCount(userId), 0);
+    });
+
+    it('an SSH key login neither waits nor takes a token', async () => {
+        const { username } = addUser();
+        const remoteAddress = '203.0.113.17';
+        for (let i = 0; i < 5; ++i) {
+            await login(username, undefined, {
+                remoteAddress,
+                type: User.AuthFactor1Types.SSHPubKey,
+                pubKey: { key: { algo: 'ssh-ed25519', data: Buffer.from('nope') } },
+            });
+        }
+        assert.equal(waits.length, 0);
+        assert.equal(tokensOf(remoteAddress), 'full');
+    });
+
+    it('no remote address: shared, no wait, nothing stored', async () => {
+        const { username } = addUser();
+        for (let i = 0; i < 4; ++i) {
+            const { err } = await login(username, 'wrong-pass');
+            assert.ok(err);
+        }
+        assert.equal(waits.length, 0);
+        assert.equal(LoginLimiter._state().entries.size, 0);
+    });
+
+    describe('when the gate gives up', () => {
+        //  |n| derivations that hold their slot (or queue) until released
+        function hold(n) {
+            const releases = [];
+            for (let i = 0; i < n; ++i) {
+                realWithHashSlot(
+                    done => releases.push(done),
+                    () => {}
+                );
+            }
+            return () => {
+                //  each release starts the next held one, which adds itself
+                for (let i = 0; i < releases.length; ++i) {
+                    releases[i](null, Buffer.alloc(1));
+                }
+            };
+        }
+
+        it('Busy: a normal failure, not counted toward the account lock', async () => {
+            LoginLimiter._setSlots(1);
+            const release = hold(1 + LoginLimiter.MaxQueued);
+            const { username, userId } = addUser();
+            const remoteAddress = '203.0.113.18';
+            const { err } = await login(username, RightPass, { remoteAddress });
+            assert.equal(err.code, Errors.Busy().code);
+            assert.equal(failedCount(userId), 0);
+            assert.equal(tokensOf(remoteAddress), 1, 'still spent');
+            release();
+            assert.equal(LoginLimiter._state().running, 0);
+        });
+
+        it('a caller gone while queued: dropped unhashed, token back, not counted', async () => {
+            LoginLimiter._setSlots(1);
+            const release = hold(1);
+            const { username, userId } = addUser();
+            const remoteAddress = '203.0.113.19';
+            let gone = false;
+            const pending = login(username, 'wrong-pass', {
+                remoteAddress,
+                isCallerGone: () => gone,
+            });
+            //  let it reach the queue
+            for (let i = 0; i < 5; ++i) {
+                await new Promise(resolve => setImmediate(resolve));
+            }
+            assert.equal(LoginLimiter._state().queues[0].length, 1);
+            gone = true;
+            const before = derivations;
+            release();
+            const { err } = await pending;
+            assert.equal(err.reasonCode, ErrorReasons.ClientEnded);
+            assert.equal(derivations, before);
+            assert.equal(failedCount(userId), 0);
+            assert.equal(tokensOf(remoteAddress), 'full');
+        });
+
+        it('corrupt stored hash params: an error, and the slot is given back', async () => {
+            const { username } = addUser({
+                [UserProps.PassHashParams]: JSON.stringify({
+                    iterations: 'many',
+                    keyLen: 64,
+                    digest: 'sha512',
+                }),
+            });
+            const { err } = await login(username, RightPass, {
+                remoteAddress: '203.0.113.20',
+            });
+            assert.ok(err instanceof Error);
+            assert.equal(LoginLimiter._state().running, 0);
+
+            const err2 = await new Promise(resolve =>
+                User.generatePasswordDerivedKey(undefined, 'salt', User.PBKDF2, resolve)
+            );
+            assert.ok(err2 instanceof Error);
+            assert.equal(LoginLimiter._state().running, 0);
+        });
+    });
+});

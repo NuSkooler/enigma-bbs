@@ -7,6 +7,7 @@ const configModule = require('../core/config');
 const { applyUserSchema, applySystemSchema } = require('./helpers/rest_auth_schema');
 
 const dbModule = require('../core/database');
+const { Errors } = require('../core/enig_error');
 
 const API_BASE = '/_enig/api/v1';
 const AUTH_PATH = `${API_BASE}/auth`;
@@ -57,7 +58,7 @@ let User;
 let userDb;
 let testUserId;
 
-function makeRoutes() {
+function makeRoutes(webServerOverrides = {}) {
     const routes = [];
     const errors = [];
     require('../core/rest/routes/auth').register(
@@ -71,6 +72,7 @@ function makeRoutes() {
             getClientAddress(req) {
                 return req.socket && req.socket.remoteAddress;
             },
+            ...webServerOverrides,
         },
         {
             info() {},
@@ -203,6 +205,22 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
             delete require.cache[require.resolve(path)];
         }
     });
+    it('checks the password with the client address the web server works out (#1224)', async () => {
+        const ctx = makeRoutes({ getClientAddress: () => '198.51.100.7' });
+        let info;
+        User.getUserByUsername = (_username, cb) =>
+            cb(null, {
+                authenticateFactor1(authInfo, next) {
+                    info = authInfo;
+                    next(Errors.Busy('busy'));
+                },
+            });
+        const resp = await ctx.request('login');
+        assert.equal(info.remoteAddress, '198.51.100.7');
+        assert.equal(info.isCallerGone(), false);
+        assert.equal(resp.status, 401, 'Busy is answered as any failed login');
+    });
+
     it('refuses a login whose user name or password is not a string', async () => {
         const ctx = makeRoutes();
         let looked = false;

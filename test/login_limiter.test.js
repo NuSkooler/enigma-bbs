@@ -112,6 +112,23 @@ describe('login limiter (#1224)', function () {
             );
         });
 
+        it('a part of a token refilled does not skip a step', async () => {
+            for (let i = 0; i < 10; ++i) {
+                await fail(Public);
+            }
+            clock += 1; //  a sliver of a token back
+            assert.equal(await fail(Public), 1000);
+            clock += 1;
+            assert.equal(await fail(Public), 2000);
+            for (const t of [0.5, 0, -0.5, -1, -2.5, -3, -9]) {
+                assert.ok(LoginLimiter.waitMsFor(t) >= 1000, String(t));
+            }
+            assert.equal(LoginLimiter.waitMsFor(0.999), 1000);
+            assert.equal(LoginLimiter.waitMsFor(-0.001), 2000);
+            assert.equal(LoginLimiter.waitMsFor(-9), 5000);
+            assert.equal(LoginLimiter.waitMsFor(1), 0);
+        });
+
         it('shrinks the wait as the bucket refills, and forgets a full one', async () => {
             for (let i = 0; i < 14; ++i) {
                 await fail(Public);

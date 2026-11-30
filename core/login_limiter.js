@@ -228,7 +228,8 @@ function waitMsFor(tokens) {
     if (tokens >= 1) {
         return 0;
     }
-    const step = Math.min(WaitStepsMs.length, Math.floor(1 - tokens));
+    //  a whole token short: the first step; a part of one counts as whole
+    const step = Math.max(1, Math.min(WaitStepsMs.length, Math.ceil(1 - tokens)));
     return WaitStepsMs[step - 1];
 }
 
@@ -270,7 +271,10 @@ function _charge(key, address, limits) {
     }
 
     const before = entry.tokens;
-    entry.tokens = Math.max(-limits.perAddress, entry.tokens - 1);
+    //  the debt is capped, so an address recovers in time; at minus the
+    //  budget, but always deep enough to reach the longest wait
+    const floor = -Math.max(limits.perAddress, WaitStepsMs.length);
+    entry.tokens = Math.max(floor, entry.tokens - 1);
     entries.set(key, entry);
 
     if (entry.tokens < 1) {
