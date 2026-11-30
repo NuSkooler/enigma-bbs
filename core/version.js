@@ -6,8 +6,8 @@
 //
 //  Three forms, and the commit:
 //
-//  getVersion() -- what this install really is. Shown by --version, logged
-//  at startup, and served by NodeInfo and the REST API:
+//  getVersion() -- what this install really is. Shown by --version and
+//  logged at startup:
 //
 //    * Exactly on a release tag (vX.Y.Z or vX.Y.Z-rc.N): X.Y.Z (X.Y.Z-rc.N).
 //    * Commits after one:   X.Y.Z-14-gabc1234 -- the nearest v[0-9]* tag,
@@ -25,7 +25,8 @@
 //
 //  getShortVersion() -- just X.Y.Z of the release version (0.7.0 for
 //  0.7.0-beta), what callers are shown: %VN and %VL, so the login screen,
-//  the WFC and the like say no more than that, and fit the art.
+//  the WFC and the like say no more than that, and fit the art; NodeInfo
+//  and the REST API's /system/info, which anyone can ask for.
 //
 //  getGitRevision() -- just the commit, as git describe gives it (abc1234,
 //  or abc1234-dirty when tracked files are modified), for the sysop: %VR.

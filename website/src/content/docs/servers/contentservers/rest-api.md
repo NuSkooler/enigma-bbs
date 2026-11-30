@@ -133,7 +133,7 @@ Valid scope values are `read`, `write`, and `read,write`.
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET` | `/system/info` | Public¹ | Board name, version, node count |
+| `GET` | `/system/info` | Public¹ | Board name, version (X.Y.Z), node count |
 | `GET` | `/system/nodes` | Required¹ | Active node list |
 | `GET` | `/system/last-callers` | Public¹ | Recent login history |
 | `GET` | `/system/stats` | Public¹ | Total user count |
