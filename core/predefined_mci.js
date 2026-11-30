@@ -20,7 +20,7 @@ const { userNameToSubject } = require('./activitypub/util');
 const { getServer } = require('./listening_server');
 
 //  deps
-const { getShortVersion } = require('./version.js');
+const { getShortVersion, getGitRevision } = require('./version.js');
 const os = require('os');
 const _ = require('lodash');
 const moment = require('moment');
@@ -111,6 +111,10 @@ const PREDEFINED_MCI_GENERATORS = {
     },
     VN: function version() {
         return getShortVersion();
+    },
+    //  the commit (abc1234[-dirty]), '' if unknown: for the sysop's screens
+    VR: function versionRevision() {
+        return getGitRevision();
     },
 
     //  +op info

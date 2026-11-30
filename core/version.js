@@ -4,7 +4,7 @@
 //
 //  The ENiGMA½ version, for everything that shows or sends one (#1194).
 //
-//  Three forms:
+//  Three forms, and the commit:
 //
 //  getVersion() -- what this install really is. Shown by --version, logged
 //  at startup, and served by NodeInfo and the REST API:
@@ -26,6 +26,12 @@
 //  getShortVersion() -- just X.Y.Z of the release version (0.7.0 for
 //  0.7.0-beta), what callers are shown: %VN and %VL, so the login screen,
 //  the WFC and the like say no more than that, and fit the art.
+//
+//  getGitRevision() -- just the commit, as git describe gives it (abc1234,
+//  or abc1234-dirty when tracked files are modified), for the sysop: %VR.
+//  Taken from the same describe as getVersion() (with --long, so a release
+//  tag has one too); without git, from a -g<commit> in ENIGMA_VERSION_STRING;
+//  else ''.
 //
 //  Worked out once, on first call (startup asks for it early), never per
 //  call. This module requires nothing of ENiGMA's -- no config, no logger --
@@ -54,14 +60,17 @@ const GitLocationEnvVars = [
 exports.getVersion = getVersion;
 exports.getReleaseVersion = getReleaseVersion;
 exports.getShortVersion = getShortVersion;
+exports.getGitRevision = getGitRevision;
 
 //  for tests
 exports.formatDescribe = formatDescribe;
 exports.resolveVersion = resolveVersion;
+exports.resolveVersionInfo = resolveVersionInfo;
+exports.revisionFromVersionString = revisionFromVersionString;
 exports.InstallRoot = InstallRoot;
 exports.EnvVarName = EnvVarName;
 
-let cachedVersion;
+let cachedInfo;
 
 function getReleaseVersion() {
     return require('../package.json').version;
@@ -76,41 +85,79 @@ function getShortVersion(releaseVersion) {
     return m ? m[1] : release;
 }
 
-function getVersion() {
-    if (undefined === cachedVersion) {
-        cachedVersion = resolveVersion();
+function versionInfo() {
+    if (undefined === cachedInfo) {
+        cachedInfo = resolveVersionInfo();
     }
-    return cachedVersion;
+    return cachedInfo;
+}
+
+function getVersion() {
+    return versionInfo().version;
+}
+
+function getGitRevision() {
+    return versionInfo().revision;
 }
 
 //
 //  Turn the output of
-//  `git describe --tags --match 'v[0-9]*' --dirty --always` into a version,
-//  or return undefined if it is not recognised.
+//  `git describe --tags --long --match 'v[0-9]*' --dirty --always` into a
+//  version, or return undefined if it is not recognised.
 //
 function formatDescribe(describe, releaseVersion) {
+    const parsed = parseDescribe(describe, releaseVersion);
+    return parsed ? parsed.version : undefined;
+}
+
+//  { version, revision } from describe output (see formatDescribe()); the
+//  revision is '' when describe gave no commit (a tag without --long)
+function parseDescribe(describe, releaseVersion) {
     if (typeof describe !== 'string') {
         return;
     }
     describe = describe.trim();
 
-    //  v0.7.0-14-gabc1234[-dirty]: after a tag
-    let m = /^v(\d.*)-(\d+)-g([0-9a-f]{4,})(-dirty)?$/.exec(describe);
+    //  v0.7.0-0-gabc1234[-dirty]: exactly on a tag (--long)
+    let m = /^v(\d.*)-0-g([0-9a-f]{4,})(-dirty)?$/.exec(describe);
     if (m) {
-        return `${m[1]}-${m[2]}-g${m[3]}${m[4] || ''}`;
+        const dirty = m[3] || '';
+        return { version: `${m[1]}${dirty}`, revision: `${m[2]}${dirty}` };
+    }
+
+    //  v0.7.0-14-gabc1234[-dirty]: after a tag
+    m = /^v(\d.*)-(\d+)-g([0-9a-f]{4,})(-dirty)?$/.exec(describe);
+    if (m) {
+        const dirty = m[4] || '';
+        return {
+            version: `${m[1]}-${m[2]}-g${m[3]}${dirty}`,
+            revision: `${m[3]}${dirty}`,
+        };
     }
 
     //  abc1234[-dirty]: no tag reachable (--always gives the bare commit)
     m = /^([0-9a-f]{4,})(-dirty)?$/.exec(describe);
     if (m) {
-        return `${releaseVersion}-g${m[1]}${m[2] || ''}`;
+        const dirty = m[2] || '';
+        return {
+            version: `${releaseVersion}-g${m[1]}${dirty}`,
+            revision: `${m[1]}${dirty}`,
+        };
     }
 
-    //  v0.7.0[-dirty]: exactly on a tag
+    //  v0.7.0[-dirty]: exactly on a tag, without --long
     m = /^v(\d[^\s]*?)(-dirty)?$/.exec(describe);
     if (m) {
-        return `${m[1]}${m[2] || ''}`;
+        return { version: `${m[1]}${m[2] || ''}`, revision: '' };
     }
+}
+
+//  The commit in a version string such as getVersion() gives (and the Docker
+//  image's ENIGMA_VERSION_STRING): abc1234[-dirty] from ...-gabc1234[-dirty],
+//  else ''
+function revisionFromVersionString(versionString) {
+    const m = /-g([0-9a-f]{4,})(-dirty)?$/.exec(String(versionString || '').trim());
+    return m ? `${m[1]}${m[2] || ''}` : '';
 }
 
 //
@@ -119,6 +166,11 @@ function formatDescribe(describe, releaseVersion) {
 //  releaseVersion.
 //
 function resolveVersion(deps = {}) {
+    return resolveVersionInfo(deps).version;
+}
+
+//  { version, revision }: getVersion() and getGitRevision(). Never throws.
+function resolveVersionInfo(deps = {}) {
     const exec = deps.exec || execGit;
     const exists = deps.exists || fs.existsSync;
     const realpath = deps.realpath || fs.realpathSync;
@@ -134,9 +186,11 @@ function resolveVersion(deps = {}) {
 
     const fallback = () => {
         const fromEnv = env[EnvVarName];
-        return typeof fromEnv === 'string' && fromEnv.trim()
-            ? fromEnv.trim()
-            : releaseVersion;
+        const version =
+            typeof fromEnv === 'string' && fromEnv.trim()
+                ? fromEnv.trim()
+                : releaseVersion;
+        return { version, revision: revisionFromVersionString(version) };
     };
 
     try {
@@ -165,10 +219,10 @@ function resolveVersion(deps = {}) {
 
         const describe = exec(
             'git',
-            ['describe', '--tags', '--match', 'v[0-9]*', '--dirty', '--always'],
+            ['describe', '--tags', '--long', '--match', 'v[0-9]*', '--dirty', '--always'],
             gitOpts
         );
-        return formatDescribe(describe, releaseVersion) || fallback();
+        return parseDescribe(describe, releaseVersion) || fallback();
     } catch (e) {
         return fallback();
     }

@@ -2,14 +2,15 @@
 
 //
 //  %VN / %VL show callers X.Y.Z only (they are on screens shown before
-//  login), never the git describe string getVersion() gives.
+//  login), never the git describe string getVersion() gives; %VR is just
+//  the commit, for the sysop.
 //
 
 const { strict: assert } = require('assert');
 
-const { getShortVersion } = require('../core/version.js');
+const { getShortVersion, getGitRevision } = require('../core/version.js');
 
-describe('%VN / %VL version MCI codes', () => {
+describe('%VN / %VL / %VR version MCI codes', () => {
     let mci;
     let savedMciEntry;
     const mciPath = require.resolve('../core/predefined_mci.js');
@@ -41,5 +42,11 @@ describe('%VN / %VL version MCI codes', () => {
             mci.getPredefinedMCIValue(client, 'VL'),
             `ENiGMA½ v${getShortVersion()}`
         );
+    });
+
+    it('%VR is the git revision, or empty', () => {
+        const vr = mci.getPredefinedMCIValue(client, 'VR');
+        assert.equal(vr, getGitRevision());
+        assert.match(vr, /^(?:[0-9a-f]{4,}(?:-dirty)?)?$/);
     });
 });

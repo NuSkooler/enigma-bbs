@@ -34,6 +34,7 @@ There are many predefined MCI codes that can be used anywhere on the system (pla
 | `BN` | Board Name |
 | `VL` | Version *label*, e.g. "ENiGMA½ v0.7.0" |
 | `VN` | Version *number*, e.g. "0.7.0": the release's major.minor.patch only (no pre-release tag or git commit; `--version` shows the full version) |
+| `VR` | Version *revision*: the git commit this install is at, e.g. "abc1234", with "-dirty" added when tracked files are modified. Empty when it is not known (not a git checkout, unless the Docker image's version names a commit). Meant for sysop screens such as the WFC |
 | `SN` | SysOp username |
 | `SR` | SysOp real name |
 | `SL` | SysOp location |
