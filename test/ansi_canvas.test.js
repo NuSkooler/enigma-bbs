@@ -156,6 +156,19 @@ describe('AnsiCanvas', function () {
             assert.equal(rowText(literal, 0).slice(0, 4), '%TL1');
         });
 
+        it('draws art after a replaced code in the art SGR: USERLOG.ANS login row', function () {
+            const c = AnsiCanvas.fromAnsi(
+                `${ESC}[0;36mLOGIN_ ${ESC}[37m%ET1${ESC}[1m%ET1${ESC}[7C${ESC}[30m\u00db\u00db`
+            );
+            //  both replacements in the SGR the run of codes started in
+            assert.equal(c.getAttr(0, 7), `${ESC}[0;37m`);
+            assert.equal(c.getAttr(0, 11), `${ESC}[0;37m`);
+            //  the blocks are bold black (dark grey), not black on black
+            assert.equal(rowText(c, 0).slice(22, 24), '\u00db\u00db');
+            assert.equal(c.getAttr(0, 22), `${ESC}[0;1;30m`);
+            assert.equal(c.getAttr(0, 23), `${ESC}[0;1;30m`);
+        });
+
         it('ESC[J erases from the cursor column on its row, then every row below', function () {
             const grid = 'xxxxx\r\nxxxxx\r\nxxxxx';
             const c = AnsiCanvas.fromAnsi(`${grid}${ESC}[44m${ESC}[2;3H${ESC}[J`, {
@@ -341,6 +354,9 @@ describe('AnsiCanvas', function () {
             'art/themes/luciano_blocktronics/MATRIX.ANS',
             'art/themes/luciano_blocktronics/MMENU.ANS',
             'art/themes/luciano_blocktronics/MSGEHDR.ANS',
+            //  SGR changes between MCI codes
+            'art/themes/luciano_blocktronics/USERLOG.ANS',
+            'art/themes/luciano_blocktronics/2FACONFSCR.ans',
             'art/general/WELCOME1.ANS',
             'art/general/NEWSCAN.ANS',
         ].forEach(rel => {

@@ -312,6 +312,9 @@ const transformers = {
     sizeWithAbbr: n => formatByteSize(n, true, 2),
     sizeWithoutAbbr: n => formatByteSize(n, false, 2),
     sizeAbbr: n => formatByteSizeAbbr(n),
+    //  rounded to a whole number: 137 MB for 137.09 MB
+    sizeWholeWithAbbr: n => formatByteSize(n, true, 0),
+    sizeWholeWithoutAbbr: n => formatByteSize(n, false, 0),
     countWithAbbr: n => formatCount(n, true, 0),
     countWithoutAbbr: n => formatCount(n, false, 0),
     countAbbr: n => formatCountAbbr(n),

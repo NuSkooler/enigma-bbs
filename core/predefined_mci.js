@@ -20,7 +20,7 @@ const { userNameToSubject } = require('./activitypub/util');
 const { getServer } = require('./listening_server');
 
 //  deps
-const { getVersion } = require('./version.js');
+const { getShortVersion, getGitRevision } = require('./version.js');
 const os = require('os');
 const _ = require('lodash');
 const moment = require('moment');
@@ -105,11 +105,16 @@ const PREDEFINED_MCI_GENERATORS = {
     },
 
     //  ENiGMA
+    //  X.Y.Z only: callers are told no more than that (see version.js)
     VL: function versionLabel() {
-        return 'ENiGMA½ v' + getVersion();
+        return 'ENiGMA½ v' + getShortVersion();
     },
     VN: function version() {
-        return getVersion();
+        return getShortVersion();
+    },
+    //  the commit (abc1234[-dirty]), '' if unknown: for the sysop's screens
+    VR: function versionRevision() {
+        return getGitRevision();
     },
 
     //  +op info

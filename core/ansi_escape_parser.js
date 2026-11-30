@@ -304,18 +304,43 @@ function ANSIEscapeParser(options) {
                 });
 
                 if (self.mciReplaceChar.length > 0) {
-                    const sgrCtrl = ansi.getSGRFromGraphicRendition(
-                        self.graphicRenditionForErase
-                    );
+                    //  The replacement is drawn in the rendition the run of
+                    //  codes started in; the terminal is then put back in the
+                    //  art's own rendition, so art after the code draws as
+                    //  the art says (e.g. an ESC[1m between two codes).
+                    const emitSgr = sgrCtrl => {
+                        self.emit(
+                            'control',
+                            sgrCtrl,
+                            'm',
+                            sgrCtrl.slice(2).split(/[;m]/).slice(0, 3)
+                        );
+                    };
 
-                    self.emit(
-                        'control',
-                        sgrCtrl,
-                        'm',
-                        sgrCtrl.slice(2).split(/[;m]/).slice(0, 3)
+                    emitSgr(
+                        ansi.getSGRFromGraphicRendition(self.graphicRenditionForErase)
                     );
 
                     literal(new Array(match[0].length + 1).join(self.mciReplaceChar));
+
+                    //  only when they differ: art with no SGR between its
+                    //  codes is sent as it always has been
+                    const currentSgr = ansi.getSGRFromGraphicRendition(
+                        self.graphicRendition,
+                        true
+                    );
+                    if (
+                        currentSgr !==
+                        ansi.getSGRFromGraphicRendition(
+                            self.graphicRenditionForErase,
+                            true
+                        )
+                    ) {
+                        emitSgr(currentSgr);
+                    }
+
+                    //  the terminal's rendition is the parser's again
+                    self.emit('sgr update', self.graphicRendition);
                 } else {
                     literal(match[0]);
                 }

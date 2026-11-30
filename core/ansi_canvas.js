@@ -309,8 +309,9 @@ class AnsiCanvas {
                 id: info.id,
                 position: info.position.slice(),
             });
-            //  The replacement is drawn in the SGR the code had, and the
-            //  terminal stays in it: what art.display() sends
+            //  The replacement is drawn in the SGR the run of codes started
+            //  in, as art.display() sends it; the parser then emits an
+            //  'sgr update' that puts the art's own SGR back
             if (parser.mciReplaceChar.length > 0) {
                 attr = attrOf(parser.graphicRenditionForErase);
             }

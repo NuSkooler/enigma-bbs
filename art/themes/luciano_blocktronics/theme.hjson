@@ -25,6 +25,9 @@
 			matrix: {
 				mci: {
 					VM1: {
+						//	the art resumes at column 78: 14 wide, not
+						//	the default 15
+						width: 14
 						itemFormat:			"|03{text}"
 						focusItemFormat:	"|11{text!styleFirstLower}"
 						//	The focused item can be animated: formats played
@@ -338,7 +341,7 @@
 					mainInfoFormat19: "|00|15{totalCalls:>5}"
 					mainInfoFormat21: "|00|15{totalPosts:>7}"
 					mainInfoFormat23: "|00|15{totalUsers:>5}"
-					mainInfoFormat25: "|00|15{totalFiles:>4} |08/ |15{totalFileBytes!sizeWithoutAbbr:>4} |07{totalFileBytes!sizeAbbr}"
+					mainInfoFormat25: "|00|15{totalFiles} |08/ |15{totalFileBytes!sizeWholeWithoutAbbr} |07{totalFileBytes!sizeAbbr}"
 
 					quickLogLevel: info
 					quickLogLevelIndicators: {
@@ -379,13 +382,17 @@
 						TL20: { width: 30 }
 						TL22: { width: 30 }
 						TL24: { width: 30 }
+						// totals: files, up to the box border (an extreme
+						// value is cut rather than overwriting it)
+						TL25: { width: 12 }
 
-						// node status
+						// node status: 33-34 columns; the server is in the
+						// MT3 pane (nodeStatusSelectionFormat)
 						VM1: {
 							height: 5
 							width: 37
-							itemFormat:      "|00  |15{node:<3.2} {pageIndicator}|11{userName:<12} |07{action:<14.13} |15{serverName}"
-							focusItemFormat: "|00|10> |15{node:<3.2} {pageIndicator}|11{userName:<12} |07{action:<14.13} |15{serverName}"
+							itemFormat:      "|00  |15{node:<3.2} {pageIndicator}|11{userName:<12} |07{action:<14.13}"
+							focusItemFormat: "|00|10> |15{node:<3.2} {pageIndicator}|11{userName:<12} |07{action:<14.13}"
 							focusItemAtTop: false
 						}
 						// quick log
