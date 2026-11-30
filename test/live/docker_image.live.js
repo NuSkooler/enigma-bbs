@@ -261,6 +261,7 @@ function inImageOk(script) {
                         '/t/stub',
                         '/t/config',
                         '/t/own',
+                        '/t/ownmail',
                     ],
                     { stdio: 'ignore' }
                 );
@@ -305,6 +306,25 @@ function inImageOk(script) {
             entry(
                 ['-v', `${own}:/enigma-bbs/file_base`],
                 'test ! -L /enigma-bbs/file_base && test -f /enigma-bbs/file_base/own.txt'
+            );
+        });
+
+        it('links mail, where the default FTN and email paths are, to the /mail volume (#1227)', () => {
+            entry(
+                [],
+                'test "$(readlink /enigma-bbs/mail)" = /mail && ' +
+                    'mkdir -p /enigma-bbs/mail/ftn_out && touch /enigma-bbs/mail/ftn_out/q.flo && ' +
+                    'test -f /mail/ftn_out/q.flo'
+            );
+        });
+
+        it("keeps a mail mount of the sysop's own (#1227)", () => {
+            const ownMail = paths.join(tmp, 'ownmail');
+            fs.mkdirSync(ownMail);
+            fs.writeFileSync(paths.join(ownMail, 'own.pkt'), 'mine');
+            entry(
+                ['-v', `${ownMail}:/enigma-bbs/mail`],
+                'test ! -L /enigma-bbs/mail && test -f /enigma-bbs/mail/own.pkt && test ! -e /mail/own.pkt'
             );
         });
 

@@ -49,7 +49,7 @@ check_stock_files() {
                 continue
             fi
             if [[ $mode == copy-missing ]]; then
-                if mkdir -p "$(dirname "$dst")" && cp -p "$src" "$dst"; then
+                if mkdir -p "$(dirname "$dst")" && cp --preserve=mode,timestamps "$src" "$dst"; then
                     printf "INFO: copied in stock file %s/%s\n" "$dir" "$rel"
                 else
                     printf "WARN: could not copy stock file %s/%s\n" "$dir" "$rel"
@@ -69,12 +69,16 @@ check_stock_files() {
     return 0
 }
 
-# www is a volume from 0.7.0 on (#1221). It holds templates the web server
-# reads (password reset, 2FA registration, the WebFinger profile page), so a
-# new, empty mount is given the stock files; one with anything in it is left
-# alone.
+# www may be mounted for custom web content (#1221). It also holds templates
+# the web server reads (password reset, 2FA registration, the WebFinger
+# profile page), so a new, empty mount is given the stock files; one with
+# anything in it is left alone.
+#
+# Copies here keep mode and timestamps but not ownership (no cp -p): a mount
+# that refuses chown, such as root_squash NFS or CIFS, would fail the copy
+# after it had worked.
 if is_empty_dir "$BBS_ROOT_DIR/www"; then
-    if cp -rp "$BBS_STAGING_PATH/www/." "$BBS_ROOT_DIR/www/"; then
+    if cp -r --preserve=mode,timestamps "$BBS_STAGING_PATH/www/." "$BBS_ROOT_DIR/www/"; then
         printf "INFO: %s was empty; copied the stock web files into it\n" "$BBS_ROOT_DIR/www"
     else
         printf "WARN: could not copy the stock web files into %s\n" "$BBS_ROOT_DIR/www"
@@ -89,6 +93,17 @@ fi
 if [[ ! -e $BBS_ROOT_DIR/file_base && ! -L $BBS_ROOT_DIR/file_base ]]; then
     ln -s filebase "$BBS_ROOT_DIR/file_base" \
         || printf "WARN: could not link %s to the filebase volume: mount the volume there too, or set fileBase.areaStoragePrefix to %s/filebase/\n" "$BBS_ROOT_DIR/file_base" "$BBS_ROOT_DIR"
+fi
+
+# The same for mail (#1227): every default FTN/BSO path (ftn_out, ftn_in,
+# ftn_secin, reject, ftn_tic_transit) and inbound email's is under
+# $BBS_ROOT_DIR/mail/, but the volume is /mail, so queued and untossed mail
+# was lost when the container was recreated. Only when nothing is there: a
+# board that mounted $BBS_ROOT_DIR/mail itself keeps its mount, and paths
+# that already point at /mail/... are not affected.
+if [[ -d /mail && ! -e $BBS_ROOT_DIR/mail && ! -L $BBS_ROOT_DIR/mail ]]; then
+    ln -s /mail "$BBS_ROOT_DIR/mail" \
+        || printf "WARN: could not link %s to the /mail volume: mount the volume there too, or point the mail paths in your config at /mail/\n" "$BBS_ROOT_DIR/mail"
 fi
 
 # Setup happens when there is no existing config file

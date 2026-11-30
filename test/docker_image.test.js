@@ -425,7 +425,7 @@ describe('docker/Dockerfile (#814)', () => {
         }
     });
 
-    it('declares every volume it always has, plus userdata and www (#1221)', () => {
+    it('declares every volume it always has, plus userdata (#1221)', () => {
         const volumes = runtime.instructions
             .filter(i => i.name === 'VOLUME')
             .flatMap(i => i.args.split(' '));
@@ -439,16 +439,19 @@ describe('docker/Dockerfile (#814)', () => {
             '/enigma-bbs/mods',
             '/mail',
             '/enigma-bbs/userdata',
-            '/enigma-bbs/www',
         ]) {
             assert(volumes.includes(v), `runtime stage does not declare VOLUME ${v}`);
         }
-        //  #1217: the entrypoint links file_base to filebase only when nothing
-        //  is there; an image symlink would send a file_base mount of the
-        //  sysop's own to the filebase directory instead
+        //  www holds stock templates: an anonymous volume, which compose keeps
+        //  across a recreate, would pin the old image's. Mounting it is optional.
+        assert(!volumes.includes('/enigma-bbs/www'), 'www must not be a VOLUME');
+        //  #1217, #1227: the entrypoint links file_base to filebase, and mail
+        //  to /mail, only when nothing is there; an image symlink would send a
+        //  mount of the sysop's own at either path to the volume instead
         assert(!volumes.includes('/enigma-bbs/file_base'));
+        assert(!volumes.includes('/enigma-bbs/mail'));
         const runs = runtime.instructions.filter(i => i.name === 'RUN').map(i => i.args);
-        assert(!runs.some(r => /ln\s+-s\S*\s+\S*filebase/.test(r)));
+        assert(!runs.some(r => /ln\s+-s\S*\s+\S*(filebase|\/mail)\b/.test(r)));
     });
 
     it('keeps a developer userdata directory out of the build context, as it does db', () => {
@@ -893,5 +896,34 @@ describe('docker/bin/docker-entrypoint.sh', () => {
         const execAt = lines.findIndex(l => /exec pm2-runtime/.test(l));
         assert(lines.indexOf(exp) < execAt, 'set after pm2-runtime starts');
         assert.doesNotMatch(lines[execAt], /--kill-timeout/);
+    });
+
+    it('links file_base and mail to their volumes only when nothing is there (#1217, #1227)', () => {
+        for (const [path, target] of [
+            ['file_base', 'filebase'],
+            ['mail', '/mail'],
+        ]) {
+            const at = lines.findIndex(l =>
+                new RegExp(`ln -s ${target} "\\$BBS_ROOT_DIR/${path}"`).test(l)
+            );
+            assert(at > 0, `no link for ${path}`);
+            assert.match(lines[at - 1], new RegExp(`! -e \\$BBS_ROOT_DIR/${path} `));
+            assert.match(lines[at - 1], new RegExp(`! -L \\$BBS_ROOT_DIR/${path}`));
+            //  a failed link warns; it must not stop the BBS starting
+            assert.match(lines[at + 1], /\|\| printf "WARN:/);
+        }
+    });
+
+    it('copies stock files without ownership, which a chown-refusing mount fails (#1221)', () => {
+        //  cp -p on root_squash NFS or CIFS copies the file, then exits
+        //  non-zero, and the copy is reported as failed
+        const copies = lines.filter(
+            l => /\bcp\b/.test(l) && /\$src|BBS_STAGING_PATH\/www/.test(l)
+        );
+        assert.equal(copies.length, 2);
+        for (const l of copies) {
+            assert.match(l, /--preserve=mode,timestamps/);
+            assert.doesNotMatch(l, /\bcp\s+(-\w*p|.*\s-\w*p\b)/);
+        }
     });
 });
