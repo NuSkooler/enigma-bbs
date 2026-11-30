@@ -80,12 +80,12 @@ docker exec ENiGMABBS sh -c 'cp -a /enigma-bbs/mail/. /mail/'
 docker cp ENiGMABBS:/enigma-bbs/userdata/. ./userdata/
 ```
 
-Then add `-v "$(pwd)/userdata:/enigma-bbs/userdata"` to your `docker run`. The [Upgrade Notes](upgrade-notes.md) for 0.7.0 have the details, including `www/` if you changed it.
+Skip the first command if you mounted `file_base` yourself, and the second if you mounted `/enigma-bbs/mail` yourself. Stop your mailer (or the BBS's own BinkP polling) first if you can. Then add `-v "$(pwd)/userdata:/enigma-bbs/userdata"` to your `docker run`. The [Upgrade Notes](upgrade-notes.md) for 0.7.0 have the details, including `www/` if you changed it.
 :::
 
 1. Back up your volumes and read the [Upgrade Notes](upgrade-notes.md), doing what each **Action:** entry says. See [Backing Up Your System](administration.md#backing-up-your-system).
-2. Pull the image tag you run and recreate the container. See [Docker](../installation/docker.md) for the tags.
-3. Check the container's start-up log. It says how many of the new release's stock `art`, `config` and `mods` files (and `www`, if you mount it) your volumes lack, such as the art for a new feature. To copy those in, recreate it with `-e ENIGMA_STOCK_FILES=copy-missing`; files you have are never touched. A stock file you *have* is never updated either, since yours may be an edit, so compare yours with the new release's, which the image keeps in `/enigma-bbs-pre`:
+2. Pull the image tag you run and recreate the container. See [Docker](../installation/docker.md) for the tags. Add `-e ENIGMA_STOCK_FILES=copy-missing` if you want stock files your volumes lack (step 3) copied in as it starts.
+3. Check the container's start-up log. It says how many of the new release's stock `art`, `config` and `mods` files (and `www`, if you mount it) your volumes lack, such as the art for a new feature, or which ones it copied in with `copy-missing`; files you have are never touched. A stock file you *have* is never updated either, since yours may be an edit, so compare yours with the new release's, which the image keeps in `/enigma-bbs-pre`:
 
     ```bash
     docker exec ENiGMABBS diff -ru /enigma-bbs-pre/art /enigma-bbs/art
