@@ -12,9 +12,13 @@
 //    (its caller went, or the gate was too busy), and only that one. Once an
 //    address has run its budget down, its next checks wait before they run:
 //    1, 2, 4, then 5 s each, and one at a time: an address over its budget
-//    has at most one check under way (waiting, queued or hashing); the rest
+//    has one check under way (waiting, queued or hashing) and the rest
 //    queue behind it, in order, each for at most MaxLaneWaitMs before it
-//    goes ahead alongside. Nothing is refused because of the address.
+//    goes ahead alongside. So with many connections an address can still
+//    have many checks under way: about one per connection every 35 s,
+//    across accounts (each locks after lockAccount; the gate below caps
+//    the hashing). Nothing is refused because of the address; the gate
+//    may answer Busy under a flood.
 //    The wait comes before the user name is looked up, so it says nothing
 //    about the name.
 //
@@ -29,13 +33,16 @@
 //    in two tiers: checks from addresses within their budget (and shared
 //    ones, and everything that is not a login) first. Every Tier2Every-th
 //    slot goes to the second tier while both wait, so it always progresses.
-//    The first tier takes addresses in turn (round robin), derivations of
-//    no address (a signup, a shared address) as one more. Each tier has a
-//    cap of its own (MaxQueued, MaxQueuedOverBudget). A full second tier
-//    answers Busy to the arriving derivation, and never refuses the first.
-//    A full first tier answers Busy to the newest of the address with the
-//    most queued: no flood of addresses can keep another address, or a
-//    signup, out.
+//    The first tier takes addresses in turn (round robin), and derivations
+//    of no address (a signup, a shared address) every other turn. Each
+//    tier has a cap of its own (MaxQueued, MaxQueuedOverBudget). A full
+//    second tier answers Busy to the arriving derivation, and never
+//    refuses the first. A full first tier answers Busy to the newest of
+//    the address with the most queued (or of no address, when those hold
+//    more than half and the arrival's address has none queued). That is
+//    fair while fewer than MaxQueued addresses each have a check queued;
+//    past that, every address has one and arrivals push each other out in
+//    turn order.
 //
 //  The two are tied by an AsyncLocalStorage: beforeCheck() calls back inside
 //  a store holding the attempt (its tier, and whether its caller is gone),
@@ -69,7 +76,8 @@ const MaxWarned = 256;
 const SweepIntervalMs = 60 * 1000;
 
 //  derivations waiting in the gate: first tier (and those of no login), and
-//  second; an over-budget address has at most one in the second at a time
+//  second. An over-budget address usually has one in the second, but more
+//  once its checks have waited their turn MaxLaneWaitMs and gone ahead.
 const MaxQueued = 256;
 const MaxQueuedOverBudget = 64;
 const Tier2Every = 4;
@@ -312,7 +320,8 @@ function _warnOverBudget(key, address, limits) {
                 windowMinutes: limits.windowMinutes,
             },
             `Failed logins from ${address} are over the per-address limit; its further ` +
-                'login attempts wait up to 5 s before they are checked (never refused). ' +
+                'login attempts wait up to 5 s before they are checked, one at a time ' +
+                '(never refused because of the address). ' +
                 'If this is a proxy or tunnel in front of the board, add it to ' +
                 'trustedProxies; note that the same list decides whose X-Forwarded-For ' +
                 'is believed where a server has proxied set'
@@ -624,7 +633,7 @@ const NoAddressKey = Symbol('no address');
 
 //
 //  The first tier: a queue per address key, served in turn (round robin),
-//  so many addresses within their budget can not crowd another out. The
+//  so many addresses within their budget share it fairly (see the top). The
 //  derivations of no address (signups, password changes, logins through a
 //  shared address: perhaps a whole proxied board) are served on every other
 //  pick while they have any, not once a round.

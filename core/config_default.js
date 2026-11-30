@@ -164,8 +164,8 @@ module.exports = () => {
                 //  Failed logins one address may make (telnet, SSH, the web
                 //  terminal, NNTP, REST) per perAddressWindowMinutes before
                 //  its further password checks wait, up to 5 seconds each.
-                //  Never refused. Loopback and trustedProxies addresses are
-                //  never slowed. 0=disabled.
+                //  Never refused because of the address. Loopback and
+                //  trustedProxies addresses are never slowed. 0=disabled.
                 perAddress: 10,
                 perAddressWindowMinutes: 10,
             },

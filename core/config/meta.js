@@ -228,7 +228,7 @@ module.exports = {
         integer: true,
         min: 0,
         description:
-            'Failed logins one address may make per perAddressWindowMinutes before its further password checks wait (up to 5 s each) before they run. Shared across telnet, SSH, the web terminal, NNTP and REST. Never refused; loopback and trustedProxies addresses are never slowed. 0 turns it off.',
+            'Failed logins one address may make per perAddressWindowMinutes before its further password checks wait (up to 5 s each) before they run. Shared across telnet, SSH, the web terminal, NNTP and REST. Never refused because of the address; loopback and trustedProxies addresses are never slowed. 0 turns it off.',
     },
     'users.failedLogin.perAddressWindowMinutes': {
         type: 'number',

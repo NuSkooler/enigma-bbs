@@ -705,7 +705,8 @@
             //  Failed logins one address may make (telnet, SSH, the web
             //  terminal, NNTP, REST) per perAddressWindowMinutes. Past
             //  that, its further password checks wait before they run,
-            //  up to 5 seconds each; nothing is refused. Loopback and
+            //  up to 5 seconds each; none is refused because of the
+            //  address. Loopback and
             //  addresses in trustedProxies are never slowed. 0=disabled.
             //
             perAddress          : XXXXX
