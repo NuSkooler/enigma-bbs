@@ -71,22 +71,29 @@ Upgrade side by side instead:
 Keep the old directory until you are happy with the new one. If you set paths in `config.hjson` that point outside the install, those need no copying. If you changed paths to point *inside* the old install, update them.
 
 ## Upgrading Docker
-:::caution
-`userdata/`, `drop/` and `www/` are **not** volumes. Anything in them is lost when you recreate the container in step 2 below, unless you mounted them yourself. See [Docker](../installation/docker.md#volumes).
+:::caution[The first upgrade from before 0.7.0]
+Before 0.7.0, uploads (`file_base/`), FTN mail (`mail/`) and avatars (`userdata/`) were kept inside the container, not in its volumes, so recreating it loses them. Before you recreate it the first time, copy them out of the **running** old container, from the directory with your other volumes:
+
+```bash
+docker exec ENiGMABBS sh -c 'cp -a /enigma-bbs/file_base/. /enigma-bbs/filebase/'
+docker exec ENiGMABBS sh -c 'cp -a /enigma-bbs/mail/. /mail/'
+docker cp ENiGMABBS:/enigma-bbs/userdata/. ./userdata/
+```
+
+Then add `-v "$(pwd)/userdata:/enigma-bbs/userdata"` to your `docker run`. The [Upgrade Notes](upgrade-notes.md) for 0.7.0 have the details, including `www/` if you changed it.
 :::
 
-1. Stop the container, back up your volumes, and read the [Upgrade Notes](upgrade-notes.md). See [Backing Up Your System](administration.md#backing-up-your-system).
+1. Back up your volumes and read the [Upgrade Notes](upgrade-notes.md), doing what each **Action:** entry says. See [Backing Up Your System](administration.md#backing-up-your-system).
 2. Pull the image tag you run and recreate the container. See [Docker](../installation/docker.md) for the tags.
-3. Get the new release's stock files, so you can merge them in. The `art/`, `config/` and `mods/` volumes are filled from the image only the first time you start, when `config/config.hjson` does not exist yet. After that, your volumes keep the stock art, theme files, mods and `config/achievements.hjson` of the release you started with. The new release's copies are in the image, where the running container does not use them. Copy them out without starting it:
+3. Check the container's start-up log. It says how many of the new release's stock `art`, `config` and `mods` files (and `www`, if you mount it) your volumes lack, such as the art for a new feature. To copy those in, recreate it with `-e ENIGMA_STOCK_FILES=copy-missing`; files you have are never touched. A stock file you *have* is never updated either, since yours may be an edit, so compare yours with the new release's, which the image keeps in `/enigma-bbs-pre`:
 
     ```bash
-    id=$(docker create enigmabbs/enigma-bbs:X.Y.Z)    # the tag you pulled
-    docker cp "$id":/enigma-bbs-pre ./enigma-stock-X.Y.Z
-    docker cp "$id":/enigma-bbs/misc ./enigma-stock-X.Y.Z/misc
-    docker rm "$id"
+    docker exec ENiGMABBS diff -ru /enigma-bbs-pre/art /enigma-bbs/art
+    docker cp ENiGMABBS:/enigma-bbs-pre ./enigma-stock-X.Y.Z
+    docker cp ENiGMABBS:/enigma-bbs/misc ./enigma-stock-X.Y.Z/misc
     ```
 
-    `enigma-stock-X.Y.Z` now holds the stock `art/`, `config/` and `mods/`, plus the `misc/` templates.
+    `enigma-stock-X.Y.Z` then holds the stock `art/`, `config/`, `mods/` and `www/`, plus the `misc/` templates. See [Stock files after an upgrade](../installation/docker.md#stock-files-after-an-upgrade).
 4. Merge the new files into your volumes as described in [Configuration File Updates](#configuration-file-updates) below, then restart the container.
 
 ## Configuration File Updates
