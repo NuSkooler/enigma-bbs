@@ -70,6 +70,37 @@ See [Configuration Files — Secret Files](config-files.md#secret-files) for the
 If `privateKeyPass` is left blank in your config, the SSH host key will be used without a passphrase. This is acceptable if the key file itself is properly permission-restricted and the host is otherwise secured.
 :::
 
+## Failed Login Limits
+Three limits under `users.failedLogin` slow down password guessing. All are on by default:
+
+```hjson
+users: {
+    failedLogin: {
+        disconnect: 3
+        lockAccount: 9
+        autoUnlockMinutes: 360
+        perAddress: 10
+        perAddressWindowMinutes: 10
+    }
+}
+```
+
+* **`disconnect`**: after this many failed logins on one connection, the caller is disconnected. `0` never disconnects.
+* **`lockAccount`**: after this many failed logins in a row for one account, from anywhere, the account is locked. `autoUnlockMinutes` unlocks it again after that long (`0` leaves it to the sysop: `./oputil.js user activate USERNAME`). `0` never locks.
+* **`perAddress`**: the failed logins one address may make per `perAddressWindowMinutes`, across telnet, SSH, the web terminal, NNTP and the REST API together. Past that, each further password check from the address waits before it runs: 1, 2, 4, then 5 seconds. Nothing is refused because of the address. The budget refills evenly over the window, so the waits are gone a few minutes after the failures stop. A login that succeeds gives back only its own attempt; it does not refill the budget. `0` turns the per-address limit off. Reconnecting does not reset it, as it does `disconnect`.
+
+The wait comes before the user name is looked up, so it is the same for a name that exists and one that does not.
+
+### Behind a Proxy
+An address that may stand for many callers is never slowed: loopback (`127.0.0.0/8`, `::1`), any address in `trustedProxies` (by default loopback and the private ranges, where a proxy on the same host, a tunnel, a container gateway or a LAN proxy shows up), and a connection with no usable address. Only the board-wide limit below applies to those. An IPv6 address counts per /64, since one subscriber normally holds a whole /64.
+
+Behind a TCP proxy or tunnel (HAProxy in TCP mode, nginx `stream`, Cloudflare Spectrum, and so on), telnet, SSH and NNTP callers all arrive from the proxy's address. If that address is public and not in `trustedProxies`, all callers through it share one budget, and while someone is guessing through the proxy, everyone's logins through it wait up to 5 seconds per attempt. ENiGMA½ logs a warning the first time an address goes over its budget; if that address is your proxy, add it to `trustedProxies`. Note that the same list decides whose `X-Forwarded-For` header is believed when a server has `proxied` set (see [Trusted Proxies](../servers/loginservers/websocket.md#trusted-proxies)), so only list proxies you run. The web terminal and the REST API see the real caller's address behind an HTTP proxy that sets `X-Forwarded-For`, when `proxied` is set.
+
+### Password Hashing and `UV_THREADPOOL_SIZE`
+Checking a password is deliberately slow (PBKDF2), and it runs on Node.js's libuv thread pool, which file access, compression (zlib) and DNS lookups share. TLS does not use the pool. So that logins cannot fill the pool, only a few password checks run at once board-wide: half the pool, and at most one fewer than the CPUs, at least one. With the default pool of 4 threads that is 2. Further checks wait their turn, those from addresses within their budget first. If several hundred are already waiting, a new one fails at once and the caller sees an ordinary failed login.
+
+On a busy board you can give the pool more threads by setting the environment variable `UV_THREADPOOL_SIZE` before starting ENiGMA½, e.g. `UV_THREADPOOL_SIZE=8 ./main.js`. The number of password checks run at once grows with it.
+
 ## Two-Factor Authentication via One-Time Password
 Enabling Two-Factor Authentication via One-Time-Password (2FA/OTP) on an account adds an extra layer of security ("_something a user has_") in addition to their password ("_something a user knows_"). Providing 2FA/OTP to your users has some prerequisites:
 * [A configured email gateway](../configuration/email.md) such that the system can send out emails.
