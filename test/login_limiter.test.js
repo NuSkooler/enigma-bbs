@@ -295,6 +295,13 @@ describe('login limiter (#1224)', function () {
             }
             assert.equal(warns.length, 1);
             assert.equal(warns[0][0].ip, Public);
+            await fail('::ffff:198.51.100.77');
+            failedLogin.perAddress = 1;
+            await fail('::ffff:198.51.100.77');
+            assert.equal(warns[1][0].ip, '198.51.100.77', 'unmapped');
+            assert.ok(warns[1][1].includes('from 198.51.100.77 '));
+            warns.splice(1);
+            failedLogin.perAddress = 10;
             assert.ok(/trustedProxies/.test(warns[0][1]));
             assert.ok(
                 /X-Forwarded-For/.test(warns[0][1]),

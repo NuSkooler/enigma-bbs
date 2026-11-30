@@ -238,6 +238,7 @@ function _warnOverBudget(key, address, limits) {
         return;
     }
     warned.add(key);
+    address = cleanAddress(address) || address; //  '::ffff:a.b.c.d' as 'a.b.c.d'
 
     const log = Log();
     if (log) {
