@@ -248,7 +248,7 @@ describe('userLogin() when the connection ends during login (#1080)', function (
             assert.deepEqual(events, []);
         });
 
-        it('a Busy check is answered as any failed login', async () => {
+        it('a Busy check is refused, but counts toward neither disconnect nor anything else', async () => {
             const { Errors } = require('../core/enig_error.js');
             const client = makeClient({
                 endDuringAuth: false,
@@ -257,8 +257,9 @@ describe('userLogin() when the connection ends during login (#1080)', function (
             const err = await login(client);
 
             assert.equal(err.code, Errors.Busy().code);
-            assert.equal(client.sessionFailedLoginAttempts, 1);
-            assert.ok(client.log.entries.some(e => /Failed login attempt/.test(e.msg)));
+            assert.equal(client.sessionFailedLoginAttempts, undefined);
+            assert.ok(!client.log.entries.some(e => /Failed login attempt/.test(e.msg)));
+            assert.deepEqual(events, [], 'no login');
         });
     });
 

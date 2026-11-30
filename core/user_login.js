@@ -8,7 +8,7 @@ const StatLog = require('./stat_log.js');
 const logger = require('./logger.js');
 const Events = require('./events.js');
 const Config = require('./config.js').get;
-const { Errors, ErrorReasons } = require('./enig_error.js');
+const { Errors, ErrorReasons, ErrorCodes } = require('./enig_error.js');
 const UserProps = require('./user_property.js');
 const SysProps = require('./system_property.js');
 const SystemLogKeys = require('./system_log.js');
@@ -91,6 +91,19 @@ function userLogin(client, username, password, options, cb) {
                     'Login abandoned: the client moved on before its password was checked'
                 )
             );
+        }
+
+        //
+        //  Too many password checks were waiting board-wide to queue this
+        //  one: answered as a failed login, but none was attempted, so it
+        //  counts toward neither users.failedLogin.disconnect nor the lock.
+        //
+        if (err && ErrorCodes.Busy === err.code) {
+            client.log.warn(
+                { username, ip: client.remoteAddress },
+                'Login not checked: too many password checks waiting'
+            );
+            return cb(err);
         }
 
         if (err) {
