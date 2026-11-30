@@ -971,6 +971,36 @@ describe('login limiter (#1224)', function () {
             assert.ok(log.includes('done clean'));
         });
 
+        it('past MaxQueued addresses, a newcomer pushes out the latest in turn, not the next', async () => {
+            LoginLimiter._setSlots(1);
+            const log = [];
+            const releases = [];
+            const attempts = [];
+            held(log, 'running', releases)();
+            const begin = (address, name) =>
+                LoginLimiter.beforeCheck(address, {}, (err, attempt) => {
+                    attempts.push(attempt);
+                    held(log, name, releases)();
+                });
+            for (let a = 0; a < LoginLimiter.MaxQueued; ++a) {
+                begin(`198.51.${a >> 8}.${a & 255}`, `k${a}`);
+            }
+            await tick();
+            await tick();
+            begin('192.0.2.77', 'newcomer');
+            await tick();
+            await tick();
+            assert.deepEqual(
+                log.filter(l => l.startsWith('busy')),
+                [`busy k${LoginLimiter.MaxQueued - 1}`]
+            );
+            releases.shift()(null, Buffer.alloc(1));
+            await tick();
+            assert.ok(log.includes('start k0'), 'the next in turn still goes next');
+            attempts.forEach(a => a.finish());
+            await drain(releases);
+        });
+
         it('drops gone callers from a full queue before answering Busy', async () => {
             LoginLimiter._setSlots(1);
             const log = [];

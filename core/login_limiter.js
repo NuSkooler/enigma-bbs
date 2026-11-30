@@ -41,8 +41,8 @@
 //    the address with the most queued (or of no address, when those hold
 //    more than half and the arrival's address has none queued). That is
 //    fair while fewer than MaxQueued addresses each have a check queued;
-//    past that, every address has one and arrivals push each other out in
-//    turn order.
+//    past that, every address has one, and each newcomer pushes out the
+//    latest arrival: those queued first keep their turn, the rest churn.
 //
 //  The two are tied by an AsyncLocalStorage: beforeCheck() calls back inside
 //  a store holding the attempt (its tier, and whether its caller is gone),
@@ -694,12 +694,14 @@ class FairQueue {
         return queue ? queue.length : 0;
     }
 
-    //  the address key with the most queued (never NoAddressKey), or null
+    //  the address key with the most queued (never NoAddressKey), or null;
+    //  of several, the one latest in the turn order, so a newcomer does not
+    //  push out the address whose turn is next
     largestAddressKey() {
         let largest = null;
         let most = 0;
         for (const [key, queue] of this.byKey) {
-            if (queue.length > most) {
+            if (queue.length >= most && queue.length > 0) {
                 largest = key;
                 most = queue.length;
             }
