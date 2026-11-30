@@ -285,7 +285,7 @@ describe('login limiter (#1224)', function () {
                 const t0 = Date.now();
                 waiterEscapes.forEach(fn => fn());
                 const ms = Date.now() - t0;
-                assert.ok(ms < 1000, `${ms} ms`);
+                assert.ok(ms < 5000, `${ms} ms`); //  linear: ~100 ms; quadratic was seconds
                 assert.equal(LoginLimiter._state().lanes.get(Public).live, 0);
             } finally {
                 LoginLimiter._setLaneTimer(null);

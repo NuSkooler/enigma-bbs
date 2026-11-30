@@ -58,7 +58,7 @@ const os = require('os');
 const { AsyncLocalStorage, AsyncResource } = require('node:async_hooks');
 const { performance } = require('node:perf_hooks');
 
-const { Errors, ErrorReasons } = require('./enig_error.js');
+const { Errors, ErrorCodes, ErrorReasons } = require('./enig_error.js');
 const { isTrustedProxy, unmapIPv4 } = require('./client_address.js');
 
 //  read through the module each time: tests swap config.get and the logger
@@ -91,6 +91,10 @@ const MaxLaneHoldMs = 60 * 1000;
 //  many checks an attacker sharing the address (CGNAT, a proxy not in
 //  trustedProxies) has queued, a caller is answered within about 35 s.
 const MaxLaneWaitMs = 30 * 1000;
+
+//  A lane's spent places are dropped once there are more than this many and
+//  they are over half its queue.
+const LaneCompactAfter = 64;
 
 const Tier = {
     WithinBudget: 0,
@@ -437,7 +441,7 @@ function _laneNext(lane) {
         const waiter = lane.queue[lane.head];
         lane.queue[lane.head] = null;
         lane.head += 1;
-        if (lane.head > 64 && lane.head * 2 > lane.queue.length) {
+        if (lane.head > LaneCompactAfter && lane.head * 2 > lane.queue.length) {
             //  past half: drop the spent slots before the head
             lane.queue = lane.queue.slice(lane.head);
             lane.head = 0;
@@ -933,7 +937,7 @@ function withHashSlot(derive, cb) {
 function isGateError(err) {
     return (
         !!err &&
-        (Errors.Busy().code === err.code || ErrorReasons.ClientEnded === err.reasonCode)
+        (ErrorCodes.Busy === err.code || ErrorReasons.ClientEnded === err.reasonCode)
     );
 }
 

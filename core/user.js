@@ -816,11 +816,10 @@ module.exports = class User {
                 },
                 function fetchUserId(callback) {
                     //
-                    //  A stand-in derivation for a name that does not exist
-                    //  (#1179) goes through User.generatePasswordDerivedKey()
-                    //  from this callback, inside the attempt. If the gate
-                    //  gives up on it, the answer is the gate's (see the end),
-                    //  whatever it passes on.
+                    //  Should a stand-in derivation for a name that does not
+                    //  exist be added here (#1179, PR #1186), it runs inside
+                    //  the attempt; if the gate gives up on it, the answer is
+                    //  the gate's (see the end), whatever it passes on.
                     //
                     User.getUserIdAndName(username, (err, uid, un) => {
                         tempAuthInfo.userId = uid;
@@ -957,8 +956,8 @@ module.exports = class User {
                 //  A derivation the gate gave up on (too busy, or the caller
                 //  went) answers with the gate's error, real name or not,
                 //  and counts toward nothing: the same answer and effects
-                //  for a name that does not exist (its stand-in derivation,
-                //  if any) as for one that does.
+                //  for a name that does not exist (with a stand-in derivation,
+                //  should one be added) as for one that does.
                 //
                 if (attempt && attempt.gateError) {
                     attempt.finish();
