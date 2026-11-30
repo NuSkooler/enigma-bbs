@@ -160,6 +160,14 @@ module.exports = () => {
                 disconnect: 3, //  0=disabled
                 lockAccount: 9, //  0=disabled; Mark user status as "locked" if >= N
                 autoUnlockMinutes: 60 * 6, //  0=disabled; Auto unlock after N minutes.
+
+                //  Failed logins one address may make (telnet, SSH, the web
+                //  terminal, NNTP, REST) per perAddressWindowMinutes before
+                //  its further password checks wait, up to 5 seconds each.
+                //  Never refused. Loopback and trustedProxies addresses are
+                //  never slowed. 0=disabled.
+                perAddress: 10,
+                perAddressWindowMinutes: 10,
             },
             unlockAtEmailPwReset: true, //  if true, password reset via email will unlock locked accounts
 
