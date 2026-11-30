@@ -32,6 +32,20 @@ _Notes for changes merged since the last release. They apply when you upgrade to
 
   **Action:** Docker users who want to keep getting every change on `master` switch their image to `enigmabbs/enigma-bbs:edge`. To stay on a release line, use `:0.7`; to pin one release, `:0.7.0`. If you stay on `:latest`, you get releases only, starting with 0.7.0. See [Docker](https://enigma-bbs.github.io/installation/docker/#image-tags).
 
+* **Docker: copy uploads, avatars and web content out of the old container before you recreate it** ([#1217](https://github.com/NuSkooler/enigma-bbs/issues/1217), [#1221](https://github.com/NuSkooler/enigma-bbs/issues/1221)). Until now, unless you mounted them yourself, three directories were kept inside the container, not in a volume, and were lost whenever it was recreated: `file_base/`, where the file base stores uploads by default (the image's volume is `filebase/`, which nothing stored to unless you set `fileBase.areaStoragePrefix` to it), `userdata/` (avatars) and `www/`.
+
+  **What changes by itself:** when nothing is mounted at `/enigma-bbs/file_base`, the container links it to the `filebase` volume, so the default `areaStoragePrefix` stores into the volume. No config change is needed, and a prefix you already pointed at `/enigma-bbs/filebase/`, or a `file_base` mount of your own, keeps working as it is. `userdata` and `www` are now volumes; an empty `www` mount is given the stock web files. At each start the container logs how many of the image's stock art, config, mods and web files your volumes lack; see [Docker](./website/src/content/docs/installation/docker.md#stock-files-after-an-upgrade).
+
+  **Action:** before you recreate the container with the new image, while the old one is still there, copy what it holds onto the host. From the directory with your other volumes:
+
+  ```bash
+  docker exec ENiGMABBS sh -c 'cp -a /enigma-bbs/file_base/. /enigma-bbs/filebase/'
+  docker cp ENiGMABBS:/enigma-bbs/userdata/. ./userdata/
+  docker cp ENiGMABBS:/enigma-bbs/www/. ./www/
+  ```
+
+  The first copies uploads into your `filebase` volume from inside the container, where it can write to it. A copy of a directory that is not there just fails: nothing was stored in it. Skip the first if you mounted `file_base` yourself; it is already on the host. Then add `-v "$(pwd)/userdata:/enigma-bbs/userdata" -v "$(pwd)/www:/enigma-bbs/www"` to your `docker run` (or the same two volumes to your compose file). Without them the container still starts, but `userdata` and `www` are not kept when it is recreated.
+
 ## 0.6.2-beta to 0.6.3-beta
 
 * **Sysops: a disabled or inactive account is answered before the password is checked.** Nothing in your configuration, menus, art or themes needs to change.

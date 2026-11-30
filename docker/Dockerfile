@@ -230,11 +230,19 @@ RUN sed -i 's/\r$//' /enigma-bbs/docker/bin/docker-entrypoint.sh \
     && mkdir -p /enigma-bbs-pre/art \
     && mkdir /enigma-bbs-pre/mods \
     && mkdir /enigma-bbs-pre/config \
+    && mkdir /enigma-bbs-pre/www \
     && cp -rp art/* ../enigma-bbs-pre/art/ \
     && cp -rp mods/* ../enigma-bbs-pre/mods/ \
-    && cp -rp config/* ../enigma-bbs-pre/config/
+    && cp -rp config/* ../enigma-bbs-pre/config/ \
+    && cp -rp www/* ../enigma-bbs-pre/www/
 
-# enigma storage mounts
+#  enigma storage mounts. /enigma-bbs-pre above is the image's own copy of
+#  the stock files in art, config, mods and www: a mounted directory hides
+#  the image's, so the entrypoint seeds a new (empty) mount from it, and
+#  reports, or copies in, stock files a mount lacks (#1221).
+#
+#  The file base's default areaStoragePrefix is file_base/, not filebase/;
+#  the entrypoint links the one to the other (#1217).
 VOLUME /enigma-bbs/art
 VOLUME /enigma-bbs/config
 VOLUME /enigma-bbs/db

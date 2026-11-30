@@ -412,17 +412,50 @@ describe('docker/Dockerfile (#814)', () => {
         assert(envAt > argAt, 'runtime stage does not keep ENIGMA_VERSION_STRING in ENV');
     });
 
-    it('keeps the staging copy of art, mods and config that the entrypoint seeds volumes from', () => {
+    it('keeps the staging copy of art, mods, config and www that the entrypoint seeds volumes from', () => {
         const runs = runtime.instructions
             .filter(i => i.name === 'RUN')
             .map(i => i.args)
             .join(' && ');
-        for (const dir of ['art', 'mods', 'config']) {
+        for (const dir of ['art', 'mods', 'config', 'www']) {
             assert(
                 new RegExp(`cp -rp ${dir}/\\* \\.\\./enigma-bbs-pre/${dir}/`).test(runs),
                 `runtime stage does not stage ${dir}`
             );
         }
+    });
+
+    it('declares every volume it always has (#1217)', () => {
+        const volumes = runtime.instructions
+            .filter(i => i.name === 'VOLUME')
+            .flatMap(i => i.args.split(' '));
+        //  the first seven are what existing boards mount: never drop one
+        for (const v of [
+            '/enigma-bbs/art',
+            '/enigma-bbs/config',
+            '/enigma-bbs/db',
+            '/enigma-bbs/filebase',
+            '/enigma-bbs/logs',
+            '/enigma-bbs/mods',
+            '/mail',
+        ]) {
+            assert(volumes.includes(v), `runtime stage does not declare VOLUME ${v}`);
+        }
+        //  #1217: the entrypoint links file_base to filebase only when nothing
+        //  is there; an image symlink would send a file_base mount of the
+        //  sysop's own to the filebase directory instead
+        assert(!volumes.includes('/enigma-bbs/file_base'));
+        const runs = runtime.instructions.filter(i => i.name === 'RUN').map(i => i.args);
+        assert(!runs.some(r => /ln\s+-s\S*\s+\S*filebase/.test(r)));
+    });
+
+    it('keeps a developer userdata directory out of the build context, as it does db', () => {
+        const patterns = fs
+            .readFileSync(DOCKERIGNORE, 'utf8')
+            .split('\n')
+            .map(l => l.trim());
+        assert(patterns.includes('userdata'), '.dockerignore does not exclude userdata');
+        assert(patterns.includes('db'));
     });
 });
 
