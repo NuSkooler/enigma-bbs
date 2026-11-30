@@ -425,7 +425,7 @@ describe('docker/Dockerfile (#814)', () => {
         }
     });
 
-    it('declares every volume it always has (#1217)', () => {
+    it('declares every volume it always has, plus userdata and www (#1221)', () => {
         const volumes = runtime.instructions
             .filter(i => i.name === 'VOLUME')
             .flatMap(i => i.args.split(' '));
@@ -438,6 +438,8 @@ describe('docker/Dockerfile (#814)', () => {
             '/enigma-bbs/logs',
             '/enigma-bbs/mods',
             '/mail',
+            '/enigma-bbs/userdata',
+            '/enigma-bbs/www',
         ]) {
             assert(volumes.includes(v), `runtime stage does not declare VOLUME ${v}`);
         }

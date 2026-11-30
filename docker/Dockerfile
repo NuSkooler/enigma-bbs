@@ -241,6 +241,10 @@ RUN sed -i 's/\r$//' /enigma-bbs/docker/bin/docker-entrypoint.sh \
 #  the image's, so the entrypoint seeds a new (empty) mount from it, and
 #  reports, or copies in, stock files a mount lacks (#1221).
 #
+#  userdata (avatars) and www (custom web content, and the stock templates
+#  the web server uses) are volumes from 0.7.0 on (#1221). drop is not: door
+#  drop files are written for each session.
+#
 #  The file base's default areaStoragePrefix is file_base/, not filebase/;
 #  the entrypoint links the one to the other (#1217).
 VOLUME /enigma-bbs/art
@@ -249,6 +253,8 @@ VOLUME /enigma-bbs/db
 VOLUME /enigma-bbs/filebase
 VOLUME /enigma-bbs/logs
 VOLUME /enigma-bbs/mods
+VOLUME /enigma-bbs/userdata
+VOLUME /enigma-bbs/www
 VOLUME /mail
 
 # Enigma default port
