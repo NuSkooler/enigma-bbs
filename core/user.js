@@ -815,7 +815,20 @@ module.exports = class User {
                     );
                 },
                 function fetchUserId(callback) {
-                    //  get user ID
+                    //
+                    //  A user name that does not exist answers here. Any
+                    //  stand-in derivation made for it (so the answer takes
+                    //  as long as a wrong password's; #1179) must go through
+                    //  User.generatePasswordDerivedKey() from this callback,
+                    //  inside the attempt, and pass the gate's errors on as
+                    //  a real name's check does, keeping its own otherwise:
+                    //
+                    //      e => callback(LoginLimiter.isGateError(e) ? e : err)
+                    //
+                    //  Swallowing them would answer Busy, or a caller gone
+                    //  (ClientEnded, which SSH shows through the disconnect
+                    //  count), for a real name only.
+                    //
                     User.getUserIdAndName(username, (err, uid, un) => {
                         tempAuthInfo.userId = uid;
                         tempAuthInfo.username = un;

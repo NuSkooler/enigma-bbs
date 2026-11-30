@@ -26,6 +26,7 @@ describe('login limiter (#1224)', function () {
     let timers;
 
     const minutes = n => n * 60 * 1000;
+    const tick = () => new Promise(resolve => setImmediate(resolve));
 
     beforeEach(() => {
         clock = 1000000;
@@ -145,16 +146,144 @@ describe('login limiter (#1224)', function () {
         });
 
         it('charges at check time: attempts in flight count', async () => {
-            const results = await Promise.all(
-                Array.from({ length: 14 }, () => check(Public))
-            );
-            //  none had finished when the later ones began
-            assert.deepEqual(timers, [1000, 2000, 4000, 5000]);
+            const pending = Array.from({ length: 14 }, () => check(Public));
+            const first = await Promise.all(pending.slice(0, 10));
             assert.deepEqual(
-                results.map(r => r.attempt.tier),
-                [...new Array(10).fill(0), 1, 1, 1, 1]
+                first.map(r => r.attempt.tier),
+                new Array(10).fill(0)
             );
-            results.forEach(r => r.attempt.finish());
+            //  none had finished when the later ones began: all four charged,
+            //  each with the wait its place gives it
+            const over = await pending[10];
+            assert.equal(over.attempt.tier, 1);
+            assert.deepEqual(timers, [1000]);
+            first.forEach(r => r.attempt.finish());
+            over.attempt.finish();
+            for (const p of pending.slice(11)) {
+                (await p).attempt.finish();
+            }
+            assert.deepEqual(timers, [1000, 2000, 4000, 5000]);
+        });
+
+        it('runs an over-budget address’s checks one at a time, in order', async () => {
+            for (let i = 0; i < 10; ++i) {
+                await fail(Public);
+            }
+            const started = [];
+            const results = [];
+            for (let i = 0; i < 3; ++i) {
+                LoginLimiter.beforeCheck(Public, {}, (err, attempt) => {
+                    started.push(i);
+                    results[i] = attempt;
+                });
+            }
+            await tick();
+            await tick();
+            assert.deepEqual(started, [0], 'the others wait their turn');
+            assert.deepEqual(timers, [1000], 'and have not begun their wait');
+            assert.equal(LoginLimiter._state().lanes.get(Public).waiting.length, 2);
+            results[0].finish();
+            results[0].finish(); //  once only
+            await tick();
+            await tick();
+            assert.deepEqual(started, [0, 1]);
+            results[1].finish();
+            await tick();
+            await tick();
+            assert.deepEqual(started, [0, 1, 2]);
+            results[2].finish();
+            assert.deepEqual(timers, [1000, 2000, 4000]);
+            assert.equal(LoginLimiter._state().lanes.size, 0, 'nothing left behind');
+        });
+
+        it('a check whose caller went while it waited its turn leaves unhashed, token back', async () => {
+            for (let i = 0; i < 10; ++i) {
+                await fail(Public);
+            }
+            const first = await check(Public);
+            let gone = false;
+            const second = check(Public, { isCallerGone: () => gone });
+            const third = check(Public);
+            gone = true;
+            const before = tokensOf(Public).tokens;
+            first.attempt.finish();
+            const r2 = await second;
+            assert.equal(r2.err.reasonCode, ErrorReasons.ClientEnded);
+            assert.equal(r2.attempt, undefined);
+            const r3 = await third;
+            assert.ok(r3.attempt, 'the next one goes');
+            //  the second's token back; it never waited
+            assert.equal(Math.round((tokensOf(Public).tokens - before) * 100) / 100, 1);
+            assert.deepEqual(timers, [1000, 4000], 'the third waits as charged');
+            r3.attempt.finish();
+            assert.equal(LoginLimiter._state().lanes.size, 0);
+        });
+
+        it('a check that never finishes holds its address for at most a minute', async () => {
+            for (let i = 0; i < 10; ++i) {
+                await fail(Public);
+            }
+            const realSetTimeout = global.setTimeout;
+            const holds = [];
+            global.setTimeout = (fn, ms) => {
+                if (ms >= 60000) {
+                    holds.push(fn);
+                    return { unref() {} };
+                }
+                return realSetTimeout(fn, ms);
+            };
+            let next;
+            try {
+                await check(Public); //  never finished
+                next = check(Public);
+            } finally {
+                global.setTimeout = realSetTimeout;
+            }
+            assert.equal(holds.length, 1);
+            holds[0]();
+            const r = await next;
+            assert.ok(r.attempt);
+            r.attempt.finish();
+        });
+
+        it('does not keep the process alive for a wait', async () => {
+            for (let i = 0; i < 10; ++i) {
+                await fail(Public);
+            }
+            LoginLimiter._setTimer(null); //  the real one
+            const realSetTimeout = global.setTimeout;
+            const unrefs = [];
+            global.setTimeout = (fn, ms) => {
+                const t = realSetTimeout(fn, 0);
+                const unref = t.unref.bind(t);
+                t.unref = () => {
+                    unrefs.push(ms);
+                    return unref();
+                };
+                return t;
+            };
+            let pending;
+            try {
+                pending = check(Public);
+            } finally {
+                global.setTimeout = realSetTimeout;
+            }
+            (await pending).attempt.finish();
+            assert.ok(unrefs.includes(1000), `the wait is unref()d (${unrefs})`);
+        });
+
+        it('at the floor, a refund gives back only what the charge took', async () => {
+            failedLogin.perAddress = 2;
+            //  2 -> floor -4: the 7th charge and later take nothing
+            for (let i = 0; i < 6; ++i) {
+                await fail(Public);
+            }
+            assert.equal(tokensOf(Public).tokens, -4);
+            const { attempt } = await check(Public);
+            assert.equal(tokensOf(Public).tokens, -4);
+            attempt.succeeded();
+            attempt.finish();
+            assert.equal(tokensOf(Public).tokens, -4, 'nothing to give back');
         });
 
         it('gives back only the attempt’s own token on success', async () => {
@@ -198,9 +327,10 @@ describe('login limiter (#1224)', function () {
             for (let i = 0; i < 10; ++i) {
                 await fail(Public);
             }
-            const { err, attempt, waitMs } = await check(Public, {
-                isCallerGone: () => true,
-            });
+            let gone = false;
+            const pending = check(Public, { isCallerGone: () => gone });
+            gone = true; //  during the wait
+            const { err, attempt, waitMs } = await pending;
             assert.equal(waitMs, 1000);
             assert.equal(attempt, undefined);
             assert.equal(err.reasonCode, ErrorReasons.ClientEnded);
@@ -232,6 +362,28 @@ describe('login limiter (#1224)', function () {
         it('keys IPv4-mapped IPv6 as IPv4', () => {
             assert.equal(LoginLimiter.addressKey('::ffff:1.2.3.4'), '1.2.3.4');
             assert.equal(LoginLimiter.addressKey('1.2.3.4'), '1.2.3.4');
+        });
+
+        it('keys IPv4 carried in IPv6 as IPv4, however it is written', () => {
+            for (const a of [
+                '::ffff:102:304',
+                '0:0:0:0:0:ffff:1.2.3.4',
+                '0:0:0:0:0:FFFF:0102:0304',
+                '::1.2.3.4',
+            ]) {
+                assert.equal(LoginLimiter.addressKey(a), '1.2.3.4', a);
+            }
+            //  and classifies it so
+            assert.ok(LoginLimiter.isSharedAddress('::ffff:7f00:1'), 'loopback');
+            assert.ok(LoginLimiter.isSharedAddress('::ffff:a00:1'), 'in 10/8');
+            assert.ok(!LoginLimiter.isSharedAddress('::ffff:cb00:7109'));
+        });
+
+        it('keys :: as itself, not as the zero /64', () => {
+            const unspecified = LoginLimiter.addressKey('::');
+            assert.equal(unspecified, '0000:0000:0000:0000:0000:0000:0000:0000/128');
+            assert.notEqual(LoginLimiter.addressKey('::2:0:0:1'), unspecified);
+            assert.notEqual(LoginLimiter.addressKey('::1.2.3.4'), unspecified);
         });
 
         it('keys IPv6 per /64, without the zone id', () => {
@@ -345,10 +497,11 @@ describe('login limiter (#1224)', function () {
         }
 
         //  queue a derivation inside an attempt of |tier| (as authenticateFactor1 does)
+        let nextAddress = 0;
         function inTier(tier, fn, isCallerGone) {
             failedLogin.perAddress = 1;
-            const address =
-                1 === tier ? `198.51.100.${Math.floor(Math.random() * 250)}` : null;
+            const n = nextAddress++;
+            const address = 1 === tier ? `198.51.${n >> 8}.${n & 255}` : null;
             return new Promise(resolve => {
                 const go = () =>
                     LoginLimiter.beforeCheck(
@@ -372,8 +525,6 @@ describe('login limiter (#1224)', function () {
                 }
             });
         }
-
-        const tick = () => new Promise(resolve => setImmediate(resolve));
 
         it('sizes itself from the libuv pool and the CPUs', () => {
             assert.equal(LoginLimiter.gateSize({}, 16), 2);
@@ -481,32 +632,187 @@ describe('login limiter (#1224)', function () {
             }
         });
 
-        it('fails at once with Busy, for anyone, past MaxQueued waiting', async () => {
+        //  a derivation that only says it ran, and ends when |release()| is called
+        function held(log, name, releases) {
+            return () =>
+                LoginLimiter.withHashSlot(
+                    done => {
+                        log.push(`start ${name}`);
+                        releases.push(done);
+                    },
+                    e =>
+                        log.push(
+                            e
+                                ? `${e.code === Errors.Busy().code ? 'busy' : 'error'} ${name}`
+                                : `done ${name}`
+                        )
+                );
+        }
+
+        async function drain(releases) {
+            for (let i = 0; i < 1000 && releases.length > 0; ++i) {
+                releases.shift()(null, Buffer.alloc(1));
+                await tick();
+            }
+        }
+
+        it('Busy past MaxQueued in the first tier, for that derivation only', async () => {
             LoginLimiter._setSlots(1);
             const log = [];
-            const first = job(log, 'first');
-            await first.started;
-            const queued = [];
+            const releases = [];
+            held(log, 'running', releases)();
             for (let i = 0; i < LoginLimiter.MaxQueued; ++i) {
-                queued.push(job(log, `q${i}`));
+                held(log, `q${i}`, releases)();
             }
-            const err = await new Promise(resolve =>
+            held(log, 'extra', releases)();
+            await tick();
+            assert.ok(log.includes('busy extra'));
+            assert.equal(log.filter(l => l.startsWith('busy')).length, 1);
+            await drain(releases);
+            assert.equal(LoginLimiter._state().running, 0);
+            assert.equal(
+                log.filter(l => l.startsWith('done')).length,
+                1 + LoginLimiter.MaxQueued
+            );
+        });
+
+        it('a full second tier answers Busy to the second tier only, token back', async () => {
+            LoginLimiter._setSlots(1);
+            const log = [];
+            const releases = [];
+            held(log, 'running', releases)();
+            for (let i = 0; i < LoginLimiter.MaxQueuedOverBudget; ++i) {
+                await inTier(1, held(log, `over${i}`, releases));
+            }
+            assert.equal(
+                LoginLimiter._state().queues[1].length,
+                LoginLimiter.MaxQueuedOverBudget
+            );
+
+            //  one more over budget: Busy, and its token back
+            const n = nextAddress;
+            await inTier(1, held(log, 'over-extra', releases));
+            await tick();
+            assert.ok(log.includes('busy over-extra'));
+            const key = `198.51.${n >> 8}.${n & 255}`;
+            const entry = LoginLimiter._state().entries.get(key);
+            assert.ok(Math.abs(entry.tokens) < 0.01, 'only the first charge stands');
+
+            //  within budget, and no login at all: admitted
+            await inTier(0, held(log, 'within', releases));
+            held(log, 'no-login', releases)();
+            await tick();
+            assert.ok(!log.includes('busy within'));
+            assert.ok(!log.includes('busy no-login'));
+            await drain(releases);
+            assert.ok(log.includes('done within'));
+            assert.ok(log.includes('done no-login'));
+            assert.equal(LoginLimiter._state().running, 0);
+        });
+
+        it('300 parallel attempts from one address cannot make another get Busy', async () => {
+            LoginLimiter._setSlots(2);
+            const log = [];
+            const releases = [];
+            const attacker = '198.51.100.66';
+            const attempts = [];
+            for (let i = 0; i < 312; ++i) {
+                LoginLimiter.beforeCheck(attacker, {}, (err, attempt) => {
+                    attempts.push(attempt);
+                    held(log, `a${i}`, releases)();
+                });
+            }
+            for (let i = 0; i < 5; ++i) {
+                await tick();
+            }
+            const { queues, lanes } = LoginLimiter._state();
+            assert.ok(queues[1].length <= 1, `${queues[1].length} over budget queued`);
+            assert.equal(lanes.get(attacker).waiting.length, 312 - 11);
+
+            //  a clean address, and a signup's derivation
+            LoginLimiter.beforeCheck('203.0.113.9', {}, (err, attempt) => {
+                assert.ifError(err);
+                assert.equal(attempt.tier, 0);
+                held(log, 'clean', releases)();
+                attempt.finish();
+            });
+            held(log, 'signup', releases)();
+            await tick();
+            await tick();
+            assert.ok(
+                !log.some(l => l.startsWith('busy')),
+                log.filter(l => l.startsWith('busy')).join()
+            );
+
+            //  let the clean ones through, then forget the rest
+            for (
+                let i = 0;
+                i < 40 && !(log.includes('done clean') && log.includes('done signup'));
+                ++i
+            ) {
+                releases.shift()(null, Buffer.alloc(1));
+                await tick();
+            }
+            assert.ok(log.includes('done clean'));
+            assert.ok(log.includes('done signup'));
+            attempts.forEach(a => a.finish());
+        });
+
+        it('drops gone callers from a full queue before answering Busy', async () => {
+            LoginLimiter._setSlots(1);
+            const log = [];
+            const releases = [];
+            held(log, 'running', releases)();
+            let gone = false;
+            for (let i = 0; i < LoginLimiter.MaxQueued; ++i) {
+                await inTier(0, held(log, `q${i}`, releases), () => gone);
+            }
+            gone = true;
+            held(log, 'new', releases)();
+            await tick();
+            assert.ok(!log.includes('busy new'));
+            assert.equal(
+                log.filter(l => l.startsWith('error q')).length,
+                LoginLimiter.MaxQueued
+            );
+            await drain(releases);
+            assert.ok(log.includes('done new'));
+        });
+
+        it('runs a queued derivation and its callback in the caller’s own context', async () => {
+            const { AsyncLocalStorage } = require('node:async_hooks');
+            const als = new AsyncLocalStorage();
+            LoginLimiter._setSlots(1);
+            let finishA;
+            const seen = {};
+            als.run('a', () =>
                 LoginLimiter.withHashSlot(
-                    () => assert.fail('must not run'),
-                    e => resolve(e)
+                    done => {
+                        finishA = done;
+                    },
+                    () => {
+                        seen.aCb = als.getStore();
+                    }
                 )
             );
-            assert.equal(err.code, Errors.Busy().code);
-            assert.ok(LoginLimiter.isGateError(err));
-            assert.equal(err.ip, undefined);
-
-            //  drain
-            first.finish();
-            for (const q of queued) {
-                await q.started;
-                q.finish();
-            }
-            assert.equal(LoginLimiter._state().running, 0);
+            const bDone = new Promise(resolve =>
+                als.run('b', () =>
+                    LoginLimiter.withHashSlot(
+                        done => {
+                            seen.bDerive = als.getStore();
+                            done(null, 'x');
+                        },
+                        () => {
+                            seen.bCb = als.getStore();
+                            resolve();
+                        }
+                    )
+                )
+            );
+            //  a ends from a's context; b starts from inside it
+            als.run('a', () => finishA(null, 'y'));
+            await bDone;
+            assert.deepEqual(seen, { aCb: 'a', bDerive: 'b', bCb: 'b' });
         });
 
         it('drops a check whose caller went while it waited, without hashing', async () => {

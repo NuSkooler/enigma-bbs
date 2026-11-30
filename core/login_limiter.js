@@ -6,13 +6,16 @@
 //  Two parts:
 //
 //  - A per-address budget (users.failedLogin.perAddress per
-//    perAddressWindowMinutes, a token bucket). Each password check takes one
+//    perAddressWindowMinutes, a token bucket). Each password check takes a
 //    token when it begins (beforeCheck()); the token comes back if the login
-//    succeeds or the attempt is abandoned before its password is checked,
-//    and only that one. Once an address has run its budget down, its next
-//    checks wait before they run: 1, 2, 4, then 5 s each. Nothing is refused
-//    because of the address. The wait comes before the user name is looked
-//    up, so it says nothing about the name.
+//    succeeds, or the attempt is given up on before its password is hashed
+//    (its caller went, or the gate was too busy), and only that one. Once an
+//    address has run its budget down, its next checks wait before they run:
+//    1, 2, 4, then 5 s each, and one at a time: an address over its budget
+//    has at most one check under way (waiting, queued or hashing); the rest
+//    queue behind it, in order. Nothing is refused because of the address.
+//    The wait comes before the user name is looked up, so it says nothing
+//    about the name.
 //
 //    A shared address is never slowed: loopback, anything in trustedProxies
 //    (by default loopback and the private ranges, where a same-host proxy,
@@ -25,13 +28,14 @@
 //    in two tiers: checks from addresses within their budget (and shared
 //    ones, and everything that is not a login) first. Every Tier2Every-th
 //    slot goes to the second tier while both wait, so it always progresses.
-//    Past MaxQueued waiting, a new derivation fails at once (Errors.Busy),
-//    whoever asks.
+//    Each tier has a cap of its own (MaxQueued, MaxQueuedOverBudget); past
+//    it, a new derivation in that tier fails at once (Errors.Busy). A full
+//    second tier never refuses the first.
 //
 //  The two are tied by an AsyncLocalStorage: beforeCheck() calls back inside
 //  a store holding the attempt (its tier, and whether its caller is gone),
-//  and withHashSlot() reads it. Derivations a login makes on the way (the
-//  user's, or a stand-in for an unknown name) need not be told.
+//  and withHashSlot() reads it, so a derivation a login makes on the way
+//  need not be told.
 //
 //  In memory only; a restart forgets the budgets. The account lock (stored)
 //  is the long-term limit.
@@ -39,7 +43,7 @@
 
 const net = require('net');
 const os = require('os');
-const { AsyncLocalStorage } = require('node:async_hooks');
+const { AsyncLocalStorage, AsyncResource } = require('node:async_hooks');
 const { performance } = require('node:perf_hooks');
 
 const { Errors, ErrorReasons } = require('./enig_error.js');
@@ -59,8 +63,15 @@ const MaxEntries = 10000;
 const MaxWarned = 256;
 const SweepIntervalMs = 60 * 1000;
 
+//  derivations waiting in the gate: first tier (and those of no login), and
+//  second; an over-budget address has at most one in the second at a time
 const MaxQueued = 256;
+const MaxQueuedOverBudget = 64;
 const Tier2Every = 4;
+
+//  an over-budget address's check that never finishes (a bug) lets the next
+//  one through after this long, so its queue can never stall for good
+const MaxLaneHoldMs = 60 * 1000;
 
 const Tier = {
     WithinBudget: 0,
@@ -70,13 +81,22 @@ const Tier = {
 //  monotonic: a wall clock stepped back would refill buckets wrongly
 const monotonicNow = () => performance.now();
 let now = monotonicNow;
-let setTimer = (fn, ms) => setTimeout(fn, ms);
+//  a wait never keeps the process alive
+const defaultTimer = (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    timer.unref();
+    return timer;
+};
+let setTimer = defaultTimer;
 
 //  key -> { tokens, updatedAt }
 const entries = new Map();
 //  keys warned about in their current over-budget episode
 const warned = new Set();
 let lastSweep = 0;
+//  key -> { active, waiting: [ { attempt, start } ] }: over-budget checks,
+//  one at a time per address
+const lanes = new Map();
 
 const storage = new AsyncLocalStorage();
 
@@ -109,13 +129,37 @@ function expandIPv6(address) {
     return [...head, ...fill, ...tail].map(g => g.padStart(4, '0'));
 }
 
-//  The address as compared and classified: zone id gone, IPv4-mapped unmapped
+function groupsToIPv4(hi, lo) {
+    const a = parseInt(hi, 16);
+    const b = parseInt(lo, 16);
+    return [a >> 8, a & 0xff, b >> 8, b & 0xff].join('.');
+}
+
+//
+//  The address as compared and classified: zone id gone, and an IPv4
+//  address carried in IPv6 as IPv4, however it is written: IPv4-mapped
+//  (::ffff:a.b.c.d, ::ffff:102:304, 0:0:0:0:0:ffff:...) and the old
+//  IPv4-compatible form (::a.b.c.d). :: and ::1 stay as they are.
+//
 function cleanAddress(address) {
     if ('string' !== typeof address) {
         return null;
     }
     const s = unmapIPv4(address.trim().replace(/%.*$/, ''));
-    return net.isIP(s) ? s : null;
+    const family = net.isIP(s);
+    if (6 !== family) {
+        return family ? s : null;
+    }
+    const groups = expandIPv6(s);
+    if (groups.slice(0, 5).every(g => '0000' === g)) {
+        if ('ffff' === groups[5]) {
+            return groupsToIPv4(groups[6], groups[7]);
+        }
+        if ('0000' === groups[5] && '0000' !== groups[6]) {
+            return groupsToIPv4(groups[6], groups[7]);
+        }
+    }
+    return s;
 }
 
 //
@@ -134,9 +178,12 @@ function addressKey(address) {
 
     const groups = expandIPv6(clean);
     if (groups.slice(0, 6).join(':') === NAT64Prefix) {
-        const hi = parseInt(groups[6], 16);
-        const lo = parseInt(groups[7], 16);
-        return [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff].join('.');
+        return groupsToIPv4(groups[6], groups[7]);
+    }
+    //  :: (and ::1, though loopback is never keyed) is itself, not the
+    //  0::/64 every other address with a zero prefix would share
+    if (groups.slice(0, 7).every(g => '0000' === g)) {
+        return `${groups.join(':')}/128`;
     }
     return `${groups.slice(0, 4).join(':')}::/64`;
 }
@@ -258,7 +305,11 @@ function _warnOverBudget(key, address, limits) {
     }
 }
 
-//  Take one token from |key|'s budget; returns the tokens it had before
+//
+//  Take a token from |key|'s budget: { before, taken }, the tokens it had
+//  before and how much was taken (less than one, or none, at the floor:
+//  a refund gives back only that)
+//
 function _charge(key, address, limits) {
     let entry = entries.get(key);
     if (entry) {
@@ -281,11 +332,11 @@ function _charge(key, address, limits) {
     if (entry.tokens < 1) {
         _warnOverBudget(key, address, limits);
     }
-    return before;
+    return { before, taken: before - entry.tokens };
 }
 
-//  Give one token back to |key| (never above the budget)
-function _refund(key) {
+//  Give |amount| back to |key| (never above the budget)
+function _refund(key, amount) {
     const entry = entries.get(key);
     if (!entry) {
         return; //  full already
@@ -295,9 +346,55 @@ function _refund(key) {
         return _forget(key);
     }
     _refill(entry, limits);
-    entry.tokens = Math.min(limits.perAddress, entry.tokens + 1);
+    entry.tokens = Math.min(limits.perAddress, entry.tokens + amount);
     if (entry.tokens >= limits.perAddress) {
         _forget(key);
+    }
+}
+
+//  ── One over-budget check at a time per address ─────────────────────────
+
+//  |attempt| is |key|'s current over-budget check, or waits its turn
+function _laneEnter(key, attempt, start) {
+    let lane = lanes.get(key);
+    if (!lane) {
+        lane = { active: null, waiting: [], holdTimer: null };
+        lanes.set(key, lane);
+    }
+    if (lane.active) {
+        lane.waiting.push({ attempt, start });
+        return;
+    }
+    _laneActivate(key, lane, attempt, start);
+}
+
+function _laneActivate(key, lane, attempt, start) {
+    lane.active = attempt;
+    lane.holdTimer = setTimeout(() => _laneLeave(key, attempt), MaxLaneHoldMs);
+    lane.holdTimer.unref();
+    start();
+}
+
+//  |attempt| is done (or gone): the next of |key|'s checks, if any, starts
+function _laneLeave(key, attempt) {
+    const lane = lanes.get(key);
+    if (!lane) {
+        return;
+    }
+    if (lane.active !== attempt) {
+        //  finished while it still waited its turn
+        lane.waiting = lane.waiting.filter(w => w.attempt !== attempt);
+    } else {
+        clearTimeout(lane.holdTimer);
+        lane.active = null;
+        lane.holdTimer = null;
+        const next = lane.waiting.shift();
+        if (next) {
+            return _laneActivate(key, lane, next.attempt, next.start);
+        }
+    }
+    if (!lane.active && 0 === lane.waiting.length) {
+        lanes.delete(key);
     }
 }
 
@@ -310,69 +407,90 @@ function _callerGoneError() {
 
 //
 //  Begin a password check from |address|. Takes a token from the address's
-//  budget, waits if it is over budget, then calls cb(null, attempt) inside
-//  the attempt's store (see withHashSlot()). If |isCallerGone()| is true
+//  budget; over budget, waits its turn behind the address's other checks,
+//  then waits; then calls cb(null, attempt) inside the attempt's store (see
+//  withHashSlot()). If |isCallerGone()| is true when its turn comes or
 //  after the wait, the token is given back and cb gets a ClientEnded error.
 //
 //  |attempt.succeeded()| gives the token back, once the password has
-//  checked out. A derivation withHashSlot() drops because its caller has
-//  gone gives it back too, from here, whatever the name (an unknown name's
-//  stand-in derivation as a real one's): nothing outside can tell the two
-//  apart by the budget. |attempt.finish()| ends the attempt, so a derivation made later in its
-//  store (a hash upgrade after the login) is not treated as part of it.
-//  Each may be called any number of times; only the first counts.
+//  checked out. withHashSlot() gives it back too for a derivation it drops
+//  (the caller went, or the gate was too busy), from here, so the budget
+//  can not tell one derivation in an attempt from another (see the note at
+//  fetchUserId in User.authenticateFactor1() on unknown user names).
+//  |attempt.finish()| ends the attempt: the address's next check may go,
+//  and a derivation made later in its store (a hash upgrade after the
+//  login) is not treated as part of it. The caller must finish() every
+//  attempt it is given. Each may be called any number of times; only the
+//  first counts.
 //
 function beforeCheck(address, { isCallerGone } = {}, cb) {
     const limits = _limits();
     const key = isSharedAddress(address) ? null : addressKey(address);
 
     let waitMs = 0;
-    let charged = false;
+    let taken = 0;
     if (limits && key) {
         _sweep(limits);
-        waitMs = waitMsFor(_charge(key, address, limits));
-        charged = true;
+        const charge = _charge(key, address, limits);
+        waitMs = waitMsFor(charge.before);
+        taken = charge.taken;
     }
 
     let refunded = false;
     const refund = () => {
-        if (charged && !refunded) {
+        if (taken > 0 && !refunded) {
             refunded = true;
-            _refund(key);
+            _refund(key, taken);
         }
     };
 
+    const inLane = waitMs > 0;
     const attempt = {
         key,
-        tier: 0 === waitMs ? Tier.WithinBudget : Tier.OverBudget,
+        tier: inLane ? Tier.OverBudget : Tier.WithinBudget,
         finished: false,
         isCallerGone: () => 'function' === typeof isCallerGone && !!isCallerGone(),
         succeeded: refund,
         finish: () => {
+            if (attempt.finished) {
+                return;
+            }
             attempt.finished = true;
+            if (inLane) {
+                _laneLeave(key, attempt);
+            }
         },
     };
 
-    const go = () => {
+    //  bound: these run later, from timers or another check's finish(), and
+    //  must see this caller's context, not that one's
+    const go = AsyncResource.bind(() => {
         if (attempt.isCallerGone()) {
             refund();
             attempt.finish();
             return cb(_callerGoneError());
         }
         return storage.run(attempt, () => cb(null, attempt));
-    };
+    });
 
-    if (waitMs > 0) {
-        const log = Log();
-        if (log) {
-            log.debug(
-                { ip: address, waitMs },
-                'Login attempt waits: over the per-address limit'
-            );
+    const start = AsyncResource.bind(() => {
+        if (waitMs > 0 && !attempt.isCallerGone()) {
+            const log = Log();
+            if (log) {
+                log.debug(
+                    { ip: address, waitMs },
+                    'Login attempt waits: over the per-address limit'
+                );
+            }
+            return setTimer(go, waitMs);
         }
-        return setTimer(go, waitMs);
+        return process.nextTick(go);
+    });
+
+    if (inLane) {
+        return _laneEnter(key, attempt, start);
     }
-    return process.nextTick(go);
+    return start();
 }
 
 //  ── The board-wide hash gate ────────────────────────────────────────────
@@ -449,15 +567,31 @@ function _start(job) {
     }
 }
 
+//  Drop the queued derivations whose callers have gone (see _pump())
+function _purgeGone() {
+    for (let tier = 0; tier < queues.length; ++tier) {
+        queues[tier] = queues[tier].filter(job => {
+            if (job.attempt && job.attempt.isCallerGone()) {
+                _dropGone(job);
+                return false;
+            }
+            return true;
+        });
+    }
+}
+
+//  nobody waits for this one any more: no hashing, and its attempt's
+//  token back, as for a caller gone after the wait
+function _dropGone(job) {
+    job.attempt.succeeded();
+    process.nextTick(() => job.cb(_callerGoneError()));
+}
+
 function _pump() {
     while (running < slots && _queued() > 0) {
         const job = _pick();
         if (job.attempt && job.attempt.isCallerGone()) {
-            //  nobody waits for this one any more: drop it without hashing,
-            //  and its attempt's token back, as for a caller gone after the
-            //  wait
-            job.attempt.succeeded();
-            process.nextTick(() => job.cb(_callerGoneError()));
+            _dropGone(job);
             continue;
         }
         _start(job);
@@ -468,14 +602,16 @@ function _pump() {
 //  Run |derive(done)| within the board-wide gate; cb(err, result) with what
 //  it called back with. A derivation inside a login attempt's store (see
 //  beforeCheck()) takes that attempt's tier and is dropped (ClientEnded) if
-//  its caller has gone by the time a slot is free. With MaxQueued already
-//  waiting, cb gets Errors.Busy at once.
+//  its caller has gone by the time a slot is free. With its tier's queue
+//  full (once the gone are dropped), cb gets Errors.Busy at once, and the
+//  attempt's token back. derive and cb run in the caller's async context,
+//  whichever derivation's end they are started from.
 //
 function withHashSlot(derive, cb) {
     const attempt = _liveAttempt();
     const job = {
-        derive,
-        cb,
+        derive: AsyncResource.bind(derive),
+        cb: AsyncResource.bind(cb),
         tier: attempt ? attempt.tier : Tier.WithinBudget,
         attempt,
     };
@@ -484,9 +620,16 @@ function withHashSlot(derive, cb) {
         return _start(job);
     }
 
-    if (_queued() >= MaxQueued) {
+    const cap = Tier.OverBudget === job.tier ? MaxQueuedOverBudget : MaxQueued;
+    if (queues[job.tier].length >= cap) {
+        _purgeGone();
+    }
+    if (queues[job.tier].length >= cap) {
+        if (job.attempt) {
+            job.attempt.succeeded();
+        }
         return process.nextTick(() =>
-            cb(Errors.Busy('Too many password checks waiting; try again later'))
+            job.cb(Errors.Busy('Too many password checks waiting; try again later'))
         );
     }
 
@@ -513,6 +656,7 @@ module.exports = {
     WaitStepsMs,
     MaxEntries,
     MaxQueued,
+    MaxQueuedOverBudget,
     Tier2Every,
 
     //  for tests: a stand-in clock and timer, the gate size, forgetting all state
@@ -520,7 +664,7 @@ module.exports = {
         now = fn || monotonicNow;
     },
     _setTimer: fn => {
-        setTimer = fn || ((f, ms) => setTimeout(f, ms));
+        setTimer = fn || defaultTimer;
     },
     _setSlots: n => {
         slots = undefined === n ? gateSize() : n;
@@ -533,6 +677,8 @@ module.exports = {
         queues[1].length = 0;
         running = 0;
         tier1Picks = 0;
+        lanes.forEach(lane => clearTimeout(lane.holdTimer));
+        lanes.clear();
     },
-    _state: () => ({ entries, warned, running, queues, slots }),
+    _state: () => ({ entries, warned, running, queues, slots, lanes }),
 };
