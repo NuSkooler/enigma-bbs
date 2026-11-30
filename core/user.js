@@ -697,7 +697,6 @@ module.exports = class User {
                         //  too much was waiting): no attempt at the password
                         if (LoginLimiter.isGateError(err)) {
                             tempAuthInfo.notCounted = true;
-                            tempAuthInfo.gateErr = err;
                         }
                         return callback(err);
                     }
@@ -934,16 +933,13 @@ module.exports = class User {
             err => {
                 //
                 //  The address's token comes back for a password that
-                //  checked out, or a check given up on before hashing as
-                //  its caller went; it is spent otherwise.
+                //  checked out (and, from the limiter itself, for a check
+                //  given up on before hashing as its caller went); it is
+                //  spent otherwise.
                 //
                 const attempt = tempAuthInfo.limiterAttempt;
                 if (attempt) {
-                    if (
-                        tempAuthInfo.passwordOk ||
-                        (tempAuthInfo.gateErr &&
-                            ErrorReasons.ClientEnded === tempAuthInfo.gateErr.reasonCode)
-                    ) {
+                    if (tempAuthInfo.passwordOk) {
                         attempt.succeeded();
                     }
                     attempt.finish();

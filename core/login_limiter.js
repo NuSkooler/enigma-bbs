@@ -313,8 +313,11 @@ function _callerGoneError() {
 //  the attempt's store (see withHashSlot()). If |isCallerGone()| is true
 //  after the wait, the token is given back and cb gets a ClientEnded error.
 //
-//  |attempt.succeeded()| gives the token back (the password checked out);
-//  |attempt.finish()| ends the attempt, so a derivation made later in its
+//  |attempt.succeeded()| gives the token back, once the password has
+//  checked out. A derivation withHashSlot() drops because its caller has
+//  gone gives it back too, from here, whatever the name (an unknown name's
+//  stand-in derivation as a real one's): nothing outside can tell the two
+//  apart by the budget. |attempt.finish()| ends the attempt, so a derivation made later in its
 //  store (a hash upgrade after the login) is not treated as part of it.
 //  Each may be called any number of times; only the first counts.
 //
@@ -344,7 +347,6 @@ function beforeCheck(address, { isCallerGone } = {}, cb) {
         finished: false,
         isCallerGone: () => 'function' === typeof isCallerGone && !!isCallerGone(),
         succeeded: refund,
-        abandoned: refund,
         finish: () => {
             attempt.finished = true;
         },
@@ -449,8 +451,11 @@ function _start(job) {
 function _pump() {
     while (running < slots && _queued() > 0) {
         const job = _pick();
-        if (job.isCallerGone && job.isCallerGone()) {
-            //  nobody waits for this one any more: drop it without hashing
+        if (job.attempt && job.attempt.isCallerGone()) {
+            //  nobody waits for this one any more: drop it without hashing,
+            //  and its attempt's token back, as for a caller gone after the
+            //  wait
+            job.attempt.succeeded();
             process.nextTick(() => job.cb(_callerGoneError()));
             continue;
         }
@@ -471,7 +476,7 @@ function withHashSlot(derive, cb) {
         derive,
         cb,
         tier: attempt ? attempt.tier : Tier.WithinBudget,
-        isCallerGone: attempt ? attempt.isCallerGone : null,
+        attempt,
     };
 
     if (running < slots && 0 === _queued()) {
