@@ -13,7 +13,8 @@
 //    address has run its budget down, its next checks wait before they run:
 //    1, 2, 4, then 5 s each, and one at a time: an address over its budget
 //    has at most one check under way (waiting, queued or hashing); the rest
-//    queue behind it, in order. Nothing is refused because of the address.
+//    queue behind it, in order, each for at most MaxLaneWaitMs before it
+//    goes ahead alongside. Nothing is refused because of the address.
 //    The wait comes before the user name is looked up, so it says nothing
 //    about the name.
 //
@@ -28,9 +29,13 @@
 //    in two tiers: checks from addresses within their budget (and shared
 //    ones, and everything that is not a login) first. Every Tier2Every-th
 //    slot goes to the second tier while both wait, so it always progresses.
-//    Each tier has a cap of its own (MaxQueued, MaxQueuedOverBudget); past
-//    it, a new derivation in that tier fails at once (Errors.Busy). A full
-//    second tier never refuses the first.
+//    The first tier takes addresses in turn (round robin), derivations of
+//    no address (a signup, a shared address) as one more. Each tier has a
+//    cap of its own (MaxQueued, MaxQueuedOverBudget). A full second tier
+//    answers Busy to the arriving derivation, and never refuses the first.
+//    A full first tier answers Busy to the newest of the address with the
+//    most queued: no flood of addresses can keep another address, or a
+//    signup, out.
 //
 //  The two are tied by an AsyncLocalStorage: beforeCheck() calls back inside
 //  a store holding the attempt (its tier, and whether its caller is gone),
@@ -73,6 +78,12 @@ const Tier2Every = 4;
 //  one through after this long, so its queue can never stall for good
 const MaxLaneHoldMs = 60 * 1000;
 
+//  A check waits its turn behind its address's others for at most this long,
+//  then goes ahead alongside them (its own wait still comes first): however
+//  many checks an attacker sharing the address (CGNAT, a proxy not in
+//  trustedProxies) has queued, a caller is answered within about 35 s.
+const MaxLaneWaitMs = 30 * 1000;
+
 const Tier = {
     WithinBudget: 0,
     OverBudget: 1,
@@ -88,6 +99,10 @@ const defaultTimer = (fn, ms) => {
     return timer;
 };
 let setTimer = defaultTimer;
+//  for the lane's own timers (MaxLaneWaitMs); separate, so tests that make
+//  waits instant do not also make every check skip its turn
+let setLaneTimer = defaultTimer;
+let clearLaneTimer = timer => clearTimeout(timer);
 
 //  key -> { tokens, updatedAt }
 const entries = new Map();
@@ -362,17 +377,35 @@ function _laneEnter(key, attempt, start) {
         lanes.set(key, lane);
     }
     if (lane.active) {
-        lane.waiting.push({ attempt, start });
+        const waiter = { attempt, start, escapeTimer: null };
+        //  waited its turn too long: it goes ahead alongside the others
+        waiter.escapeTimer = setLaneTimer(() => {
+            waiter.escapeTimer = null;
+            const current = lanes.get(key);
+            if (!current || !current.waiting.includes(waiter)) {
+                return;
+            }
+            current.waiting = current.waiting.filter(w => w !== waiter);
+            _laneTidy(key, current);
+            return start();
+        }, MaxLaneWaitMs);
+        lane.waiting.push(waiter);
         return;
     }
-    _laneActivate(key, lane, attempt, start);
+    _laneActivate(key, lane, attempt);
+    return start();
 }
 
-function _laneActivate(key, lane, attempt, start) {
+function _laneActivate(key, lane, attempt) {
     lane.active = attempt;
     lane.holdTimer = setTimeout(() => _laneLeave(key, attempt), MaxLaneHoldMs);
     lane.holdTimer.unref();
-    start();
+}
+
+function _laneTidy(key, lane) {
+    if (!lane.active && 0 === lane.waiting.length) {
+        lanes.delete(key);
+    }
 }
 
 //  |attempt| is done (or gone): the next of |key|'s checks, if any, starts
@@ -382,20 +415,28 @@ function _laneLeave(key, attempt) {
         return;
     }
     if (lane.active !== attempt) {
-        //  finished while it still waited its turn
-        lane.waiting = lane.waiting.filter(w => w.attempt !== attempt);
+        //  finished while it still waited its turn (or after going ahead)
+        lane.waiting = lane.waiting.filter(w => {
+            if (w.attempt !== attempt) {
+                return true;
+            }
+            clearLaneTimer(w.escapeTimer);
+            return false;
+        });
     } else {
         clearTimeout(lane.holdTimer);
         lane.active = null;
         lane.holdTimer = null;
         const next = lane.waiting.shift();
         if (next) {
-            return _laneActivate(key, lane, next.attempt, next.start);
+            clearLaneTimer(next.escapeTimer);
+            _laneActivate(key, lane, next.attempt);
+            //  not from inside this check's finish(): whatever the next one
+            //  does (or throws) is not this caller's
+            return process.nextTick(next.start);
         }
     }
-    if (!lane.active && 0 === lane.waiting.length) {
-        lanes.delete(key);
-    }
+    _laneTidy(key, lane);
 }
 
 function _callerGoneError() {
@@ -456,6 +497,10 @@ function beforeCheck(address, { isCallerGone } = {}, cb) {
                 return;
             }
             attempt.finished = true;
+            if (attempt.holder) {
+                attempt.holder.attempt = null;
+                attempt.holder = null;
+            }
             if (inLane) {
                 _laneLeave(key, attempt);
             }
@@ -470,21 +515,35 @@ function beforeCheck(address, { isCallerGone } = {}, cb) {
             attempt.finish();
             return cb(_callerGoneError());
         }
-        return storage.run(attempt, () => cb(null, attempt));
+        //  the store holds the attempt through a holder, emptied when it
+        //  finishes: whatever the caller starts from here (a session) keeps
+        //  the store, and must not keep the attempt, nor what its closures
+        //  reach (the login's password among them)
+        const holder = { attempt };
+        attempt.holder = holder;
+        return storage.run(holder, () => cb(null, attempt));
     });
 
+    //  whatever goes wrong starting it is this attempt's, not the caller's
+    //  that let it go (see _laneLeave())
     const start = AsyncResource.bind(() => {
-        if (waitMs > 0 && !attempt.isCallerGone()) {
-            const log = Log();
-            if (log) {
-                log.debug(
-                    { ip: address, waitMs },
-                    'Login attempt waits: over the per-address limit'
-                );
+        try {
+            if (waitMs > 0 && !attempt.isCallerGone()) {
+                const log = Log();
+                if (log) {
+                    log.debug(
+                        { ip: address, waitMs },
+                        'Login attempt waits: over the per-address limit'
+                    );
+                }
+                return setTimer(go, waitMs);
             }
-            return setTimer(go, waitMs);
+            return process.nextTick(go);
+        } catch (e) {
+            refund();
+            attempt.finish();
+            return cb(e);
         }
-        return process.nextTick(go);
     });
 
     if (inLane) {
@@ -496,11 +555,31 @@ function beforeCheck(address, { isCallerGone } = {}, cb) {
 //  ── The board-wide hash gate ────────────────────────────────────────────
 
 //
+//  The libuv thread pool's size, as libuv works it out from
+//  UV_THREADPOOL_SIZE: 4 when unset; otherwise the number it starts with
+//  (atoi(): 0 for none), at least 1 and at most 1024. A negative number
+//  wraps around (it is unsigned there), so is 1024.
+//
+function poolSize(value) {
+    if (undefined === value || null === value) {
+        return 4;
+    }
+    let n = parseInt(String(value), 10);
+    if (Number.isNaN(n)) {
+        n = 0;
+    }
+    if (n < 0) {
+        return 1024;
+    }
+    return Math.min(1024, Math.max(1, n));
+}
+
+//
 //  How many derivations may run at once: half the libuv pool, and one fewer
 //  than the CPUs, at least one. |env| and |cpus| for tests.
 //
 function gateSize(env = process.env, cpus = undefined) {
-    const pool = parseInt(env.UV_THREADPOOL_SIZE, 10) || 4;
+    const pool = poolSize(env.UV_THREADPOOL_SIZE);
     if (undefined === cpus) {
         cpus =
             'function' === typeof os.availableParallelism
@@ -510,31 +589,128 @@ function gateSize(env = process.env, cpus = undefined) {
     return Math.max(1, Math.min(Math.floor(pool / 2), cpus - 1));
 }
 
+//  the key a derivation queues under in the first tier: its address's, or
+//  one for every derivation with none (no login, a shared address)
+const NoAddressKey = Symbol('no address');
+
+//
+//  The first tier: a queue per address key, served in turn (round robin),
+//  so many addresses within their budget can not crowd another out.
+//
+class FairQueue {
+    constructor() {
+        this.byKey = new Map(); //  insertion order is the turn order
+        this.length = 0;
+    }
+
+    push(job) {
+        let queue = this.byKey.get(job.key);
+        if (!queue) {
+            queue = [];
+            this.byKey.set(job.key, queue);
+        }
+        queue.push(job);
+        this.length += 1;
+    }
+
+    //  the next key's oldest; that key then goes to the back of the turn
+    shift() {
+        const first = this.byKey.entries().next();
+        if (first.done) {
+            return undefined;
+        }
+        const [key, queue] = first.value;
+        const job = queue.shift();
+        this.byKey.delete(key);
+        if (queue.length > 0) {
+            this.byKey.set(key, queue);
+        }
+        this.length -= 1;
+        return job;
+    }
+
+    countOf(key) {
+        const queue = this.byKey.get(key);
+        return queue ? queue.length : 0;
+    }
+
+    //  the address key with the most queued (never NoAddressKey), or null
+    largestAddressKey() {
+        let largest = null;
+        let most = 0;
+        for (const [key, queue] of this.byKey) {
+            if (NoAddressKey !== key && queue.length > most) {
+                largest = key;
+                most = queue.length;
+            }
+        }
+        return largest;
+    }
+
+    popNewest(key) {
+        const queue = this.byKey.get(key);
+        const job = queue.pop();
+        if (0 === queue.length) {
+            this.byKey.delete(key);
+        }
+        this.length -= 1;
+        return job;
+    }
+
+    //  remove (and return) the jobs |pred| is true for
+    removeWhere(pred) {
+        const removed = [];
+        for (const [key, queue] of this.byKey) {
+            const kept = queue.filter(job => !pred(job) || !removed.push(job));
+            if (0 === kept.length) {
+                this.byKey.delete(key);
+            } else {
+                this.byKey.set(key, kept);
+            }
+        }
+        this.length -= removed.length;
+        return removed;
+    }
+
+    toArray() {
+        return [].concat(...this.byKey.values());
+    }
+
+    clear() {
+        this.byKey.clear();
+        this.length = 0;
+    }
+}
+
 let slots = gateSize();
 let running = 0;
-const queues = [[], []]; //  by Tier
+const firstTier = new FairQueue();
+let secondTier = [];
 let tier1Picks = 0; //  first-tier picks while the second waited
 
 function _queued() {
-    return queues[0].length + queues[1].length;
+    return firstTier.length + secondTier.length;
 }
 
-//  The current login attempt's store, unless it has finished
+//  The current login attempt, unless it has finished
 function _liveAttempt() {
-    const attempt = storage.getStore();
+    const holder = storage.getStore();
+    const attempt = holder && holder.attempt;
     return attempt && !attempt.finished ? attempt : null;
 }
 
 function _pick() {
-    const [first, second] = queues;
-    if (second.length > 0 && (0 === first.length || tier1Picks >= Tier2Every - 1)) {
+    if (
+        secondTier.length > 0 &&
+        (0 === firstTier.length || tier1Picks >= Tier2Every - 1)
+    ) {
         tier1Picks = 0;
-        return second.shift();
+        return secondTier.shift();
     }
-    if (second.length > 0) {
+    if (secondTier.length > 0) {
         tier1Picks += 1;
     }
-    return first.shift();
+    return firstTier.shift();
 }
 
 function _start(job) {
@@ -569,15 +745,43 @@ function _start(job) {
 
 //  Drop the queued derivations whose callers have gone (see _pump())
 function _purgeGone() {
-    for (let tier = 0; tier < queues.length; ++tier) {
-        queues[tier] = queues[tier].filter(job => {
-            if (job.attempt && job.attempt.isCallerGone()) {
-                _dropGone(job);
-                return false;
-            }
-            return true;
-        });
+    const isGone = job => !!job.attempt && job.attempt.isCallerGone();
+    firstTier.removeWhere(isGone).forEach(_dropGone);
+    secondTier = secondTier.filter(job => !isGone(job) || void _dropGone(job));
+}
+
+//  too much waiting: Busy for |job|, and its attempt's token back
+function _refuseBusy(job) {
+    if (job.attempt) {
+        job.attempt.succeeded();
     }
+    process.nextTick(() =>
+        job.cb(Errors.Busy('Too many password checks waiting; try again later'))
+    );
+}
+
+//
+//  Queue |job| in the first tier. When it is full, the newest job of the
+//  address with the most queued gives way (Busy), unless that is |job|'s
+//  own address (then |job| does). A derivation of no address (a signup, a
+//  shared address) never gives way to an address with more queued.
+//
+function _queueFirstTier(job) {
+    if (firstTier.length >= MaxQueued) {
+        _purgeGone();
+    }
+    if (firstTier.length >= MaxQueued) {
+        const largest = firstTier.largestAddressKey();
+        const own = firstTier.countOf(job.key);
+        const ownLoses =
+            null === largest ||
+            (NoAddressKey !== job.key && own >= firstTier.countOf(largest));
+        if (ownLoses) {
+            return _refuseBusy(job);
+        }
+        _refuseBusy(firstTier.popNewest(largest));
+    }
+    firstTier.push(job);
 }
 
 //  nobody waits for this one any more: no hashing, and its attempt's
@@ -613,6 +817,7 @@ function withHashSlot(derive, cb) {
         derive: AsyncResource.bind(derive),
         cb: AsyncResource.bind(cb),
         tier: attempt ? attempt.tier : Tier.WithinBudget,
+        key: (attempt && attempt.key) || NoAddressKey,
         attempt,
     };
 
@@ -620,20 +825,17 @@ function withHashSlot(derive, cb) {
         return _start(job);
     }
 
-    const cap = Tier.OverBudget === job.tier ? MaxQueuedOverBudget : MaxQueued;
-    if (queues[job.tier].length >= cap) {
-        _purgeGone();
-    }
-    if (queues[job.tier].length >= cap) {
-        if (job.attempt) {
-            job.attempt.succeeded();
-        }
-        return process.nextTick(() =>
-            job.cb(Errors.Busy('Too many password checks waiting; try again later'))
-        );
+    if (Tier.WithinBudget === job.tier) {
+        return _queueFirstTier(job);
     }
 
-    queues[job.tier].push(job);
+    if (secondTier.length >= MaxQueuedOverBudget) {
+        _purgeGone();
+    }
+    if (secondTier.length >= MaxQueuedOverBudget) {
+        return _refuseBusy(job);
+    }
+    secondTier.push(job);
 }
 
 //  True for the errors a check gives up with without hashing
@@ -652,7 +854,9 @@ module.exports = {
     isSharedAddress,
     waitMsFor,
     gateSize,
+    poolSize,
     Tier,
+    MaxLaneWaitMs,
     WaitStepsMs,
     MaxEntries,
     MaxQueued,
@@ -666,6 +870,10 @@ module.exports = {
     _setTimer: fn => {
         setTimer = fn || defaultTimer;
     },
+    _setLaneTimer: (fn, clearFn) => {
+        setLaneTimer = fn || defaultTimer;
+        clearLaneTimer = clearFn || (timer => clearTimeout(timer));
+    },
     _setSlots: n => {
         slots = undefined === n ? gateSize() : n;
     },
@@ -673,12 +881,23 @@ module.exports = {
         entries.clear();
         warned.clear();
         lastSweep = 0;
-        queues[0].length = 0;
-        queues[1].length = 0;
+        firstTier.clear();
+        secondTier = [];
         running = 0;
         tier1Picks = 0;
-        lanes.forEach(lane => clearTimeout(lane.holdTimer));
+        lanes.forEach(lane => {
+            clearTimeout(lane.holdTimer);
+            lane.waiting.forEach(w => clearLaneTimer(w.escapeTimer));
+        });
         lanes.clear();
     },
-    _state: () => ({ entries, warned, running, queues, slots, lanes }),
+    _state: () => ({
+        entries,
+        warned,
+        running,
+        queues: [firstTier.toArray(), secondTier],
+        firstTier,
+        slots,
+        lanes,
+    }),
 };

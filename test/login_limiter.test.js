@@ -219,6 +219,75 @@ describe('login limiter (#1224)', function () {
             assert.equal(LoginLimiter._state().lanes.size, 0);
         });
 
+        it('a caller behind 100 live checks from its address is answered within about 35 s', async () => {
+            //  a stand-in clock and timers for the waits and the lane's own
+            let virtual = 0;
+            const pending = [];
+            const schedule = (fn, ms) => {
+                const t = { due: virtual + ms, fn };
+                pending.push(t);
+                return t;
+            };
+            const cancel = t => {
+                const i = pending.indexOf(t);
+                if (i >= 0) {
+                    pending.splice(i, 1);
+                }
+            };
+            LoginLimiter._setClock(() => clock + virtual);
+            LoginLimiter._setTimer(schedule);
+            LoginLimiter._setLaneTimer(schedule, cancel);
+            try {
+                const nat = '100.64.7.7';
+                //  each attacker check is answered (finished) as soon as it runs
+                for (let i = 0; i < 10 + 100; ++i) {
+                    LoginLimiter.beforeCheck(nat, {}, (err, attempt) => attempt.finish());
+                }
+                let answeredAt = null;
+                LoginLimiter.beforeCheck(nat, {}, (err, attempt) => {
+                    answeredAt = virtual;
+                    attempt.finish();
+                });
+                while (null === answeredAt && pending.length > 0) {
+                    for (let i = 0; i < 3; ++i) {
+                        await tick();
+                    }
+                    pending.sort((a, b) => a.due - b.due);
+                    const next = pending.shift();
+                    virtual = Math.max(virtual, next.due);
+                    next.fn();
+                    await tick();
+                }
+                assert.ok(null !== answeredAt, 'answered');
+                assert.ok(answeredAt <= 35000, `answered after ${answeredAt} ms`);
+            } finally {
+                LoginLimiter._setLaneTimer(null);
+            }
+        });
+
+        it('a check that fails to start is answered with the error; the one that let it go is not', async () => {
+            for (let i = 0; i < 10; ++i) {
+                await fail(Public);
+            }
+            const first = await check(Public);
+            const second = check(Public);
+            const third = check(Public);
+            LoginLimiter._setTimer(() => {
+                LoginLimiter._setTimer((fn, ms) => {
+                    timers.push(ms);
+                    return setImmediate(fn);
+                });
+                throw new Error('timer broke');
+            });
+            assert.doesNotThrow(() => first.attempt.finish());
+            const r2 = await second;
+            assert.equal(r2.err.message, 'timer broke');
+            const r3 = await third;
+            assert.ok(r3.attempt, 'the lane moved on');
+            r3.attempt.finish();
+            assert.equal(LoginLimiter._state().lanes.size, 0);
+        });
+
         it('a check that never finishes holds its address for at most a minute', async () => {
             for (let i = 0; i < 10; ++i) {
                 await fail(Public);
@@ -533,7 +602,24 @@ describe('login limiter (#1224)', function () {
             assert.equal(LoginLimiter.gateSize({ UV_THREADPOOL_SIZE: '8' }, 16), 4);
             assert.equal(LoginLimiter.gateSize({ UV_THREADPOOL_SIZE: '8' }, 3), 2);
             assert.equal(LoginLimiter.gateSize({ UV_THREADPOOL_SIZE: '16' }, 1), 1);
-            assert.equal(LoginLimiter.gateSize({ UV_THREADPOOL_SIZE: 'x' }, 16), 2);
+        });
+
+        it('reads UV_THREADPOOL_SIZE as libuv does', () => {
+            const pool = LoginLimiter.poolSize;
+            assert.equal(pool(undefined), 4);
+            assert.equal(pool('8'), 8);
+            assert.equal(pool(' 8'), 8);
+            assert.equal(pool('8x'), 8);
+            //  atoi(): 0 for nothing it can read, then at least 1
+            assert.equal(pool('0'), 1);
+            assert.equal(pool('x'), 1);
+            assert.equal(pool(''), 1);
+            //  at most 1024; a negative number wraps around (unsigned)
+            assert.equal(pool('2000'), 1024);
+            assert.equal(pool('-3'), 1024);
+            assert.equal(LoginLimiter.gateSize({ UV_THREADPOOL_SIZE: '0' }, 16), 1);
+            assert.equal(LoginLimiter.gateSize({ UV_THREADPOOL_SIZE: 'x' }, 16), 1);
+            assert.equal(LoginLimiter.gateSize({ UV_THREADPOOL_SIZE: '99999' }, 16), 15);
         });
 
         it('runs at most |slots| at once; the rest wait their turn', async () => {
@@ -756,6 +842,49 @@ describe('login limiter (#1224)', function () {
             assert.ok(log.includes('done clean'));
             assert.ok(log.includes('done signup'));
             attempts.forEach(a => a.finish());
+        });
+
+        it('a flood of addresses within budget can not keep out another, nor a signup', async () => {
+            LoginLimiter._setSlots(1);
+            const log = [];
+            const releases = [];
+            held(log, 'running', releases)();
+            const attempts = [];
+            const begin = (address, name) =>
+                LoginLimiter.beforeCheck(address, {}, (err, attempt) => {
+                    assert.equal(attempt.tier, 0);
+                    attempts.push(attempt);
+                    held(log, name, releases)();
+                });
+            //  26 /64s, 10 checks each: more than the first tier holds
+            for (let a = 0; a < 26; ++a) {
+                for (let i = 0; i < 10; ++i) {
+                    begin(`2001:db8:0:${a.toString(16)}::1`, `flood${a}-${i}`);
+                }
+            }
+            for (let i = 0; i < 5; ++i) {
+                await tick();
+            }
+            begin('192.0.2.77', 'clean');
+            held(log, 'signup', releases)();
+            for (let i = 0; i < 5; ++i) {
+                await tick();
+            }
+            const busy = log.filter(l => l.startsWith('busy'));
+            assert.ok(busy.length > 0, 'the tier overflowed');
+            assert.ok(
+                busy.every(l => /^busy flood/.test(l)),
+                `Busy only for the flood: ${busy.join(', ')}`
+            );
+            //  served in turn: they are not last in line either
+            for (let i = 0; i < 60 && releases.length > 0; ++i) {
+                releases.shift()(null, Buffer.alloc(1));
+                await tick();
+            }
+            assert.ok(log.includes('done clean'), 'clean served within 60 slots');
+            assert.ok(log.includes('done signup'), 'signup served within 60 slots');
+            attempts.forEach(a => a.finish());
+            await drain(releases);
         });
 
         it('drops gone callers from a full queue before answering Busy', async () => {

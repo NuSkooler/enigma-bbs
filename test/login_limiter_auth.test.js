@@ -336,6 +336,39 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
         assert.equal(tokensOf('203.0.113.74'), 1);
     });
 
+    it('nothing started from the login keeps its password reachable', async () => {
+        const v8 = require('v8');
+        const vm = require('vm');
+        v8.setFlagsFromString('--expose-gc');
+        const gc = vm.runInNewContext('gc');
+        const { username } = addUser();
+        let ref;
+        const timers = [];
+        await new Promise(resolve => {
+            const authInfo = {
+                username,
+                password: `${RightPass}`,
+                type: User.AuthFactor1Types.Password,
+                remoteAddress: '203.0.113.75',
+                isCallerGone: () => false,
+            };
+            ref = new WeakRef(authInfo);
+            new User().authenticateFactor1(authInfo, () => {
+                //  as a session does: something long-lived starts here
+                const t = setInterval(() => {}, 1e6);
+                t.unref();
+                timers.push(t);
+                resolve();
+            });
+        });
+        for (let i = 0; i < 3; ++i) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+            gc();
+        }
+        timers.forEach(t => clearInterval(t));
+        assert.equal(ref.deref(), undefined, 'authInfo was collected');
+    });
+
     it('an SSH key login neither waits nor takes a token', async () => {
         const { username } = addUser();
         const remoteAddress = '203.0.113.17';
