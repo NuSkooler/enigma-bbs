@@ -334,6 +334,8 @@ Additional text styles are available for numbers:
 | `sizeWithAbbr`    | File size (converted from bytes) with abbreviation such as `1 MB`, `2.2 GB`, `34 KB`, etc. |
 | `sizeWithoutAbbr` | Just the file size (converted from bytes) without the abbreviation. For example: 1024 becomes 1.  |
 | `sizeAbbr`        | Just the abbreviation given a file size (converted from bytes) such as `MB` or `GB`.  |
+| `sizeWholeWithAbbr` | As `sizeWithAbbr`, rounded to a whole number: `137 MB` rather than `137.09 MB`. |
+| `sizeWholeWithoutAbbr` | As `sizeWithoutAbbr`, rounded to a whole number: `137` rather than `137.09`. |
 | `countWithAbbr`   | Count with abbreviation such as `100 K`, `4.3 B`, etc.  |
 | `countWithoutAbbr`    | Just the count |
 | `countAbbr`       | Just the abbreviation such as `M` for millions.   |

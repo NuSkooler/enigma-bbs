@@ -341,7 +341,7 @@
 					mainInfoFormat19: "|00|15{totalCalls:>5}"
 					mainInfoFormat21: "|00|15{totalPosts:>7}"
 					mainInfoFormat23: "|00|15{totalUsers:>5}"
-					mainInfoFormat25: "|00|15{totalFiles!countWithAbbr}|08/|15{totalFileBytes!sizeWithoutAbbr}|07{totalFileBytes!sizeAbbr}"
+					mainInfoFormat25: "|00|15{totalFiles} |08/ |15{totalFileBytes!sizeWholeWithoutAbbr} |07{totalFileBytes!sizeAbbr}"
 
 					quickLogLevel: info
 					quickLogLevelIndicators: {
@@ -382,7 +382,8 @@
 						TL20: { width: 30 }
 						TL22: { width: 30 }
 						TL24: { width: 30 }
-						// totals: files, up to the box border
+						// totals: files, up to the box border (an extreme
+						// value is cut rather than overwriting it)
 						TL25: { width: 12 }
 
 						// node status: 33-34 columns; the server is in the
