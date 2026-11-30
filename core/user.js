@@ -945,17 +945,30 @@ module.exports = class User {
             ],
             err => {
                 //
-                //  The address's token comes back for a password that
-                //  checked out (and, from the limiter itself, for a check
-                //  given up on before hashing as its caller went); it is
-                //  spent otherwise.
+                //  The address's token comes back once factor 1 is accepted
+                //  (and, from the limiter itself, for a check given up on
+                //  before hashing); it is spent otherwise. Not for a right
+                //  password refused after all (the account was locked,
+                //  disabled or made inactive meanwhile): its answer is the
+                //  wrong ones', and so must its budget be.
+                //
+                //  With authInfo.deferRefund the caller gives it back
+                //  itself, through authInfo.refundAttempt(), once it has
+                //  accepted the login: for one whose answer to a right
+                //  password still refused (a second factor it can not ask
+                //  for) is the same as to a wrong one (REST).
                 //
                 const attempt = tempAuthInfo.limiterAttempt;
+                const accepted = !err && true === tempAuthInfo.passwordOk;
                 if (attempt) {
-                    if (tempAuthInfo.passwordOk) {
+                    if (accepted && !authInfo.deferRefund) {
                         attempt.succeeded();
                     }
                     attempt.finish();
+                }
+                if (authInfo.deferRefund) {
+                    authInfo.refundAttempt =
+                        accepted && attempt ? attempt.succeeded : () => {};
                 }
 
                 if (err) {

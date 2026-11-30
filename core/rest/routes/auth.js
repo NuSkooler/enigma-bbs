@@ -101,6 +101,11 @@ function _loginHandler(req, resp, webServer, log) {
             password,
             remoteAddress: webServer.getClientAddress(req),
             isCallerGone: () => !!req.socket && true === req.socket.destroyed,
+            //  the address's token comes back only for a login answered 200
+            //  (see below): a right password for an account with a second
+            //  factor gets the same 401 as a wrong one, and must cost the
+            //  same
+            deferRefund: true,
         };
         user.authenticateFactor1(authInfo, authErr => {
             if (authErr || !user.authenticated) {
@@ -130,6 +135,9 @@ function _loginHandler(req, resp, webServer, log) {
 
                     //  Refresh token goes in an HttpOnly cookie; access token in response body
                     setRefreshCookie(resp, tokens);
+                    if ('function' === typeof authInfo.refundAttempt) {
+                        authInfo.refundAttempt();
+                    }
 
                     log.info(
                         { userId: user.userId, username: user.username },

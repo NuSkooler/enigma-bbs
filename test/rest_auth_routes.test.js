@@ -279,6 +279,62 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
         }
     });
 
+    //
+    //  A right password for an account with a second factor gets the 401 a
+    //  wrong one gets (REST can not ask for the code), so it must cost the
+    //  same: the token comes back only for a login answered 200 (#1224).
+    //
+    it('gives the token back for a 200 only, not for a 2FA account’s right password', async () => {
+        const LoginLimiter = require('../core/login_limiter');
+        const configDefault = require('../core/config_default');
+        Object.assign(configModule.get(), { users: configDefault().users });
+        configModule.get().users.failedLogin.perAddress = 2;
+        User.prototype.authenticateFactor1 = originalFactor1;
+
+        const info = await new Promise((resolve, reject) =>
+            User.generatePasswordDerivedKeyAndSalt('right-pass', (err, i) =>
+                err ? reject(err) : resolve(i)
+            )
+        );
+        const otpUserId = userDb
+            .prepare("INSERT INTO user (user_name) VALUES ('otpuser')")
+            .run().lastInsertRowid;
+        const stmt = userDb.prepare(
+            'INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, ?, ?)'
+        );
+        for (const id of [testUserId, otpUserId]) {
+            stmt.run(id, 'pw_pbkdf2_salt', info.salt);
+            stmt.run(id, 'pw_pbkdf2_dk', info.dk);
+            stmt.run(id, 'pw_hash_params', JSON.stringify(User.PBKDF2));
+        }
+        stmt.run(otpUserId, 'account_status', '2');
+        stmt.run(otpUserId, 'auth_factor2_otp', 'googleAuth');
+
+        LoginLimiter._reset();
+        try {
+            const attempt = async (username, password, address) => {
+                const resp = await makeRoutes({
+                    getClientAddress: () => address,
+                }).request('login', { username, password });
+                const entry = LoginLimiter._state().entries.get(address);
+                return {
+                    status: resp.status,
+                    tokens: entry ? Math.round(entry.tokens * 100) / 100 : 'full',
+                };
+            };
+            const otpRight = await attempt('otpuser', 'right-pass', '203.0.113.80');
+            const otpWrong = await attempt('otpuser', 'wrong', '203.0.113.81');
+            assert.deepEqual(otpRight, { status: 401, tokens: 1 });
+            assert.deepEqual(otpRight, otpWrong);
+            assert.deepEqual(await attempt('fixture', 'right-pass', '203.0.113.82'), {
+                status: 200,
+                tokens: 'full',
+            });
+        } finally {
+            LoginLimiter._reset();
+        }
+    });
+
     it('refuses a login whose user name or password is not a string', async () => {
         const ctx = makeRoutes();
         let looked = false;

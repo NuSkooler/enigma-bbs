@@ -274,6 +274,68 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
         assert.equal(failedCount(userId), 0);
     });
 
+    it('a right password refused as the account locked meanwhile costs what a wrong one does', async () => {
+        const saved = config.users.failedLogin.lockAccount;
+        config.users.failedLogin.lockAccount = 2;
+        LoginLimiter._setSlots(1);
+        try {
+            const { username } = addUser();
+            //  all three past the lock check before any is hashed; the second
+            //  wrong one locks the account, then the right one is hashed
+            let releaseFirst;
+            realWithHashSlot(
+                done => {
+                    releaseFirst = done;
+                },
+                () => {}
+            );
+            const pending = [
+                login(username, 'wrong-1', { remoteAddress: '203.0.113.70' }),
+                login(username, 'wrong-2', { remoteAddress: '203.0.113.71' }),
+                login(username, RightPass, { remoteAddress: '203.0.113.72' }),
+            ];
+            for (let i = 0; i < 5; ++i) {
+                await new Promise(resolve => setImmediate(resolve));
+            }
+            releaseFirst(null, Buffer.alloc(1));
+            const [, wrong2, right] = await Promise.all(pending);
+            assert.equal(wrong2.err.reasonCode, ErrorReasons.Locked);
+            assert.equal(right.err.reasonCode, ErrorReasons.Locked);
+            assert.equal(tokensOf('203.0.113.72'), tokensOf('203.0.113.71'));
+            assert.equal(tokensOf('203.0.113.72'), 1, 'spent, as a wrong one');
+        } finally {
+            config.users.failedLogin.lockAccount = saved;
+        }
+    });
+
+    it('with deferRefund the token comes back only when the caller says so', async () => {
+        const { username } = addUser();
+        const check = (password, remoteAddress) => {
+            const authInfo = {
+                username,
+                password,
+                type: User.AuthFactor1Types.Password,
+                remoteAddress,
+                deferRefund: true,
+            };
+            return new Promise(resolve =>
+                new User().authenticateFactor1(authInfo, err =>
+                    resolve({ err, authInfo })
+                )
+            );
+        };
+        const right = await check(RightPass, '203.0.113.73');
+        assert.ifError(right.err);
+        assert.equal(tokensOf('203.0.113.73'), 1, 'not yet');
+        right.authInfo.refundAttempt();
+        assert.equal(tokensOf('203.0.113.73'), 'full');
+
+        const wrong = await check('wrong-pass', '203.0.113.74');
+        assert.ok(wrong.err);
+        wrong.authInfo.refundAttempt(); //  nothing to give back for a refused one
+        assert.equal(tokensOf('203.0.113.74'), 1);
+    });
+
     it('an SSH key login neither waits nor takes a token', async () => {
         const { username } = addUser();
         const remoteAddress = '203.0.113.17';
