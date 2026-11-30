@@ -250,6 +250,7 @@ module.exports = {
     getClientAddress,
     getRequestClientAddress,
     isTrustedProxy,
+    unmapIPv4,
     hasForwardedHeaders,
     headerValue,
 };
