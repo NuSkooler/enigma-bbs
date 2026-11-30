@@ -364,7 +364,7 @@ describe('release notes', function () {
         //  a repo-relative link into it leads nowhere. Link to the docs site.
         for (const name of ['README.md', 'UPGRADE.md', 'WHATSNEW.md']) {
             it(`${name} has no relative link into website/`, function () {
-                const links = readRoot(name).match(/\]\((?:\.\/)?website\/[^)]*\)/g);
+                const links = readRoot(name).match(/\]\((?:\.{0,2}\/)?website\/[^)]*\)/g);
                 assert.equal(links, null, `link to the docs site instead: ${links}`);
             });
         }
