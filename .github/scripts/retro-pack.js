@@ -7,7 +7,7 @@
 //  pack") covers the files in retro-release/ and how to build one locally.
 //
 //      node .github/scripts/retro-pack.js --out release \
-//          [--ref HEAD] [--src retro-release] [--version 0.7.0]
+//          [--repo .] [--ref HEAD] [--src <repo>/retro-release] [--version 0.7.0]
 //
 //  The pack is named for the version in package.json at --ref: ENIG0700.ZIP
 //  for 0.7.0, E0700RC1.ZIP for 0.7.0-rc.1. It holds, in this order:
@@ -17,20 +17,26 @@
 //      ENIGMA.NFO    template; 80 columns at most
 //      ENIGMA.DOC    copied as it is
 //      XIBALBA.ANS   optional, copied as it is
-//      ENIGMA/...    the source tree: what `git archive` makes of the commit
-//                    (export-ignore respected), less retro-release/
+//      EXTRACT.SH    template; ASCII, LF line ends, mode 755
+//      EXTRACT.BAT   template; ASCII, CR LF line ends
+//      ENIGMA.ZIP    stored, not compressed again: the source tree, what
+//                    `git archive` makes of the commit (export-ignore
+//                    respected) less retro-release/, under enigma-bbs-X.Y.Z/
+//                    as in the standard archives
 //
 //  and the ZIP comment comes from ZIPCMT.TXT (22 lines of 79 columns at most).
 //  Entry order matters: a BBS takes an upload's description from the first
-//  entry that matches its patterns, and the source tree has README.md files.
+//  entry that matches its patterns, so FILE_ID.ANS goes before FILE_ID.DIZ.
 //
-//  Templates are CP437. Their line ends become CR LF, trailing blanks and a
-//  SAUCE record are dropped, and @VERSION@, @DATE@ (YYYY-MM-DD, UTC), @NODE@
-//  (22+) and @PACK@ are replaced; any other @NAME@ is an error. Every entry
-//  carries a DOS timestamp of the release time, the commit's committer date
-//  (or SOURCE_DATE_EPOCH), in UTC, so the same commit always builds the same
-//  bytes on the same Node.js (zlib) build. Another zlib may compress some
-//  entries differently; the contents and dates stay the same.
+//  Templates are CP437 (the EXTRACT scripts plain ASCII). Their line ends
+//  become CR LF (LF for EXTRACT.SH), trailing blanks and a SAUCE record are
+//  dropped, and @VERSION@, @DATE@ (YYYY-MM-DD, UTC), @NODE@ (22+) and @PACK@
+//  are replaced; any other @NAME@ is an error. Tabs and other control
+//  characters are errors in all of them, the scripts included. Every entry,
+//  in both ZIPs, carries a DOS timestamp of the release time, the commit's
+//  committer date (or SOURCE_DATE_EPOCH), in UTC, so the same commit always
+//  builds the same bytes on the same Node.js (zlib) build. Another zlib may
+//  compress some entries differently; the contents and dates stay the same.
 //
 //  --version is for previewing a pack locally from a commit whose package.json
 //  is not a release version. The workflow never passes it.
@@ -43,10 +49,17 @@ const { spawnSync } = require('child_process');
 const iconv = require('iconv-lite');
 const yazl = require('yazl');
 
-const SOURCE_PREFIX = 'ENIGMA/';
 const RETRO_DIR = 'retro-release';
+const INNER_ZIP = 'ENIGMA.ZIP';
 
-//  Pack entries before the source tree, in archive order.
+//  The top directory of the source tree in ENIGMA.ZIP, as in the standard
+//  archives (enigma-bbs-0.7.0.tar.gz unpacks to enigma-bbs-0.7.0/)
+const sourcePrefix = version => `enigma-bbs-${version}/`;
+
+const CRLF = '\r\n';
+const LF = '\n';
+
+//  Pack entries before ENIGMA.ZIP, in archive order.
 const PACK_FILES = [
     { name: 'FILE_ID.ANS', optional: true },
     {
@@ -56,6 +69,13 @@ const PACK_FILES = [
     { name: 'ENIGMA.NFO', template: { maxCols: 80 } },
     { name: 'ENIGMA.DOC' },
     { name: 'XIBALBA.ANS', optional: true },
+    //  A shell script with CR LF line ends does not run, whatever git stored
+    {
+        name: 'EXTRACT.SH',
+        template: { maxCols: 100, eol: LF, ascii: true },
+        mode: 0o100755,
+    },
+    { name: 'EXTRACT.BAT', template: { maxCols: 100, eol: CRLF, ascii: true } },
 ];
 
 const ZIP_COMMENT = { name: 'ZIPCMT.TXT', template: { maxLines: 22, maxCols: 79 } };
@@ -189,9 +209,10 @@ function stripSauce(buf) {
     return buf.subarray(0, end);
 }
 
-//  CR LF line ends, no trailing blanks on a line, no blank lines at the end,
-//  and a CR LF after the last line. Works on bytes (latin1 maps them 1:1).
-function normalizeText(buf) {
+//  CR LF (or |eol|) line ends, no trailing blanks on a line, no blank lines at
+//  the end, and a line end after the last line. Works on bytes (latin1 maps
+//  them 1:1).
+function normalizeText(buf, eol = CRLF) {
     const lines = buf
         .toString('latin1')
         .split(/\r?\n/)
@@ -199,7 +220,7 @@ function normalizeText(buf) {
     while (lines.length > 0 && '' === lines[lines.length - 1]) {
         lines.pop();
     }
-    return Buffer.from(lines.map(l => `${l}\r\n`).join(''), 'latin1');
+    return Buffer.from(lines.map(l => `${l}${eol}`).join(''), 'latin1');
 }
 
 //  @NAME@ -> tokens[NAME]; an @NAME@ with no value is an error naming the line
@@ -222,10 +243,10 @@ function substituteTokens(buf, tokens, fileName) {
 }
 
 //  Checks text that has been through normalizeText(): no control characters
-//  (escape codes, tabs) and the line and column limits.
-function validateText(buf, { name, maxLines, maxCols }) {
-    const lines = buf.toString('latin1').split('\r\n');
-    lines.pop(); //  after the last CR LF
+//  (escape codes, tabs), only ASCII if |ascii|, and the line and column limits.
+function validateText(buf, { name, maxLines, maxCols, eol = CRLF, ascii = false }) {
+    const lines = buf.toString('latin1').split(eol);
+    lines.pop(); //  after the last line end
     if (0 === lines.length) {
         throw new PackError(`${name} is empty`, 'EMPTY');
     }
@@ -243,6 +264,15 @@ function validateText(buf, { name, maxLines, maxCols }) {
             throw new PackError(
                 `${name} line ${i + 1} column ${ctl.index + 1}: ${what}: ${showLine(line)}`,
                 'CONTROL_CHAR'
+            );
+        }
+        const high = ascii ? /[\x80-\xff]/.exec(line) : null;
+        if (high) {
+            throw new PackError(
+                `${name} line ${i + 1} column ${high.index + 1}: byte ` +
+                    `0x${high[0].charCodeAt(0).toString(16)} is not ASCII; this file ` +
+                    `is ASCII only: ${showLine(line)}`,
+                'NOT_ASCII'
             );
         }
         if (maxCols && line.length > maxCols) {
@@ -287,11 +317,11 @@ function checkNotUtf8(buf, name) {
 }
 
 //  A template's bytes as they go into the pack
-function renderTemplate(buf, tokens, { name, maxLines, maxCols }) {
+function renderTemplate(buf, tokens, { name, maxLines, maxCols, eol = CRLF, ascii }) {
     const body = stripSauce(buf);
     checkNotUtf8(body, name);
-    const text = substituteTokens(normalizeText(body), tokens, name);
-    validateText(text, { name, maxLines, maxCols });
+    const text = substituteTokens(normalizeText(body, eol), tokens, name);
+    validateText(text, { name, maxLines, maxCols, eol, ascii });
     return text;
 }
 
@@ -302,8 +332,8 @@ function hasSauce(buf) {
     );
 }
 
-//  The entries before the source tree, and the ZIP comment, from |srcDir|.
-//  Returns { entries: [ { name, data } ], comment, warnings }.
+//  The entries before ENIGMA.ZIP, and the ZIP comment, from |srcDir|.
+//  Returns { entries: [ { name, data, mode } ], comment, warnings }.
 function packFiles(srcDir, tokens) {
     const warnings = [];
     const read = name => {
@@ -312,7 +342,7 @@ function packFiles(srcDir, tokens) {
     };
 
     const entries = [];
-    PACK_FILES.forEach(({ name, optional, template }) => {
+    PACK_FILES.forEach(({ name, optional, template, mode }) => {
         const data = read(name);
         if (!data) {
             if (optional) {
@@ -321,7 +351,11 @@ function packFiles(srcDir, tokens) {
             throw new PackError(`${paths.join(srcDir, name)} is missing`, 'MISSING');
         }
         if (template) {
-            entries.push({ name, data: renderTemplate(data, tokens, { name, ...template }) });
+            entries.push({
+                name,
+                data: renderTemplate(data, tokens, { name, ...template }),
+                mode,
+            });
             return;
         }
         if (/\.ANS$/.test(name) && !hasSauce(data)) {
@@ -361,8 +395,9 @@ function git(repo, args, opts = {}) {
 }
 
 //  Everything `git archive` makes of |commit|, less retro-release/, as entries
-//  under ENIGMA/ in sorted order. Modes are as git has them: 755 or 644.
-function sourceTreeEntries(repo, commit) {
+//  under |prefix| (enigma-bbs-0.7.0/) in sorted order. Modes are as git has
+//  them: 755 or 644.
+function sourceTreeEntries(repo, commit, prefix) {
     const tmp = fs.mkdtempSync(paths.join(os.tmpdir(), 'enig-retro-pack-'));
     try {
         const tar = git(repo, ['archive', '--format=tar', commit]);
@@ -383,18 +418,18 @@ function sourceTreeEntries(repo, commit) {
                 }
                 const full = paths.join(tmp, relPath);
                 if (d.isDirectory()) {
-                    entries.push({ name: `${SOURCE_PREFIX}${relPath}/`, dir: true });
+                    entries.push({ name: `${prefix}${relPath}/`, dir: true });
                     walk(relPath);
                 } else if (d.isSymbolicLink()) {
                     entries.push({
-                        name: `${SOURCE_PREFIX}${relPath}`,
+                        name: `${prefix}${relPath}`,
                         data: Buffer.from(fs.readlinkSync(full)),
                         mode: 0o120777,
                     });
                 } else if (d.isFile()) {
                     const exec = fs.statSync(full).mode & 0o111;
                     entries.push({
-                        name: `${SOURCE_PREFIX}${relPath}`,
+                        name: `${prefix}${relPath}`,
                         data: fs.readFileSync(full),
                         mode: exec ? 0o100755 : 0o100644,
                     });
@@ -411,6 +446,7 @@ function sourceTreeEntries(repo, commit) {
 
 //  The ZIP, as a Buffer. Every entry gets |dosDate| as a DOS timestamp only
 //  (no extended timestamp field, which would carry the build machine's view).
+//  An entry with |store| is not compressed (a ZIP inside the ZIP).
 function writeZip(entries, { comment, dosDate }) {
     return new Promise((resolve, reject) => {
         const zip = new yazl.ZipFile();
@@ -427,7 +463,7 @@ function writeZip(entries, { comment, dosDate }) {
                     zip.addBuffer(e.data, e.name, {
                         ...opts,
                         mode: e.mode || 0o100644,
-                        compressionLevel: 9,
+                        compressionLevel: e.store ? 0 : 9,
                     });
                 }
             });
@@ -439,7 +475,8 @@ function writeZip(entries, { comment, dosDate }) {
 }
 
 //  Builds the pack. Returns { name, path, size, commit, version, date, entries,
-//  warnings } once it is written to |outDir|.
+//  sourceEntries, warnings } once it is written to |outDir|: |entries| are the
+//  pack's, |sourceEntries| ENIGMA.ZIP's.
 async function buildPack({
     repo = '.',
     ref = 'HEAD',
@@ -486,7 +523,10 @@ async function buildPack({
     const front = packFiles(srcDir, tokens);
     warnings.push(...front.warnings);
 
-    const entries = [...front.entries, ...sourceTreeEntries(repo, commit)];
+    const source = sourceTreeEntries(repo, commit, sourcePrefix(version));
+    const inner = await writeZip(source, { dosDate: time.dosDate });
+
+    const entries = [...front.entries, { name: INNER_ZIP, data: inner, store: true }];
     const zip = await writeZip(entries, { comment: front.comment, dosDate: time.dosDate });
 
     fs.mkdirSync(outDir, { recursive: true });
@@ -501,6 +541,7 @@ async function buildPack({
         version,
         date: time.iso,
         entries: entries.map(e => e.name),
+        sourceEntries: source.map(e => e.name),
         warnings,
     };
 }
@@ -538,7 +579,8 @@ async function main(argv) {
         result.warnings.forEach(w => say('warning', w));
         console.error(
             `retro pack: ${result.name}, ${result.version} at ${result.commit.slice(0, 12)}, ` +
-                `dated ${result.date}, ${result.entries.length} entries, ${result.size} bytes`
+                `dated ${result.date}, ${result.entries.length} entries ` +
+                `(${INNER_ZIP}: ${result.sourceEntries.length}), ${result.size} bytes`
         );
         console.log(result.name);
         console.log(result.path);
@@ -552,6 +594,8 @@ async function main(argv) {
 module.exports = {
     PACK_FILES,
     ZIP_COMMENT,
+    INNER_ZIP,
+    sourcePrefix,
     PackError,
     packName,
     nodeRequirement,

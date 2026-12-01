@@ -4,8 +4,8 @@
 //  The retro scene pack (.github/scripts/retro-pack.js): naming, templates,
 //  entry order, timestamps and determinism, and -- what the pack is for --
 //  that ENiGMA's own upload scan takes FILE_ID.DIZ (or FILE_ID.ANS) as the
-//  description and ENIGMA.NFO as the long description, not one of the README
-//  files in the source tree.
+//  description and ENIGMA.NFO as the long description. The source tree is in
+//  the inner ENIGMA.ZIP, which EXTRACT.SH unpacks; that is run for real.
 //
 //  Packs are built from a small git repository and template directory made
 //  here, so nothing depends on retro-release/ holding ENIGMA.DOC. The scan
@@ -77,6 +77,7 @@ function makeRepo(dir) {
         'docs/README.md': 'A nested README\n',
         'core/a.js': 'module.exports = 1;\n',
         'main.js': '#!/usr/bin/env node\n',
+        'oputil.js': '#!/usr/bin/env node\n',
         'misc/install.sh': '#!/bin/sh\n',
         'dev_only.txt': 'not for the release\n',
         '.gitattributes': '/dev_only.txt export-ignore\n',
@@ -89,6 +90,7 @@ function makeRepo(dir) {
         fs.writeFileSync(path, data);
     });
     fs.chmodSync(paths.join(dir, 'main.js'), 0o755);
+    fs.chmodSync(paths.join(dir, 'oputil.js'), 0o755);
     fs.chmodSync(paths.join(dir, 'misc/install.sh'), 0o755);
 
     const env = {
@@ -117,7 +119,9 @@ const NFO_LINES = ['   ENiGMA½ @VERSION@  ── the NFO ──', '', '   Pack:
 const COMMENT_LINES = ['  Call Xibalba BBS!', '  @PACK@ / @DATE@'];
 
 //  A template directory: LF line ends (the builder makes them CR LF), CP437.
-//  |ans| adds FILE_ID.ANS and XIBALBA.ANS.
+//  |ans| adds FILE_ID.ANS and XIBALBA.ANS. The EXTRACT scripts are the real
+//  ones from retro-release/, with the wrong line ends for each, as git could
+//  leave them: CR LF for EXTRACT.SH, LF for EXTRACT.BAT.
 function makeSrc(dir, { ans = false, diz = DIZ_LINES } = {}) {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(paths.join(dir, 'FILE_ID.DIZ'), lf(diz));
@@ -130,6 +134,18 @@ function makeSrc(dir, { ans = false, diz = DIZ_LINES } = {}) {
         Buffer.from('MANUAL @VERSION@\n\f\x01')
     );
     fs.writeFileSync(paths.join(dir, 'ENIGMA.WPD'), 'never in the pack');
+    const script = name =>
+        fs.readFileSync(paths.join(REAL_SRC, name), 'latin1').split(/\r?\n/);
+    fs.writeFileSync(
+        paths.join(dir, 'EXTRACT.SH'),
+        script('EXTRACT.SH').join('\r\n'),
+        'latin1'
+    );
+    fs.writeFileSync(
+        paths.join(dir, 'EXTRACT.BAT'),
+        script('EXTRACT.BAT').join('\n'),
+        'latin1'
+    );
     if (ans) {
         fs.writeFileSync(paths.join(dir, 'FILE_ID.ANS'), ansWithSauce('ANSI DIZ'));
         fs.writeFileSync(paths.join(dir, 'XIBALBA.ANS'), ansWithSauce('board ad'));
@@ -185,6 +201,7 @@ function readZip(buf) {
         entries.push({
             name,
             mode,
+            method,
             data,
             extraLen,
             localExtra,
@@ -201,6 +218,16 @@ function readZip(buf) {
     }
     return { entries, comment };
 }
+
+//  The pack and the ENIGMA.ZIP inside it
+function readPack(path) {
+    const outer = readZip(fs.readFileSync(path));
+    const innerEntry = outer.entries.find(e => 'ENIGMA.ZIP' === e.name);
+    assert.ok(innerEntry, 'ENIGMA.ZIP in the pack');
+    return { ...outer, inner: readZip(innerEntry.data).entries };
+}
+
+const PREFIX = 'enigma-bbs-0.7.0/';
 
 const throwsCode = (fn, code, re) =>
     assert.throws(fn, err => {
@@ -382,6 +409,33 @@ describe('Retro scene pack', function () {
             );
         });
 
+        it('gives the EXTRACT scripts their own line ends and keeps them ASCII', () => {
+            const sh = { name: 'EXTRACT.SH', maxCols: 100, eol: '\n', ascii: true };
+            assert.equal(
+                renderTemplate(
+                    Buffer.from('a @VERSION@\r\nb\r\n'),
+                    tokens,
+                    sh
+                ).toString(),
+                'a 0.7.0\nb\n'
+            );
+            const bat = { name: 'EXTRACT.BAT', maxCols: 100, eol: '\r\n', ascii: true };
+            assert.equal(
+                renderTemplate(Buffer.from('a\nb\n'), tokens, bat).toString(),
+                'a\r\nb\r\n'
+            );
+            throwsCode(
+                () => renderTemplate(Buffer.from([0x61, 0xab, 0x0a]), tokens, sh),
+                'NOT_ASCII',
+                /^EXTRACT\.SH line 1 column 2: byte 0xab is not ASCII/
+            );
+            throwsCode(
+                () => renderTemplate(Buffer.from('if x; then\n\tfoo\n'), tokens, sh),
+                'CONTROL_CHAR',
+                /line 2 column 1: a tab/
+            );
+        });
+
         //  ENIGMA.DOC comes with #1242; it is not needed to check the rest
         it('the files in retro-release/ pass, with the longest values the tokens can take', () => {
             const longest = {
@@ -444,52 +498,76 @@ describe('Retro scene pack', function () {
                 ...opts,
             });
 
-        it('puts the description files first, then the source tree under ENIGMA/', async () => {
+        it('puts the description files first, then the scripts and ENIGMA.ZIP', async () => {
             const result = await build();
             assert.equal(result.name, 'ENIG0700.ZIP');
             assert.equal(result.path, paths.join(dir, 'out', 'ENIG0700.ZIP'));
 
-            const { entries } = readZip(fs.readFileSync(result.path));
+            const { entries, inner } = readPack(result.path);
             assert.deepEqual(
                 entries.map(e => e.name),
                 [
                     'FILE_ID.DIZ',
                     'ENIGMA.NFO',
                     'ENIGMA.DOC',
-                    'ENIGMA/.gitattributes',
-                    'ENIGMA/README.md',
-                    'ENIGMA/core/',
-                    'ENIGMA/core/a.js',
-                    'ENIGMA/docs/',
-                    'ENIGMA/docs/README.md',
-                    'ENIGMA/main.js',
-                    'ENIGMA/misc/',
-                    'ENIGMA/misc/install.sh',
-                    'ENIGMA/package.json',
+                    'EXTRACT.SH',
+                    'EXTRACT.BAT',
+                    'ENIGMA.ZIP',
                 ]
+            );
+            assert.deepEqual(
+                inner.map(e => e.name),
+                [
+                    '.gitattributes',
+                    'README.md',
+                    'core/',
+                    'core/a.js',
+                    'docs/',
+                    'docs/README.md',
+                    'main.js',
+                    'misc/',
+                    'misc/install.sh',
+                    'oputil.js',
+                    'package.json',
+                ].map(n => `${PREFIX}${n}`)
+            );
+            assert.deepEqual(
+                result.sourceEntries,
+                inner.map(e => e.name)
             );
         });
 
+        it('stores ENIGMA.ZIP as it is and compresses the rest', async () => {
+            const { entries } = readPack((await build()).path);
+            entries.forEach(e => {
+                assert.equal(e.method, 'ENIGMA.ZIP' === e.name ? 0 : 8, e.name);
+            });
+        });
+
         it('leaves out ENIGMA.WPD, retro-release/ and export-ignored files', async () => {
-            const { entries } = readZip(fs.readFileSync((await build()).path));
-            const names = entries.map(e => e.name);
+            const { entries, inner } = readPack((await build()).path);
+            const names = [...entries, ...inner].map(e => e.name);
             assert.ok(!names.some(n => /WPD$/i.test(n)), names.join(' '));
             assert.ok(!names.some(n => n.includes('retro-release')), names.join(' '));
-            assert.ok(!names.includes('ENIGMA/dev_only.txt'));
+            assert.ok(!names.some(n => n.includes('dev_only.txt')), names.join(' '));
         });
 
-        it('keeps the executable bit', async () => {
-            const { entries } = readZip(fs.readFileSync((await build()).path));
-            const mode = name => entries.find(e => e.name === name).mode;
-            assert.equal(mode('ENIGMA/main.js'), 0o100755);
-            assert.equal(mode('ENIGMA/misc/install.sh'), 0o100755);
-            assert.equal(mode('ENIGMA/core/a.js'), 0o100644);
-            assert.equal(mode('ENIGMA/core/'), 0o40755);
+        it('keeps the executable bits, and makes EXTRACT.SH executable', async () => {
+            const { entries, inner } = readPack((await build()).path);
+            const mode = (list, name) => list.find(e => e.name === name).mode;
+            assert.equal(mode(inner, `${PREFIX}main.js`), 0o100755);
+            assert.equal(mode(inner, `${PREFIX}oputil.js`), 0o100755);
+            assert.equal(mode(inner, `${PREFIX}misc/install.sh`), 0o100755);
+            assert.equal(mode(inner, `${PREFIX}core/a.js`), 0o100644);
+            assert.equal(mode(inner, `${PREFIX}core/`), 0o40755);
+            assert.equal(mode(entries, 'EXTRACT.SH'), 0o100755);
+            assert.equal(mode(entries, 'EXTRACT.BAT'), 0o100644);
+            assert.equal(mode(entries, 'FILE_ID.DIZ'), 0o100644);
         });
 
-        it('stamps every entry with the commit date (UTC), as a DOS timestamp only', async () => {
-            const { entries } = readZip(fs.readFileSync((await build()).path));
-            entries.forEach(e => {
+        it('stamps every entry, in both ZIPs, with the commit date (UTC), as a DOS timestamp only', async () => {
+            const { entries, inner } = readPack((await build()).path);
+            [...entries, ...inner].forEach(e => {
                 assert.deepEqual(
                     e.stamp,
                     { year: 2026, month: 12, day: 1, hour: 21, minute: 15, second: 42 },
@@ -517,7 +595,7 @@ describe('Retro scene pack', function () {
         });
 
         it('writes the templates as CP437 with CR LF and the tokens filled in', async () => {
-            const { entries, comment } = readZip(fs.readFileSync((await build()).path));
+            const { entries, comment, inner } = readPack((await build()).path);
             const data = name => entries.find(e => e.name === name).data;
 
             const diz = data('FILE_ID.DIZ');
@@ -551,7 +629,27 @@ describe('Retro scene pack', function () {
                 fs.readFileSync(paths.join(src, 'ENIGMA.DOC'))
             );
             //  the source tree is git's, not normalized
-            assert.equal(data('ENIGMA/README.md').toString(), 'The repository README\n');
+            assert.equal(
+                inner.find(e => e.name === `${PREFIX}README.md`).data.toString(),
+                'The repository README\n'
+            );
+        });
+
+        it('gives EXTRACT.SH LF line ends and EXTRACT.BAT CR LF, whatever they came with', async () => {
+            const { entries } = readPack((await build()).path);
+            const text = name =>
+                entries.find(e => e.name === name).data.toString('latin1');
+
+            const sh = text('EXTRACT.SH');
+            assert.ok(sh.startsWith('#!/bin/sh\n'), sh.slice(0, 20));
+            assert.ok(!sh.includes('\r'), 'no CR in EXTRACT.SH');
+            assert.match(sh, /^VERSION='0\.7\.0'$/m);
+
+            const bat = text('EXTRACT.BAT');
+            assert.ok(bat.startsWith('@echo off\r\n'), bat.slice(0, 20));
+            assert.equal(bat.split('\n').length, bat.split('\r\n').length, 'only CR LF');
+            assert.match(bat, /^set "TOP=enigma-bbs-0\.7\.0"\r$/m);
+            assert.ok(!/@[A-Z]+@/.test(sh + bat), 'tokens filled in');
         });
 
         it('builds the same bytes twice, whatever the time zone', async () => {
@@ -577,24 +675,112 @@ describe('Retro scene pack', function () {
             const result = await build({ srcDir: ansSrc, out: 'ans' });
             const { entries } = readZip(fs.readFileSync(result.path));
             assert.deepEqual(
-                entries.slice(0, 6).map(e => e.name),
+                entries.map(e => e.name),
                 [
                     'FILE_ID.ANS',
                     'FILE_ID.DIZ',
                     'ENIGMA.NFO',
                     'ENIGMA.DOC',
                     'XIBALBA.ANS',
-                    'ENIGMA/.gitattributes',
+                    'EXTRACT.SH',
+                    'EXTRACT.BAT',
+                    'ENIGMA.ZIP',
                 ]
             );
             assert.deepEqual(entries[0].data, ansWithSauce('ANSI DIZ'));
             assert.deepEqual(entries[4].data, ansWithSauce('board ad'));
         });
 
-        it('names a release candidate pack', async () => {
+        it('names a release candidate pack, and its source tree directory', async () => {
             const result = await build({ out: 'rc', version: '0.7.0-rc.2' });
             assert.equal(result.name, 'E0700RC2.ZIP');
             assert.ok(result.warnings.some(w => /preview/.test(w)));
+            assert.ok(
+                result.sourceEntries.every(n => n.startsWith('enigma-bbs-0.7.0-rc.2/')),
+                result.sourceEntries.join(' ')
+            );
+        });
+
+        describe('EXTRACT.SH', () => {
+            let unpacked;
+            let work;
+
+            before(async function () {
+                if (!haveCmd('unzip')) {
+                    return this.skip();
+                }
+                work = paths.join(dir, 'extract');
+                unpacked = paths.join(work, 'pack');
+                fs.mkdirSync(unpacked, { recursive: true });
+                const result = await build({ out: 'extract-out' });
+                run('unzip', ['-q', result.path, '-d', unpacked]);
+            });
+
+            const extract = (args, cwd) =>
+                spawnSync('sh', [paths.join(unpacked, 'EXTRACT.SH'), ...args], {
+                    cwd,
+                    encoding: 'utf8',
+                });
+
+            const isExec = path => 0 !== (fs.statSync(path).mode & 0o111);
+
+            it('unpacks into DIR, keeping the executable bits, and says what to do next', () => {
+                const x = paths.join(work, 'x');
+                const res = extract([x], unpacked);
+                assert.equal(res.status, 0, res.stderr);
+
+                const top = paths.join(x, 'enigma-bbs-0.7.0');
+                assert.ok(isExec(paths.join(top, 'main.js')), 'main.js is executable');
+                assert.ok(
+                    isExec(paths.join(top, 'oputil.js')),
+                    'oputil.js is executable'
+                );
+                assert.ok(!isExec(paths.join(top, 'core', 'a.js')));
+                assert.equal(
+                    fs.readFileSync(paths.join(top, 'README.md'), 'utf8'),
+                    'The repository README\n'
+                );
+                assert.ok(res.stdout.includes(`cd "${top}"`), res.stdout);
+                assert.match(res.stdout, /npm ci/);
+                assert.match(res.stdout, /Node\.js 22\+/);
+            });
+
+            it('refuses to unpack over an existing tree, and leaves it alone', () => {
+                const x = paths.join(work, 'x');
+                const main = paths.join(x, 'enigma-bbs-0.7.0', 'main.js');
+                fs.writeFileSync(main, 'changed by the sysop\n');
+
+                const res = extract([x], unpacked);
+                assert.notEqual(res.status, 0);
+                assert.match(res.stderr, /already exists/);
+                assert.equal(fs.readFileSync(main, 'utf8'), 'changed by the sysop\n');
+            });
+
+            it('finds ENIGMA.ZIP next to itself when run from another directory', () => {
+                const elsewhere = paths.join(work, 'elsewhere');
+                fs.mkdirSync(elsewhere);
+                const res = extract([], elsewhere);
+                assert.equal(res.status, 0, res.stderr);
+                assert.ok(
+                    isExec(paths.join(elsewhere, 'enigma-bbs-0.7.0', 'main.js')),
+                    'unpacked into the current directory'
+                );
+            });
+
+            it('fails when ENIGMA.ZIP is not next to it', () => {
+                const lonely = paths.join(work, 'lonely');
+                fs.mkdirSync(lonely);
+                fs.copyFileSync(
+                    paths.join(unpacked, 'EXTRACT.SH'),
+                    paths.join(lonely, 'EXTRACT.SH')
+                );
+                const res = spawnSync('sh', ['EXTRACT.SH', paths.join(work, 'y')], {
+                    cwd: lonely,
+                    encoding: 'utf8',
+                });
+                assert.notEqual(res.status, 0);
+                assert.match(res.stderr, /ENIGMA\.ZIP is not next to this script/);
+            });
         });
 
         it('fails when a required file is missing or the DIZ is too big', async () => {
