@@ -1,0 +1,13 @@
+
+  ษออออออออออออออออออออออออออออออออออออออออออออออออออออออออป
+  บ    PLACEHOLDER ZIP COMMENT -- replace before release   บ
+  ศออออออออออออออออออออออออออออออออออออออออออออออออออออออออผ
+
+   ENiGMAซ BBS @VERSION@ (@PACK@), released @DATE@
+
+   ๚๚ X I B A L B A ๚๚  the ENiGMAซ World HQ
+
+      telnet xibalba.vip:44510
+      ssh    xibalba.vip:44511
+      web    https://xibalba.vip
+

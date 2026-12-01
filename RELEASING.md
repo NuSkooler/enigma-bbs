@@ -53,6 +53,45 @@ From the draft release (`gh release download vX.Y.Z`; if your `gh` can't see dra
 
 Edit the draft and publish it. For a patch to an older line (a backport, below), untick **Set as the latest release** if a higher version is out.
 
+## Retro scene pack
+
+Each release also carries a ZIP for BBS file areas, in the tradition of the scene: an 8.3 name, a `FILE_ID.DIZ`, an NFO, a ZIP comment and a DOS manual. The build job makes it with [`.github/scripts/retro-pack.js`](.github/scripts/retro-pack.js) from the tagged commit and the files in `retro-release/`, and it is listed in `SHA256SUMS`, attested and attached to the draft like the other archives (`gh attestation verify ENIG0700.ZIP ...` as above).
+
+**Name:** `ENIG` + two-digit minor + two-digit patch, major 0 implied: `ENIG0700.ZIP` for 0.7.0, `ENIG0712.ZIP` for 0.7.12. A release candidate is `E0700RC1.ZIP` (0.7.0-rc.1). The build fails for 1.0 and later, a minor or patch over 99, or an rc over 9: the scheme needs revisiting then. A dry run of a version that is not X.Y.Z or X.Y.Z-rc.N skips the pack with a warning.
+
+**Contents**, in this order (a BBS takes an upload's description from the first entry that matches, and the source tree has `README.md` files, so the order matters):
+
+| Entry | From `retro-release/` | |
+| --- | --- | --- |
+| `FILE_ID.ANS` | `FILE_ID.ANS` | optional; ANSI description with SAUCE, copied as it is |
+| `FILE_ID.DIZ` | `FILE_ID.DIZ` | required template; at most 10 lines of 45 columns, plain CP437 (no escape codes) |
+| `ENIGMA.NFO` | `ENIGMA.NFO` | required template; at most 80 columns |
+| `ENIGMA.DOC` | `ENIGMA.DOC` | required; the Quick Start Manual, copied byte for byte |
+| `XIBALBA.ANS` | `XIBALBA.ANS` | optional; the board ad, with SAUCE, copied as it is |
+| `ENIGMA/...` | | the source tree: what `git archive` makes of the commit (export-ignore respected), without `retro-release/` |
+| ZIP comment | `ZIPCMT.TXT` | required template; at most 22 lines of 79 columns |
+
+Nothing else in `retro-release/` goes in (`ENIGMA.WPD`, the manual's WordPerfect source, stays out). Every entry has a DOS timestamp of the release: the commit's committer date in UTC, or `SOURCE_DATE_EPOCH` if set. The same commit always builds the same bytes.
+
+**Replacing the placeholders:** `FILE_ID.DIZ`, `ENIGMA.NFO`, `ZIPCMT.TXT`, `FILE_ID.ANS` and `XIBALBA.ANS` in `retro-release/` are placeholders marked PLACEHOLDER. Save the real ones as CP437, the way ANSI and ASCII art editors do. In the three templates:
+
+- `@VERSION@` (`0.7.0`), `@DATE@` (`2026-12-01`, the release date in UTC as YYYY-MM-DD), `@NODE@` (`22+`, from `engines` in `package.json`) and `@PACK@` (`ENIG0700.ZIP`) are filled in. Any other `@NAME@` (capitals between two `@`) is an error. The limits are checked after they are filled in, so leave room: a release candidate's version is `0.7.0-rc.1`.
+- Line ends become CR LF, spaces at the ends of lines and blank lines at the end are dropped, and a SAUCE record an editor added is dropped. Tabs and other control characters are errors.
+- An error names the file and line.
+
+The `.ANS` files are never changed: no tokens, SAUCE kept.
+
+**Building one locally**, to check new art:
+
+```sh
+node .github/scripts/retro-pack.js --out /tmp/pack                    # HEAD and retro-release/
+node .github/scripts/retro-pack.js --out /tmp/pack --version 0.7.0    # preview from a non-release package.json
+unzip -l /tmp/pack/ENIG0700.ZIP && unzip -z /tmp/pack/ENIG0700.ZIP
+unzip -p /tmp/pack/ENIG0700.ZIP ENIGMA.NFO | iconv -f CP437 -t UTF-8
+```
+
+`--ref` picks the commit (default `HEAD`; the source tree comes from it, the templates from `--src`, default `retro-release`). `--version` is only for previews; the workflow never passes it.
+
 ## Patch releases and backports
 
 A patch release is normally cut from `master` like any other. When `master` already holds changes meant for the next minor release, release the fix from a `release/X.Y` branch instead:

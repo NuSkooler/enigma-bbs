@@ -1,0 +1,545 @@
+'use strict';
+
+//
+//  The retro scene pack for a release: an 8.3-named ZIP in the BBS / art scene
+//  tradition, built by .github/workflows/release.yml next to the standard
+//  archives. Unit tests in test/retro_pack.test.js; RELEASING.md ("Retro scene
+//  pack") covers the files in retro-release/ and how to build one locally.
+//
+//      node .github/scripts/retro-pack.js --out release \
+//          [--ref HEAD] [--src retro-release] [--version 0.7.0]
+//
+//  The pack is named for the version in package.json at --ref: ENIG0700.ZIP
+//  for 0.7.0, E0700RC1.ZIP for 0.7.0-rc.1. It holds, in this order:
+//
+//      FILE_ID.ANS   optional, copied as it is (SAUCE and all)
+//      FILE_ID.DIZ   template; 10 lines of 45 columns at most, plain CP437
+//      ENIGMA.NFO    template; 80 columns at most
+//      ENIGMA.DOC    copied as it is
+//      XIBALBA.ANS   optional, copied as it is
+//      ENIGMA/...    the source tree: what `git archive` makes of the commit
+//                    (export-ignore respected), less retro-release/
+//
+//  and the ZIP comment comes from ZIPCMT.TXT (22 lines of 79 columns at most).
+//  Entry order matters: a BBS takes an upload's description from the first
+//  entry that matches its patterns, and the source tree has README.md files.
+//
+//  Templates are CP437. Their line ends become CR LF, trailing blanks and a
+//  SAUCE record are dropped, and @VERSION@, @DATE@ (YYYY-MM-DD, UTC), @NODE@
+//  (22+) and @PACK@ are replaced; any other @NAME@ is an error. Every entry
+//  carries a DOS timestamp of the release time, the commit's committer date
+//  (or SOURCE_DATE_EPOCH), in UTC, so the same commit always builds the same
+//  bytes.
+//
+//  --version is for previewing a pack locally from a commit whose package.json
+//  is not a release version. The workflow never passes it.
+//
+
+const fs = require('fs');
+const os = require('os');
+const paths = require('path');
+const { spawnSync } = require('child_process');
+const iconv = require('iconv-lite');
+const yazl = require('yazl');
+
+const SOURCE_PREFIX = 'ENIGMA/';
+const RETRO_DIR = 'retro-release';
+
+//  Pack entries before the source tree, in archive order.
+const PACK_FILES = [
+    { name: 'FILE_ID.ANS', optional: true },
+    {
+        name: 'FILE_ID.DIZ',
+        template: { maxLines: 10, maxCols: 45 },
+    },
+    { name: 'ENIGMA.NFO', template: { maxCols: 80 } },
+    { name: 'ENIGMA.DOC' },
+    { name: 'XIBALBA.ANS', optional: true },
+];
+
+const ZIP_COMMENT = { name: 'ZIPCMT.TXT', template: { maxLines: 22, maxCols: 79 } };
+
+const SAUCE_SIZE = 128;
+const EOF_CHAR = 0x1a;
+
+class PackError extends Error {
+    constructor(message, code) {
+        super(message);
+        this.code = code;
+    }
+}
+
+//  0.7.0 -> ENIG0700.ZIP, 0.7.12 -> ENIG0712.ZIP, 0.7.0-rc.1 -> E0700RC1.ZIP.
+//  Major 0 is implied, so the scheme runs out at 1.0, a minor or patch of 100
+//  or a tenth release candidate: it fails then, to be revisited.
+function packName(version) {
+    const m = /^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/.exec(String(version));
+    if (!m) {
+        throw new PackError(
+            `"${version}" is not a release version (X.Y.Z or X.Y.Z-rc.N); ` +
+                'the retro pack has no name for it',
+            'BAD_VERSION'
+        );
+    }
+    const [major, minor, patch] = m.slice(1, 4).map(Number);
+    if (major !== 0) {
+        throw new PackError(
+            `version ${version}: the pack name (ENIGmmpp) implies major version 0; ` +
+                'the naming scheme needs revisiting for 1.0 and later',
+            'BAD_VERSION'
+        );
+    }
+    if (minor > 99 || patch > 99) {
+        throw new PackError(
+            `version ${version}: minor and patch must be 99 or less to fit ENIGmmpp`,
+            'BAD_VERSION'
+        );
+    }
+    const mmpp =
+        String(minor).padStart(2, '0') + String(patch).padStart(2, '0');
+    if (undefined === m[4]) {
+        return `ENIG${mmpp}.ZIP`;
+    }
+    const rc = Number(m[4]);
+    if (rc > 9) {
+        throw new PackError(
+            `version ${version}: a release candidate number must be 9 or less to fit EmmppRCn`,
+            'BAD_VERSION'
+        );
+    }
+    return `E${mmpp}RC${rc}.ZIP`;
+}
+
+//  package.json engines.node ">=22" -> "22+"; ">=22.5.0" -> "22.5+"
+function nodeRequirement(engine) {
+    const m = /^\s*>=\s*v?(\d+(?:\.\d+){0,2})\s*$/.exec(String(engine || ''));
+    if (!m) {
+        throw new PackError(
+            `package.json engines.node "${engine}" is not ">=X[.Y[.Z]]"; @NODE@ ` +
+                'cannot be filled in',
+            'BAD_ENGINE'
+        );
+    }
+    return `${m[1].replace(/(?:\.0)+$/, '')}+`;
+}
+
+//  The release time, seconds since the epoch, as the @DATE@ text and as a Date
+//  that yazl turns into the DOS date and time of the UTC wall clock. yazl reads
+//  local time (getHours() and the like), which would make the bytes depend on
+//  the time zone of the machine building the pack.
+function releaseTime(epochSeconds) {
+    const secs = Number(epochSeconds);
+    if (!Number.isInteger(secs) || secs < 315532800) {
+        //  1980-01-01, the first DOS date
+        throw new PackError(`bad release time: ${epochSeconds}`, 'BAD_DATE');
+    }
+    const utc = new Date(secs * 1000);
+    const dosDate = new Date(utc.getTime());
+    [
+        ['getFullYear', 'getUTCFullYear'],
+        ['getMonth', 'getUTCMonth'],
+        ['getDate', 'getUTCDate'],
+        ['getHours', 'getUTCHours'],
+        ['getMinutes', 'getUTCMinutes'],
+        ['getSeconds', 'getUTCSeconds'],
+    ].forEach(([local, utcName]) => {
+        dosDate[local] = Date.prototype[utcName];
+    });
+    return { iso: utc.toISOString().slice(0, 10), dosDate };
+}
+
+//  The 1-based line |offset| falls on, and that line's text (for messages)
+function lineAt(text, offset) {
+    const before = text.slice(0, offset);
+    const lineNo = before.split('\n').length;
+    const start = before.lastIndexOf('\n') + 1;
+    let end = text.indexOf('\n', offset);
+    if (-1 === end) {
+        end = text.length;
+    }
+    return { lineNo, line: text.slice(start, end).replace(/\r$/, '') };
+}
+
+const showLine = latin1Line => iconv.decode(Buffer.from(latin1Line, 'latin1'), 'cp437');
+
+//  A SAUCE record (and its comment block and EOF character) at the end of
+//  |buf|, as an art tool may add when saving plain text, is dropped: the
+//  templates are text, not art.
+function stripSauce(buf) {
+    let end = buf.length;
+    if (
+        end >= SAUCE_SIZE &&
+        'SAUCE00' === buf.toString('latin1', end - SAUCE_SIZE, end - SAUCE_SIZE + 7)
+    ) {
+        const comments = buf[end - SAUCE_SIZE + 104];
+        end -= SAUCE_SIZE;
+        const commentBlock = 5 + 64 * comments;
+        if (
+            comments > 0 &&
+            end >= commentBlock &&
+            'COMNT' === buf.toString('latin1', end - commentBlock, end - commentBlock + 5)
+        ) {
+            end -= commentBlock;
+        }
+    }
+    if (end > 0 && EOF_CHAR === buf[end - 1]) {
+        --end;
+    }
+    return buf.subarray(0, end);
+}
+
+//  CR LF line ends, no trailing blanks on a line, no blank lines at the end,
+//  and a CR LF after the last line. Works on bytes (latin1 maps them 1:1).
+function normalizeText(buf) {
+    const lines = buf
+        .toString('latin1')
+        .split(/\r?\n/)
+        .map(l => l.replace(/[ \t]+$/, ''));
+    while (lines.length > 0 && '' === lines[lines.length - 1]) {
+        lines.pop();
+    }
+    return Buffer.from(lines.map(l => `${l}\r\n`).join(''), 'latin1');
+}
+
+//  @NAME@ -> tokens[NAME]; an @NAME@ with no value is an error naming the line
+function substituteTokens(buf, tokens, fileName) {
+    const text = buf.toString('latin1');
+    const out = text.replace(/@([A-Z][A-Z0-9_]*)@/g, (match, name, offset) => {
+        if (!Object.prototype.hasOwnProperty.call(tokens, name)) {
+            const { lineNo, line } = lineAt(text, offset);
+            throw new PackError(
+                `${fileName} line ${lineNo}: unknown token ${match} (known: ` +
+                    `${Object.keys(tokens)
+                        .map(t => `@${t}@`)
+                        .join(' ')}): ${showLine(line)}`,
+                'UNKNOWN_TOKEN'
+            );
+        }
+        return String(tokens[name]);
+    });
+    return Buffer.from(out, 'latin1');
+}
+
+//  Checks text that has been through normalizeText(): no control characters
+//  (escape codes, tabs) and the line and column limits.
+function validateText(buf, { name, maxLines, maxCols }) {
+    const lines = buf.toString('latin1').split('\r\n');
+    lines.pop(); //  after the last CR LF
+    if (0 === lines.length) {
+        throw new PackError(`${name} is empty`, 'EMPTY');
+    }
+    lines.forEach((line, i) => {
+        // eslint-disable-next-line no-control-regex
+        const ctl = /[\x00-\x1f]/.exec(line);
+        if (ctl) {
+            const code = ctl[0].charCodeAt(0);
+            const what =
+                0x1b === code
+                    ? 'an escape code (ESC); this file is plain text, not ANSI'
+                    : 0x09 === code
+                    ? 'a tab; use spaces'
+                    : `control character 0x${code.toString(16).padStart(2, '0')}`;
+            throw new PackError(
+                `${name} line ${i + 1} column ${ctl.index + 1}: ${what}: ${showLine(line)}`,
+                'CONTROL_CHAR'
+            );
+        }
+        if (maxCols && line.length > maxCols) {
+            throw new PackError(
+                `${name} line ${i + 1} is ${line.length} columns; the limit is ` +
+                    `${maxCols}: ${showLine(line)}`,
+                'TOO_WIDE'
+            );
+        }
+    });
+    if (maxLines && lines.length > maxLines) {
+        throw new PackError(
+            `${name} has ${lines.length} lines; the limit is ${maxLines}`,
+            'TOO_LONG'
+        );
+    }
+    return lines.length;
+}
+
+//  A template's bytes as they go into the pack
+function renderTemplate(buf, tokens, { name, maxLines, maxCols }) {
+    const text = substituteTokens(normalizeText(stripSauce(buf)), tokens, name);
+    validateText(text, { name, maxLines, maxCols });
+    return text;
+}
+
+function hasSauce(buf) {
+    return (
+        buf.length >= SAUCE_SIZE &&
+        'SAUCE00' === buf.toString('latin1', buf.length - SAUCE_SIZE, buf.length - 121)
+    );
+}
+
+//  The entries before the source tree, and the ZIP comment, from |srcDir|.
+//  Returns { entries: [ { name, data } ], comment, warnings }.
+function packFiles(srcDir, tokens) {
+    const warnings = [];
+    const read = name => {
+        const path = paths.join(srcDir, name);
+        return fs.existsSync(path) ? fs.readFileSync(path) : null;
+    };
+
+    const entries = [];
+    PACK_FILES.forEach(({ name, optional, template }) => {
+        const data = read(name);
+        if (!data) {
+            if (optional) {
+                return;
+            }
+            throw new PackError(`${paths.join(srcDir, name)} is missing`, 'MISSING');
+        }
+        if (template) {
+            entries.push({ name, data: renderTemplate(data, tokens, { name, ...template }) });
+            return;
+        }
+        if (/\.ANS$/.test(name) && !hasSauce(data)) {
+            warnings.push(`${name} has no SAUCE record`);
+        }
+        entries.push({ name, data });
+    });
+
+    const commentSrc = read(ZIP_COMMENT.name);
+    if (!commentSrc) {
+        throw new PackError(
+            `${paths.join(srcDir, ZIP_COMMENT.name)} (the ZIP comment) is missing`,
+            'MISSING'
+        );
+    }
+    const comment = renderTemplate(commentSrc, tokens, {
+        name: ZIP_COMMENT.name,
+        ...ZIP_COMMENT.template,
+    });
+    if (comment.includes(Buffer.from([0x50, 0x4b, 0x05, 0x06]))) {
+        throw new PackError(`${ZIP_COMMENT.name} holds a ZIP end record signature`, 'BAD_COMMENT');
+    }
+
+    return { entries, comment, warnings };
+}
+
+function git(repo, args, opts = {}) {
+    const res = spawnSync('git', ['-C', repo, ...args], {
+        maxBuffer: 1024 * 1024 * 1024,
+        ...opts,
+    });
+    if (res.error || 0 !== res.status) {
+        const why = res.error ? res.error.message : String(res.stderr).trim();
+        throw new PackError(`git ${args.join(' ')} failed: ${why}`, 'GIT');
+    }
+    return res.stdout;
+}
+
+//  Everything `git archive` makes of |commit|, less retro-release/, as entries
+//  under ENIGMA/ in sorted order. Modes are as git has them: 755 or 644.
+function sourceTreeEntries(repo, commit) {
+    const tmp = fs.mkdtempSync(paths.join(os.tmpdir(), 'enig-retro-pack-'));
+    try {
+        const tar = git(repo, ['archive', '--format=tar', commit]);
+        const res = spawnSync('tar', ['-x', '-f', '-', '-C', tmp], { input: tar });
+        if (res.error || 0 !== res.status) {
+            throw new PackError(
+                `tar -x failed: ${res.error ? res.error.message : res.stderr}`,
+                'TAR'
+            );
+        }
+
+        const entries = [];
+        const walk = rel => {
+            fs.readdirSync(paths.join(tmp, rel), { withFileTypes: true }).forEach(d => {
+                const relPath = rel ? `${rel}/${d.name}` : d.name;
+                if (!rel && RETRO_DIR === d.name) {
+                    return;
+                }
+                const full = paths.join(tmp, relPath);
+                if (d.isDirectory()) {
+                    entries.push({ name: `${SOURCE_PREFIX}${relPath}/`, dir: true });
+                    walk(relPath);
+                } else if (d.isSymbolicLink()) {
+                    entries.push({
+                        name: `${SOURCE_PREFIX}${relPath}`,
+                        data: Buffer.from(fs.readlinkSync(full)),
+                        mode: 0o120777,
+                    });
+                } else if (d.isFile()) {
+                    const exec = fs.statSync(full).mode & 0o111;
+                    entries.push({
+                        name: `${SOURCE_PREFIX}${relPath}`,
+                        data: fs.readFileSync(full),
+                        mode: exec ? 0o100755 : 0o100644,
+                    });
+                }
+            });
+        };
+        walk('');
+        entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        return entries;
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+}
+
+//  The ZIP, as a Buffer. Every entry gets |dosDate| as a DOS timestamp only
+//  (no extended timestamp field, which would carry the build machine's view).
+function writeZip(entries, { comment, dosDate }) {
+    return new Promise((resolve, reject) => {
+        const zip = new yazl.ZipFile();
+        const chunks = [];
+        zip.outputStream.on('data', c => chunks.push(c));
+        zip.outputStream.on('error', reject);
+        zip.outputStream.on('end', () => resolve(Buffer.concat(chunks)));
+        try {
+            entries.forEach(e => {
+                const opts = { mtime: dosDate, forceDosTimestamp: true };
+                if (e.dir) {
+                    zip.addEmptyDirectory(e.name, { ...opts, mode: 0o40755 });
+                } else {
+                    zip.addBuffer(e.data, e.name, {
+                        ...opts,
+                        mode: e.mode || 0o100644,
+                        compressionLevel: 9,
+                    });
+                }
+            });
+            zip.end({ comment });
+        } catch (err) {
+            reject(err);
+        }
+    });
+}
+
+//  Builds the pack. Returns { name, path, size, commit, version, date, entries,
+//  warnings } once it is written to |outDir|.
+async function buildPack({
+    repo = '.',
+    ref = 'HEAD',
+    srcDir = RETRO_DIR,
+    outDir,
+    version,
+    sourceDateEpoch = process.env.SOURCE_DATE_EPOCH,
+}) {
+    if (!outDir) {
+        throw new PackError('an output directory is required', 'USAGE');
+    }
+    const commit = git(repo, ['rev-parse', '--verify', `${ref}^{commit}`])
+        .toString()
+        .trim();
+    const pkg = JSON.parse(git(repo, ['show', `${commit}:package.json`]).toString());
+
+    const warnings = [];
+    if (version && version !== pkg.version) {
+        warnings.push(
+            `--version ${version} in place of package.json ${pkg.version}: a preview, ` +
+                'not a release pack'
+        );
+    }
+    version = version || pkg.version;
+
+    const name = packName(version);
+    const epoch =
+        undefined !== sourceDateEpoch && '' !== sourceDateEpoch
+            ? sourceDateEpoch
+            : git(repo, ['log', '-1', '--format=%ct', commit]).toString().trim();
+    if (!/^\d+$/.test(String(epoch))) {
+        throw new PackError(`SOURCE_DATE_EPOCH "${epoch}" is not a number`, 'BAD_DATE');
+    }
+    const time = releaseTime(Number(epoch));
+
+    const tokens = {
+        VERSION: version,
+        DATE: time.iso,
+        NODE: nodeRequirement(pkg.engines && pkg.engines.node),
+        PACK: name,
+    };
+
+    const front = packFiles(srcDir, tokens);
+    warnings.push(...front.warnings);
+
+    const entries = [...front.entries, ...sourceTreeEntries(repo, commit)];
+    const zip = await writeZip(entries, { comment: front.comment, dosDate: time.dosDate });
+
+    fs.mkdirSync(outDir, { recursive: true });
+    const path = paths.join(outDir, name);
+    fs.writeFileSync(path, zip);
+
+    return {
+        name,
+        path,
+        size: zip.length,
+        commit,
+        version,
+        date: time.iso,
+        entries: entries.map(e => e.name),
+        warnings,
+    };
+}
+
+function parseArgs(argv) {
+    const args = { ref: 'HEAD', src: RETRO_DIR };
+    for (let i = 0; i < argv.length; ++i) {
+        const m = /^--(out|ref|src|version|repo)$/.exec(argv[i]);
+        if (!m || i + 1 >= argv.length) {
+            throw new PackError(`unexpected argument: ${argv[i]}`, 'USAGE');
+        }
+        args[m[1]] = argv[++i];
+    }
+    if (!args.out) {
+        throw new PackError('--out is required', 'USAGE');
+    }
+    return args;
+}
+
+async function main(argv) {
+    const gha = process.env.GITHUB_ACTIONS === 'true';
+    const say = (level, msg) =>
+        console.error(gha ? `::${level}::${msg}` : `${level}: ${msg}`);
+
+    try {
+        const args = parseArgs(argv);
+        const result = await buildPack({
+            repo: args.repo || '.',
+            ref: args.ref,
+            srcDir: args.src,
+            outDir: args.out,
+            version: args.version,
+        });
+        result.warnings.forEach(w => say('warning', w));
+        console.error(
+            `retro pack: ${result.name}, ${result.version} at ${result.commit.slice(0, 12)}, ` +
+                `dated ${result.date}, ${result.entries.length} entries, ${result.size} bytes`
+        );
+        console.log(result.name);
+        console.log(result.path);
+        return 0;
+    } catch (err) {
+        say('error', err.message);
+        return 1;
+    }
+}
+
+module.exports = {
+    PACK_FILES,
+    ZIP_COMMENT,
+    PackError,
+    packName,
+    nodeRequirement,
+    releaseTime,
+    stripSauce,
+    normalizeText,
+    substituteTokens,
+    validateText,
+    renderTemplate,
+    packFiles,
+    sourceTreeEntries,
+    writeZip,
+    buildPack,
+};
+
+if (require.main === module) {
+    main(process.argv.slice(2)).then(code => {
+        process.exitCode = code;
+    });
+}

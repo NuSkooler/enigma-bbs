@@ -1,0 +1,725 @@
+'use strict';
+
+//
+//  The retro scene pack (.github/scripts/retro-pack.js): naming, templates,
+//  entry order, timestamps and determinism, and -- what the pack is for --
+//  that ENiGMA's own upload scan takes FILE_ID.DIZ (or FILE_ID.ANS) as the
+//  description and ENIGMA.NFO as the long description, not one of the README
+//  files in the source tree.
+//
+//  Packs are built from a small git repository and template directory made
+//  here, so nothing depends on retro-release/ holding ENIGMA.DOC. The scan
+//  lists and extracts with unzip, as a board does; without it those cases are
+//  skipped.
+//
+
+const { strict: assert } = require('assert');
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const paths = require('path');
+const zlib = require('zlib');
+const iconv = require('iconv-lite');
+const Database = require('better-sqlite3');
+
+const configModule = require('../core/config.js');
+const configDefault = require('../core/config_default.js');
+const dbModule = require('../core/database.js');
+const loggerModule = require('../core/logger.js');
+
+const RetroPack = require('../.github/scripts/retro-pack.js');
+const {
+    PackError,
+    packName,
+    nodeRequirement,
+    releaseTime,
+    stripSauce,
+    normalizeText,
+    substituteTokens,
+    validateText,
+    renderTemplate,
+    buildPack,
+} = RetroPack;
+
+const SCRIPT = paths.join(__dirname, '..', '.github', 'scripts', 'retro-pack.js');
+const REAL_SRC = paths.join(__dirname, '..', 'retro-release');
+
+//  2026-12-01 21:15:42 UTC: a different day in UTC than in the Americas
+const COMMIT_DATE = '2026-12-01T21:15:42Z';
+const COMMIT_EPOCH = Date.parse(COMMIT_DATE) / 1000;
+
+const cp437 = s => iconv.encode(s, 'cp437');
+const lf = lines => cp437(lines.map(l => `${l}\n`).join(''));
+
+function haveCmd(cmd) {
+    return 0 === spawnSync('sh', ['-c', `command -v ${cmd}`], { stdio: 'ignore' }).status;
+}
+
+function run(cmd, args, opts = {}) {
+    const res = spawnSync(cmd, args, { encoding: 'utf8', ...opts });
+    if (0 !== res.status) {
+        throw new Error(`${cmd} ${args.join(' ')} failed: ${res.stderr || res.stdout}`);
+    }
+    return res.stdout;
+}
+
+//  A git repository with one commit at COMMIT_DATE, holding a source tree with
+//  the things the pack must handle: README files, an executable, an
+//  export-ignored file and a retro-release/ directory.
+function makeRepo(dir) {
+    const files = {
+        'package.json': JSON.stringify({
+            name: 'enigma-bbs',
+            version: '0.7.0',
+            engines: { node: '>=22' },
+        }),
+        'README.md': 'The repository README\n',
+        'docs/README.md': 'A nested README\n',
+        'core/a.js': 'module.exports = 1;\n',
+        'main.js': '#!/usr/bin/env node\n',
+        'misc/install.sh': '#!/bin/sh\n',
+        'dev_only.txt': 'not for the release\n',
+        '.gitattributes': '/dev_only.txt export-ignore\n',
+        'retro-release/ENIGMA.WPD': 'WordPerfect source',
+        'retro-release/FILE_ID.DIZ': 'committed DIZ\n',
+    };
+    Object.entries(files).forEach(([name, data]) => {
+        const path = paths.join(dir, name);
+        fs.mkdirSync(paths.dirname(path), { recursive: true });
+        fs.writeFileSync(path, data);
+    });
+    fs.chmodSync(paths.join(dir, 'main.js'), 0o755);
+    fs.chmodSync(paths.join(dir, 'misc/install.sh'), 0o755);
+
+    const env = {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'Test',
+        GIT_AUTHOR_EMAIL: 'test@example.com',
+        GIT_COMMITTER_NAME: 'Test',
+        GIT_COMMITTER_EMAIL: 'test@example.com',
+        GIT_AUTHOR_DATE: COMMIT_DATE,
+        GIT_COMMITTER_DATE: COMMIT_DATE,
+    };
+    run('git', ['init', '-q', dir], { env });
+    run('git', ['-C', dir, 'add', '-A'], { env });
+    run('git', ['-C', dir, 'commit', '-q', '-m', 'release'], { env });
+}
+
+const DIZ_LINES = [
+    'ENiGMA½ v@VERSION@ (@PACK@)',
+    'BBS software for telnet/SSH/web',
+    'Node.js @NODE@, released @DATE@',
+    'Passed through Xibalba!',
+];
+const NFO_LINES = ['   ENiGMA½ @VERSION@  ── the NFO ──', '', '   Pack: @PACK@'];
+const COMMENT_LINES = ['  Call Xibalba BBS!', '  @PACK@ / @DATE@'];
+
+//  A template directory: LF line ends (the builder makes them CR LF), CP437.
+//  |ans| adds FILE_ID.ANS and XIBALBA.ANS.
+function makeSrc(dir, { ans = false, diz = DIZ_LINES } = {}) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(paths.join(dir, 'FILE_ID.DIZ'), lf(diz));
+    fs.writeFileSync(paths.join(dir, 'ENIGMA.NFO'), lf(NFO_LINES));
+    fs.writeFileSync(paths.join(dir, 'ZIPCMT.TXT'), lf(COMMENT_LINES));
+    //  stands in for the real manual (#1242): copied byte for byte, so no CR
+    //  LF fix-up and no token substitution
+    fs.writeFileSync(
+        paths.join(dir, 'ENIGMA.DOC'),
+        Buffer.from('MANUAL @VERSION@\n\f\x01')
+    );
+    fs.writeFileSync(paths.join(dir, 'ENIGMA.WPD'), 'never in the pack');
+    if (ans) {
+        fs.writeFileSync(paths.join(dir, 'FILE_ID.ANS'), ansWithSauce('ANSI DIZ'));
+        fs.writeFileSync(paths.join(dir, 'XIBALBA.ANS'), ansWithSauce('board ad'));
+    }
+}
+
+const ANS_BODY = text => Buffer.from(`\x1b[1;36m${text} @VERSION@\x1b[0m\r\n`, 'latin1');
+function ansWithSauce(text) {
+    const body = ANS_BODY(text);
+    const sauce = Buffer.alloc(128, 0x20);
+    sauce.write('SAUCE00', 0, 'latin1');
+    sauce.writeUInt32LE(body.length, 90);
+    sauce[94] = 1;
+    sauce[95] = 1;
+    sauce.writeUInt16LE(80, 96);
+    sauce.writeUInt16LE(1, 98);
+    sauce.fill(0, 100, 106);
+    return Buffer.concat([body, Buffer.from([0x1a]), sauce]);
+}
+
+//  Just enough of a ZIP reader to check what the builder wrote: entries from
+//  the central directory (in order), their DOS stamps, Unix modes and data,
+//  and the archive comment.
+function readZip(buf) {
+    let eocd = buf.length - 22;
+    while (eocd >= 0 && 0x06054b50 !== buf.readUInt32LE(eocd)) {
+        --eocd;
+    }
+    assert.ok(eocd >= 0, 'end of central directory record');
+    const count = buf.readUInt16LE(eocd + 10);
+    let pos = buf.readUInt32LE(eocd + 16);
+    const comment = buf.subarray(eocd + 22, eocd + 22 + buf.readUInt16LE(eocd + 20));
+
+    const entries = [];
+    for (let i = 0; i < count; ++i) {
+        assert.equal(buf.readUInt32LE(pos), 0x02014b50);
+        const method = buf.readUInt16LE(pos + 10);
+        const time = buf.readUInt16LE(pos + 12);
+        const date = buf.readUInt16LE(pos + 14);
+        const csize = buf.readUInt32LE(pos + 20);
+        const nameLen = buf.readUInt16LE(pos + 28);
+        const extraLen = buf.readUInt16LE(pos + 30);
+        const commentLen = buf.readUInt16LE(pos + 32);
+        const mode = buf.readUInt32LE(pos + 38) >>> 16;
+        const local = buf.readUInt32LE(pos + 42);
+        const name = buf.toString('utf8', pos + 46, pos + 46 + nameLen);
+
+        const localExtra = buf.readUInt16LE(local + 28);
+        const dataStart = local + 30 + buf.readUInt16LE(local + 26) + localExtra;
+        const raw = buf.subarray(dataStart, dataStart + csize);
+        const data = 8 === method ? zlib.inflateRawSync(raw) : raw;
+
+        entries.push({
+            name,
+            mode,
+            data,
+            extraLen,
+            localExtra,
+            stamp: {
+                year: 1980 + (date >> 9),
+                month: (date >> 5) & 0xf,
+                day: date & 0x1f,
+                hour: time >> 11,
+                minute: (time >> 5) & 0x3f,
+                second: (time & 0x1f) * 2,
+            },
+        });
+        pos += 46 + nameLen + extraLen + commentLen;
+    }
+    return { entries, comment };
+}
+
+const throwsCode = (fn, code, re) =>
+    assert.throws(fn, err => {
+        assert.ok(err instanceof PackError, err.stack);
+        assert.equal(err.code, code, err.message);
+        if (re) {
+            assert.match(err.message, re);
+        }
+        return true;
+    });
+
+describe('Retro scene pack', function () {
+    this.timeout(30000);
+
+    describe('naming', () => {
+        it('names a release ENIGmmpp.ZIP and a release candidate EmmppRCn.ZIP', () => {
+            assert.equal(packName('0.7.0'), 'ENIG0700.ZIP');
+            assert.equal(packName('0.7.12'), 'ENIG0712.ZIP');
+            assert.equal(packName('0.10.3'), 'ENIG1003.ZIP');
+            assert.equal(packName('0.99.99'), 'ENIG9999.ZIP');
+            assert.equal(packName('0.7.0-rc.1'), 'E0700RC1.ZIP');
+            assert.equal(packName('0.12.4-rc.9'), 'E1204RC9.ZIP');
+        });
+
+        it('refuses what the 8.3 scheme cannot name', () => {
+            throwsCode(() => packName('1.0.0'), 'BAD_VERSION', /major version 0/);
+            throwsCode(() => packName('0.100.0'), 'BAD_VERSION', /99 or less/);
+            throwsCode(() => packName('0.7.100'), 'BAD_VERSION', /99 or less/);
+            throwsCode(() => packName('0.7.0-rc.10'), 'BAD_VERSION', /9 or less/);
+            throwsCode(() => packName('0.6.3-beta'), 'BAD_VERSION', /not a release/);
+            throwsCode(() => packName('0.7'), 'BAD_VERSION');
+        });
+
+        it('turns engines.node into @NODE@', () => {
+            assert.equal(nodeRequirement('>=22'), '22+');
+            assert.equal(nodeRequirement('>= 22.0.0'), '22+');
+            assert.equal(nodeRequirement('>=22.5.0'), '22.5+');
+            throwsCode(() => nodeRequirement('^22'), 'BAD_ENGINE');
+            throwsCode(() => nodeRequirement(undefined), 'BAD_ENGINE');
+        });
+
+        it('dates the release in UTC', () => {
+            assert.equal(releaseTime(COMMIT_EPOCH).iso, '2026-12-01');
+            throwsCode(() => releaseTime(0), 'BAD_DATE');
+        });
+    });
+
+    describe('templates', () => {
+        const tokens = {
+            VERSION: '0.7.0',
+            DATE: '2026-12-01',
+            NODE: '22+',
+            PACK: 'ENIG0700.ZIP',
+        };
+
+        it('replaces the tokens at byte level, leaving CP437 bytes as they are', () => {
+            const out = substituteTokens(
+                Buffer.from([0xab, 0x20, ...Buffer.from('v@VERSION@ @PACK@ me@host')]),
+                tokens,
+                'X'
+            );
+            assert.deepEqual(
+                out,
+                Buffer.from([0xab, 0x20, ...Buffer.from('v0.7.0 ENIG0700.ZIP me@host')])
+            );
+        });
+
+        it('fails on an unknown token, naming the file and line', () => {
+            throwsCode(
+                () =>
+                    substituteTokens(
+                        Buffer.from('one\r\ntwo @VERISON@\r\n'),
+                        tokens,
+                        'ENIGMA.NFO'
+                    ),
+                'UNKNOWN_TOKEN',
+                /^ENIGMA\.NFO line 2: unknown token @VERISON@/
+            );
+        });
+
+        it('makes line ends CR LF and drops trailing blanks', () => {
+            assert.equal(
+                normalizeText(Buffer.from('a  \nb\r\nc\n\n  \n')).toString('latin1'),
+                'a\r\nb\r\nc\r\n'
+            );
+        });
+
+        it('drops a SAUCE record an art tool saved with a template', () => {
+            const sauced = ansWithSauce('x');
+            assert.deepEqual(stripSauce(sauced), ANS_BODY('x'));
+            const text = Buffer.from('plain\r\n');
+            assert.deepEqual(stripSauce(text), text);
+        });
+
+        it('limits FILE_ID.DIZ to 10 lines of 45 columns', () => {
+            const diz = { name: 'FILE_ID.DIZ', maxLines: 10, maxCols: 45 };
+            const ok = Array(10).fill('x'.repeat(45));
+            assert.equal(validateText(normalizeText(lf(ok)), diz), 10);
+
+            throwsCode(
+                () => validateText(normalizeText(lf([...ok, 'eleven'])), diz),
+                'TOO_LONG',
+                /11 lines; the limit is 10/
+            );
+            throwsCode(
+                () => validateText(normalizeText(lf(['ok', 'y'.repeat(46)])), diz),
+                'TOO_WIDE',
+                /^FILE_ID\.DIZ line 2 is 46 columns; the limit is 45/
+            );
+            throwsCode(
+                () => validateText(normalizeText(lf(['\x1b[1mbold'])), diz),
+                'CONTROL_CHAR',
+                /line 1 column 1: an escape code/
+            );
+        });
+
+        it('checks the width after the tokens are filled in', () => {
+            //  45 columns as written, 46 once @VERSION@ is 0.7.0-rc.1
+            const line = `${'x'.repeat(36)}@VERSION@`;
+            throwsCode(
+                () =>
+                    renderTemplate(
+                        lf([line]),
+                        { ...tokens, VERSION: '0.7.0-rc.1' },
+                        {
+                            name: 'FILE_ID.DIZ',
+                            maxLines: 10,
+                            maxCols: 45,
+                        }
+                    ),
+                'TOO_WIDE'
+            );
+        });
+
+        it('limits ENIGMA.NFO to 80 columns and the ZIP comment to 22 lines of 79', () => {
+            const nfo = { name: 'ENIGMA.NFO', maxCols: 80 };
+            validateText(normalizeText(lf(['n'.repeat(80)])), nfo);
+            throwsCode(
+                () => validateText(normalizeText(lf(['n'.repeat(81)])), nfo),
+                'TOO_WIDE'
+            );
+
+            const cmt = { name: 'ZIPCMT.TXT', ...RetroPack.ZIP_COMMENT.template };
+            validateText(normalizeText(lf(Array(22).fill('c'.repeat(79)))), cmt);
+            throwsCode(
+                () => validateText(normalizeText(lf(['c'.repeat(80)])), cmt),
+                'TOO_WIDE'
+            );
+            throwsCode(
+                () => validateText(normalizeText(lf(Array(23).fill('c'))), cmt),
+                'TOO_LONG'
+            );
+        });
+
+        //  ENIGMA.DOC comes with #1242; it is not needed to check the rest
+        it('the files in retro-release/ pass, with the longest values the tokens can take', () => {
+            const longest = {
+                VERSION: '0.99.99-rc.9',
+                DATE: '2099-12-31',
+                NODE: '22.12+',
+                PACK: 'E9999RC9.ZIP',
+            };
+            [...RetroPack.PACK_FILES, RetroPack.ZIP_COMMENT]
+                .filter(f => f.template)
+                .forEach(({ name, template }) => {
+                    const src = fs.readFileSync(paths.join(REAL_SRC, name));
+                    renderTemplate(src, longest, { name, ...template });
+                });
+
+            ['FILE_ID.ANS', 'XIBALBA.ANS'].forEach(name => {
+                const path = paths.join(REAL_SRC, name);
+                if (fs.existsSync(path)) {
+                    const data = fs.readFileSync(path);
+                    assert.equal(
+                        data.toString('latin1', data.length - 128, data.length - 121),
+                        'SAUCE00',
+                        `${name} has a SAUCE record`
+                    );
+                }
+            });
+            assert.ok(!fs.existsSync(paths.join(REAL_SRC, 'README.md')));
+        });
+    });
+
+    describe('building', () => {
+        let dir;
+        let repo;
+        let src;
+
+        before(function () {
+            if (!haveCmd('git') || !haveCmd('tar')) {
+                return this.skip();
+            }
+            dir = fs.realpathSync(fs.mkdtempSync(paths.join(os.tmpdir(), 'enig-retro-')));
+            repo = paths.join(dir, 'repo');
+            src = paths.join(dir, 'src');
+            fs.mkdirSync(repo);
+            makeRepo(repo);
+            makeSrc(src);
+        });
+
+        after(() => {
+            if (dir) {
+                fs.rmSync(dir, { recursive: true, force: true });
+            }
+        });
+
+        const build = (opts = {}) =>
+            buildPack({
+                repo,
+                srcDir: src,
+                outDir: paths.join(dir, opts.out || 'out'),
+                sourceDateEpoch: '',
+                ...opts,
+            });
+
+        it('puts the description files first, then the source tree under ENIGMA/', async () => {
+            const result = await build();
+            assert.equal(result.name, 'ENIG0700.ZIP');
+            assert.equal(result.path, paths.join(dir, 'out', 'ENIG0700.ZIP'));
+
+            const { entries } = readZip(fs.readFileSync(result.path));
+            assert.deepEqual(
+                entries.map(e => e.name),
+                [
+                    'FILE_ID.DIZ',
+                    'ENIGMA.NFO',
+                    'ENIGMA.DOC',
+                    'ENIGMA/.gitattributes',
+                    'ENIGMA/README.md',
+                    'ENIGMA/core/',
+                    'ENIGMA/core/a.js',
+                    'ENIGMA/docs/',
+                    'ENIGMA/docs/README.md',
+                    'ENIGMA/main.js',
+                    'ENIGMA/misc/',
+                    'ENIGMA/misc/install.sh',
+                    'ENIGMA/package.json',
+                ]
+            );
+        });
+
+        it('leaves out ENIGMA.WPD, retro-release/ and export-ignored files', async () => {
+            const { entries } = readZip(fs.readFileSync((await build()).path));
+            const names = entries.map(e => e.name);
+            assert.ok(!names.some(n => /WPD$/i.test(n)), names.join(' '));
+            assert.ok(!names.some(n => n.includes('retro-release')), names.join(' '));
+            assert.ok(!names.includes('ENIGMA/dev_only.txt'));
+        });
+
+        it('keeps the executable bit', async () => {
+            const { entries } = readZip(fs.readFileSync((await build()).path));
+            const mode = name => entries.find(e => e.name === name).mode;
+            assert.equal(mode('ENIGMA/main.js'), 0o100755);
+            assert.equal(mode('ENIGMA/misc/install.sh'), 0o100755);
+            assert.equal(mode('ENIGMA/core/a.js'), 0o100644);
+            assert.equal(mode('ENIGMA/core/'), 0o40755);
+        });
+
+        it('stamps every entry with the commit date (UTC), as a DOS timestamp only', async () => {
+            const { entries } = readZip(fs.readFileSync((await build()).path));
+            entries.forEach(e => {
+                assert.deepEqual(
+                    e.stamp,
+                    { year: 2026, month: 12, day: 1, hour: 21, minute: 15, second: 42 },
+                    e.name
+                );
+                assert.equal(e.extraLen, 0, `${e.name}: no extended timestamp`);
+                assert.equal(e.localExtra, 0, `${e.name}: no extended timestamp`);
+            });
+        });
+
+        it('takes SOURCE_DATE_EPOCH over the commit date', async () => {
+            const epoch = String(Date.parse('2027-01-02T03:04:06Z') / 1000);
+            const result = await build({ out: 'sde', sourceDateEpoch: epoch });
+            assert.equal(result.date, '2027-01-02');
+            const { entries } = readZip(fs.readFileSync(result.path));
+            assert.deepEqual(entries[0].stamp, {
+                year: 2027,
+                month: 1,
+                day: 2,
+                hour: 3,
+                minute: 4,
+                second: 6,
+            });
+            assert.match(entries[0].data.toString('latin1'), /released 2027-01-02/);
+        });
+
+        it('writes the templates as CP437 with CR LF and the tokens filled in', async () => {
+            const { entries, comment } = readZip(fs.readFileSync((await build()).path));
+            const data = name => entries.find(e => e.name === name).data;
+
+            const diz = data('FILE_ID.DIZ');
+            assert.deepEqual(
+                diz,
+                cp437(
+                    [
+                        'ENiGMA½ v0.7.0 (ENIG0700.ZIP)',
+                        'BBS software for telnet/SSH/web',
+                        'Node.js 22+, released 2026-12-01',
+                        'Passed through Xibalba!',
+                    ]
+                        .map(l => `${l}\r\n`)
+                        .join('')
+                )
+            );
+            assert.ok(diz.includes(0xab), 'CP437 one-half');
+
+            assert.deepEqual(
+                data('ENIGMA.NFO'),
+                cp437('   ENiGMA½ 0.7.0  ── the NFO ──\r\n\r\n   Pack: ENIG0700.ZIP\r\n')
+            );
+            assert.equal(
+                comment.toString('latin1'),
+                '  Call Xibalba BBS!\r\n  ENIG0700.ZIP / 2026-12-01\r\n'
+            );
+
+            //  copied byte for byte
+            assert.deepEqual(
+                data('ENIGMA.DOC'),
+                fs.readFileSync(paths.join(src, 'ENIGMA.DOC'))
+            );
+            //  the source tree is git's, not normalized
+            assert.equal(data('ENIGMA/README.md').toString(), 'The repository README\n');
+        });
+
+        it('builds the same bytes twice, whatever the time zone', async () => {
+            const savedTz = process.env.TZ;
+            try {
+                process.env.TZ = 'UTC';
+                const a = fs.readFileSync((await build({ out: 'a' })).path);
+                process.env.TZ = 'Pacific/Kiritimati';
+                const b = fs.readFileSync((await build({ out: 'b' })).path);
+                assert.ok(a.equals(b), 'identical packs');
+            } finally {
+                if (undefined === savedTz) {
+                    delete process.env.TZ;
+                } else {
+                    process.env.TZ = savedTz;
+                }
+            }
+        });
+
+        it('adds FILE_ID.ANS first and XIBALBA.ANS after ENIGMA.DOC, untouched', async () => {
+            const ansSrc = paths.join(dir, 'src-ans');
+            makeSrc(ansSrc, { ans: true });
+            const result = await build({ srcDir: ansSrc, out: 'ans' });
+            const { entries } = readZip(fs.readFileSync(result.path));
+            assert.deepEqual(
+                entries.slice(0, 6).map(e => e.name),
+                [
+                    'FILE_ID.ANS',
+                    'FILE_ID.DIZ',
+                    'ENIGMA.NFO',
+                    'ENIGMA.DOC',
+                    'XIBALBA.ANS',
+                    'ENIGMA/.gitattributes',
+                ]
+            );
+            assert.deepEqual(entries[0].data, ansWithSauce('ANSI DIZ'));
+            assert.deepEqual(entries[4].data, ansWithSauce('board ad'));
+        });
+
+        it('names a release candidate pack', async () => {
+            const result = await build({ out: 'rc', version: '0.7.0-rc.2' });
+            assert.equal(result.name, 'E0700RC2.ZIP');
+            assert.ok(result.warnings.some(w => /preview/.test(w)));
+        });
+
+        it('fails when a required file is missing or the DIZ is too big', async () => {
+            const bad = paths.join(dir, 'src-bad');
+            makeSrc(bad, { diz: Array(11).fill('line') });
+            await assert.rejects(build({ srcDir: bad, out: 'bad' }), {
+                code: 'TOO_LONG',
+            });
+
+            fs.writeFileSync(paths.join(bad, 'FILE_ID.DIZ'), 'ok\n');
+            fs.rmSync(paths.join(bad, 'ENIGMA.DOC'));
+            await assert.rejects(build({ srcDir: bad, out: 'bad' }), {
+                code: 'MISSING',
+                message: /ENIGMA\.DOC is missing/,
+            });
+        });
+
+        it('runs from the command line, and fails clearly on a version it cannot name', () => {
+            const out = paths.join(dir, 'cli');
+            const env = { ...process.env, SOURCE_DATE_EPOCH: '' };
+            delete env.GITHUB_ACTIONS;
+            const ok = spawnSync(
+                process.execPath,
+                [SCRIPT, '--repo', repo, '--src', src, '--out', out],
+                { encoding: 'utf8', env }
+            );
+            assert.equal(ok.status, 0, ok.stderr);
+            assert.deepEqual(ok.stdout.trim().split('\n'), [
+                'ENIG0700.ZIP',
+                paths.join(out, 'ENIG0700.ZIP'),
+            ]);
+
+            const bad = spawnSync(
+                process.execPath,
+                [
+                    SCRIPT,
+                    '--repo',
+                    repo,
+                    '--src',
+                    src,
+                    '--out',
+                    out,
+                    '--version',
+                    '1.0.0',
+                ],
+                { encoding: 'utf8', env }
+            );
+            assert.equal(bad.status, 1);
+            assert.match(bad.stderr, /^error: version 1\.0\.0: .*major version 0/);
+        });
+
+        describe("ENiGMA's upload scan", () => {
+            let FileArea;
+            let previousConfig;
+            let previousLog;
+            let previousFileDb;
+            const savedModules = {};
+            const FRESH = ['../core/file_base_area.js', '../core/archive_util.js'];
+
+            before(function (done) {
+                if (!haveCmd('unzip')) {
+                    return this.skip();
+                }
+                previousConfig = configModule._pushTestConfig(configDefault());
+
+                previousFileDb = dbModule.dbs.file;
+                const db = new Database(':memory:');
+                db.exec(
+                    'CREATE TABLE file (file_id INTEGER PRIMARY KEY, area_tag, file_sha256);'
+                );
+                dbModule.dbs.file = db;
+
+                previousLog = loggerModule.log;
+                const noop = () => {};
+                const log = {
+                    warn: noop,
+                    info: noop,
+                    trace: noop,
+                    error: noop,
+                    debug: noop,
+                    fatal: noop,
+                    child: () => log,
+                };
+                loggerModule.log = log;
+
+                FRESH.forEach(m => {
+                    const key = require.resolve(m);
+                    savedModules[key] = require.cache[key];
+                    delete require.cache[key];
+                });
+                FileArea = require('../core/file_base_area.js');
+                require('../core/archive_util.js').getInstance(false);
+                require('../core/mime_util.js').startup(done);
+            });
+
+            after(() => {
+                if (!previousConfig) {
+                    return;
+                }
+                Object.entries(savedModules).forEach(([key, mod]) => {
+                    if (mod) {
+                        require.cache[key] = mod;
+                    } else {
+                        delete require.cache[key];
+                    }
+                });
+                loggerModule.log = previousLog;
+                dbModule.dbs.file.close();
+                dbModule.dbs.file = previousFileDb;
+                configModule._popTestConfig(previousConfig);
+            });
+
+            const scan = path =>
+                new Promise((resolve, reject) => {
+                    FileArea.scanFile(path, { areaTag: 'test' }, (err, fileEntry) =>
+                        err ? reject(err) : resolve(fileEntry)
+                    );
+                });
+
+            it('takes FILE_ID.DIZ as the description and ENIGMA.NFO as the long one', async () => {
+                const result = await build({ out: 'scan' });
+                const { entries } = readZip(fs.readFileSync(result.path));
+                const text = name =>
+                    iconv.decode(entries.find(e => e.name === name).data, 'cp437');
+
+                const fileEntry = await scan(result.path);
+                assert.equal(fileEntry.meta.archive_type, 'application/zip');
+                assert.equal(fileEntry.descSrc, 'descFile');
+                assert.equal(fileEntry.desc, text('FILE_ID.DIZ'));
+                assert.match(fileEntry.desc, /^ENiGMA½ v0\.7\.0 \(ENIG0700\.ZIP\)/);
+                assert.equal(fileEntry.descLongSrc, 'descFile');
+                assert.equal(fileEntry.descLong, text('ENIGMA.NFO'));
+            });
+
+            it('takes FILE_ID.ANS over FILE_ID.DIZ when there is one', async () => {
+                const ansSrc = paths.join(dir, 'src-ans-scan');
+                makeSrc(ansSrc, { ans: true });
+                const result = await build({ srcDir: ansSrc, out: 'scan-ans' });
+
+                const fileEntry = await scan(result.path);
+                //  The scan keeps the SAUCE record in the text today (its
+                //  sliceAtSauceMarker() compares a decoded character with a
+                //  number), so only the start is checked: the ANSI DIZ won.
+                assert.ok(
+                    fileEntry.desc.startsWith(
+                        iconv.decode(ANS_BODY('ANSI DIZ'), 'cp437')
+                    ),
+                    fileEntry.desc
+                );
+                assert.ok(fileEntry.meta.desc_sauce, 'SAUCE kept');
+                assert.match(fileEntry.descLong, /the NFO/);
+            });
+        });
+    });
+});

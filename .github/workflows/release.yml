@@ -1,6 +1,7 @@
 #  A pushed release tag (vX.Y.Z, or vX.Y.Z-rc.N) becomes a DRAFT GitHub release:
-#  source archives, SHA256SUMS, build provenance and notes from WHATSNEW.md. A
-#  maintainer checks it and publishes it by hand. RELEASING.md is the runbook.
+#  source archives, the retro scene pack, SHA256SUMS, build provenance and notes
+#  from WHATSNEW.md. A maintainer checks it and publishes it by hand.
+#  RELEASING.md is the runbook.
 #
 #  Three jobs, so that no write permission is held while code from the
 #  repository or its dependencies runs:
@@ -8,11 +9,13 @@
 #             notes (.github/scripts/release-notes.js; fails when WHATSNEW.md
 #             has no section for the version), runs lint, prettier and the
 #             tests from a clean `npm ci` (no cache restored: a cache a pull
-#             request wrote never reaches a release), and `git archive`s the
-#             commit. Uploads the artifact "release": the two archives,
-#             SHA256SUMS and notes.md.
+#             request wrote never reaches a release), `git archive`s the
+#             commit, and builds the retro scene pack from it and
+#             retro-release/ (.github/scripts/retro-pack.js: ENIG0700.ZIP for
+#             0.7.0). Uploads the artifact "release": the two archives, the
+#             retro pack, SHA256SUMS and notes.md.
 #    attest   id-token + attestations: write. Signs build provenance for the
-#             archives (`gh attestation verify`).
+#             archives and the retro pack (`gh attestation verify`).
 #    publish  contents: write. Creates the draft release from the artifact.
 #  attest and publish check out nothing and run no repository code.
 #
@@ -58,6 +61,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      retro_pack: ${{ steps.retro.outputs.pack }}
     env:
       #  For a dry run, what to build. Passed through the environment rather
       #  than written into the scripts below.
@@ -191,8 +195,46 @@ jobs:
             echo '</details>'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      #  Four files at the artifact's root (their common parent, release/, is
-      #  dropped).
+      - name: Retro scene pack
+        id: retro
+        #  The 8.3-named ZIP for BBSes, from the same commit as the archives:
+        #  FILE_ID.DIZ, ENIGMA.NFO, ENIGMA.DOC and the ZIP comment from
+        #  retro-release/, then the source tree under ENIGMA/. Its name comes
+        #  from the version, and the naming scheme has no name for anything
+        #  but X.Y.Z or X.Y.Z-rc.N, so a dry run of another version skips it.
+        #  Dated from the commit, so a rebuild gives the same bytes.
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::warning::$VERSION is not a release version: no retro scene pack in this dry run."
+            exit 0
+          fi
+
+          out=$(node .github/scripts/retro-pack.js --out release --ref HEAD)
+          pack=$(head -n 1 <<< "$out")
+          if ! [[ "$pack" =~ ^[A-Z0-9]{8}\.ZIP$ ]] || [ ! -f "release/$pack" ]; then
+            echo "::error::the retro pack builder named no pack: $out"
+            exit 1
+          fi
+          echo "pack=$pack" >> "$GITHUB_OUTPUT"
+
+          cd release
+          sha256sum "$pack" >> SHA256SUMS
+
+          {
+            echo "### Retro scene pack"
+            echo
+            echo '```'
+            ls -l "$pack"
+            grep -F " $pack" SHA256SUMS
+            echo
+            #  sed reads it all: head would leave unzip a broken pipe (pipefail)
+            unzip -Z1 "$pack" | sed -n '1,6p'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      #  Five files at the artifact's root (their common parent, release/, is
+      #  dropped). The retro pack is the only upper-case .ZIP; a dry run of a
+      #  version it has no name for has none.
       - name: Upload the release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -200,6 +242,7 @@ jobs:
           path: |
             release/enigma-bbs-${{ env.VERSION }}.tar.gz
             release/enigma-bbs-${{ env.VERSION }}.zip
+            release/*.ZIP
             release/SHA256SUMS
             release/notes.md
           if-no-files-found: error
@@ -234,6 +277,7 @@ jobs:
           subject-path: |
             release/enigma-bbs-${{ env.VERSION }}.tar.gz
             release/enigma-bbs-${{ env.VERSION }}.zip
+            release/*.ZIP
 
   publish:
     needs: [build, attest]
@@ -247,6 +291,7 @@ jobs:
       VERSION: ${{ needs.build.outputs.version }}
       TAG: ${{ needs.build.outputs.tag }}
       PRERELEASE: ${{ needs.build.outputs.prerelease }}
+      RETRO_PACK: ${{ needs.build.outputs.retro_pack }}
     steps:
       - name: Download the release files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -266,6 +311,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          #  A tag is always a release version, so build always made one.
+          if ! [[ "$RETRO_PACK" =~ ^[A-Z0-9]{8}\.ZIP$ ]]; then
+            echo "::error::no retro scene pack from the build job ('$RETRO_PACK')"
+            exit 1
+          fi
+
           args=(--draft --verify-tag --title "ENiGMA½ $VERSION" --notes-file release/notes.md)
           if [ "$PRERELEASE" = true ]; then
             args+=(--prerelease)
@@ -273,4 +324,5 @@ jobs:
           gh release create "$TAG" "${args[@]}" \
             "release/enigma-bbs-$VERSION.tar.gz" \
             "release/enigma-bbs-$VERSION.zip" \
+            "release/$RETRO_PACK" \
             release/SHA256SUMS

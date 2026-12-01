@@ -1,0 +1,43 @@
+
+            PLACEHOLDER NFO -- replace before the release is cut
+
+     ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+     ³                                                                    ³
+     ³                     ENiGMA« logo art goes here                     ³
+     ³                (header area: up to 78 columns wide)                ³
+     ³                                                                    ³
+     ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+
+                     E N i G M A «   B B S   S O F T W A R E
+
+        Release ......... ENiGMA« @VERSION@
+        Archive ......... @PACK@
+        Date ............ @DATE@
+        Requires ........ Node.js @NODE@
+
+  ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ
+   ABOUT
+  ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ
+
+   ENiGMA« is modern BBS software with a nostalgic flair: telnet, SSH and
+   WebSocket logins, message and file bases, FidoNet-style networks with a
+   native BinkP mailer, doors (DOS and Amiga emulation built in), ANSI art
+   with SAUCE and fonts, and a remote Waiting For Caller screen.
+
+   It runs anywhere a modern Node.js does: Linux, the BSDs, macOS and
+   Windows, or in Docker.
+
+  ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ
+   GETTING STARTED
+  ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ
+
+   ENIGMA.DOC ...... the Quick Start Manual, in this archive. Read it first.
+   ENIGMA\ ......... the full source tree of this release.
+   Docs ............ https://enigma-bbs.github.io/
+   Source .......... https://github.com/NuSkooler/enigma-bbs
+
+  ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ
+
+      Call Xibalba, the ENiGMA« WHQ: telnet xibalba.vip:44510
+                                      ssh    xibalba.vip:44511
+
