@@ -23,6 +23,15 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) ||
 zip="$here/ENIGMA.ZIP"
 [ -f "$zip" ] || fail "ENIGMA.ZIP is not next to this script, in $here"
 
+if command -v unzip > /dev/null 2>&1; then
+    tool=unzip
+elif command -v bsdtar > /dev/null 2>&1; then
+    tool=bsdtar
+else
+    fail "unzip (or bsdtar) is needed to unpack ENIGMA.ZIP. Install unzip" \
+        "(apt install unzip, dnf install unzip, brew install unzip) and run this again."
+fi
+
 dest=${1:-.}
 if [ ! -d "$dest" ]; then
     mkdir -p -- "$dest" || fail "cannot create $dest"
@@ -35,14 +44,11 @@ if [ -e "$target" ] || [ -L "$target" ]; then
         "or give another directory: sh EXTRACT.SH DIR"
 fi
 
-if command -v unzip > /dev/null 2>&1; then
+if [ "$tool" = unzip ]; then
     #  Info-ZIP unzip restores the executable bits (oputil.js, main.js)
     unzip -q -n "$zip" -d "$dest" || fail "unzip could not unpack $zip"
-elif command -v bsdtar > /dev/null 2>&1; then
-    bsdtar -xf "$zip" -C "$dest" || fail "bsdtar could not unpack $zip"
 else
-    fail "unzip (or bsdtar) is needed to unpack ENIGMA.ZIP. Install unzip" \
-        "(apt install unzip, dnf install unzip, brew install unzip) and run this again."
+    bsdtar -xf "$zip" -C "$dest" || fail "bsdtar could not unpack $zip"
 fi
 
 [ -f "$target/main.js" ] || fail "unpacking $zip did not make $target"

@@ -14,6 +14,16 @@ set "TOP=enigma-bbs-@VERSION@"
 set "ZIP=%~dp0ENIGMA.ZIP"
 if not exist "%ZIP%" goto nozip
 
+rem  tar.exe (bsdtar) comes with Windows 10 1803 and later; the full path
+rem  passes over another tar (Git's, say) that cannot read a ZIP.
+set "TOOL="
+if exist "%SystemRoot%\System32\tar.exe" set "TOOL=tar"
+if defined TOOL goto havetool
+where powershell >nul 2>nul
+if not errorlevel 1 set "TOOL=ps"
+if not defined TOOL goto notool
+:havetool
+
 set "DEST=%~1"
 if "%DEST%"=="" set "DEST=."
 if not exist "%DEST%\" mkdir "%DEST%"
@@ -23,12 +33,7 @@ for %%I in ("%DEST%") do set "DEST=%%~fI"
 set "TARGET=%DEST%\%TOP%"
 if exist "%TARGET%" goto exists
 
-rem  tar.exe (bsdtar) comes with Windows 10 1803 and later; the full path
-rem  passes over another tar (Git's, say) that cannot read a ZIP.
-if exist "%SystemRoot%\System32\tar.exe" goto usetar
-where powershell >nul 2>nul
-if not errorlevel 1 goto useps
-goto notool
+if "%TOOL%"=="ps" goto useps
 
 :usetar
 "%SystemRoot%\System32\tar.exe" -xf "%ZIP%" -C "%DEST%"

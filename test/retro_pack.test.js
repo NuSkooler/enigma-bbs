@@ -767,6 +767,31 @@ describe('Retro scene pack', function () {
                 );
             });
 
+            it('fails before creating DIR when there is no unzip or bsdtar', function () {
+                //  only what the script needs before it looks for an unpacker
+                //  (pwd and command are built in)
+                const bin = paths.join(work, 'bin');
+                fs.mkdirSync(bin);
+                for (const cmd of ['dirname', 'mkdir', 'cat']) {
+                    const found = spawnSync('sh', ['-c', `command -v ${cmd}`], {
+                        encoding: 'utf8',
+                    }).stdout.trim();
+                    if (!found.startsWith('/')) {
+                        return this.skip();
+                    }
+                    fs.symlinkSync(found, paths.join(bin, cmd));
+                }
+                const target = paths.join(work, 'no-tool');
+                const res = spawnSync(
+                    '/bin/sh',
+                    [paths.join(unpacked, 'EXTRACT.SH'), target],
+                    { cwd: work, encoding: 'utf8', env: { PATH: bin } }
+                );
+                assert.notEqual(res.status, 0);
+                assert.match(res.stderr, /unzip \(or bsdtar\) is needed/);
+                assert.ok(!fs.existsSync(target), 'DIR not created');
+            });
+
             it('fails when ENIGMA.ZIP is not next to it', () => {
                 const lonely = paths.join(work, 'lonely');
                 fs.mkdirSync(lonely);
