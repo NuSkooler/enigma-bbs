@@ -36,8 +36,13 @@ if exist "%TARGET%" goto exists
 if "%TOOL%"=="ps" goto useps
 
 :usetar
-"%SystemRoot%\System32\tar.exe" -xf "%ZIP%" -C "%DEST%"
-if errorlevel 1 goto failed
+rem  From inside DEST, not with -C: a DEST ending in a backslash (D:\)
+rem  would turn -C "D:\" into an escaped quote.
+pushd "%DEST%"
+"%SystemRoot%\System32\tar.exe" -xf "%ZIP%"
+set "RC=%ERRORLEVEL%"
+popd
+if not "%RC%"=="0" goto failed
 goto done
 
 :useps

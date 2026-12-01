@@ -348,7 +348,9 @@ function packFiles(srcDir, tokens, { release = false } = {}) {
     const read = name => {
         const path = paths.join(srcDir, name);
         const data = fs.existsSync(path) ? fs.readFileSync(path) : null;
-        if (data && data.includes(PLACEHOLDER)) {
+        //  ENIGMA.DOC is the real manual from the start; only the stand-ins
+        //  are checked
+        if (data && 'ENIGMA.DOC' !== name && data.includes(PLACEHOLDER)) {
             placeholders.push(name);
         }
         return data;

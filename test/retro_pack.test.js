@@ -844,33 +844,39 @@ describe('Retro scene pack', function () {
             );
         });
 
-        it('the stand-ins in retro-release/ are caught as placeholders', () => {
+        it('the guard names exactly the files in retro-release/ that still say PLACEHOLDER', () => {
+            //  Whatever state retro-release/ is in: stand-ins now, the real
+            //  art later (then a release builds)
             const real = paths.join(dir, 'src-real');
-            fs.cpSync(REAL_SRC, real, {
-                recursive: true,
-            });
-            fs.writeFileSync(paths.join(real, 'ENIGMA.DOC'), 'manual\r\n');
+            fs.cpSync(REAL_SRC, real, { recursive: true });
+            fs.writeFileSync(paths.join(real, 'ENIGMA.DOC'), 'manual PLACEHOLDER\r\n');
             const tokens = {
                 VERSION: '0.7.0',
                 DATE: '2026-12-01',
                 NODE: '22+',
                 PACK: 'ENIG0700.ZIP',
             };
+            const marked = fs
+                .readdirSync(real)
+                .filter(n => 'ENIGMA.DOC' !== n && 'ENIGMA.WPD' !== n)
+                .filter(n => fs.readFileSync(paths.join(real, n)).includes('PLACEHOLDER'))
+                .filter(n =>
+                    [...RetroPack.PACK_FILES.map(f => f.name), 'ZIPCMT.TXT'].includes(n)
+                );
+            if (0 === marked.length) {
+                assert.doesNotThrow(() => packFiles(real, tokens, { release: true }));
+                return;
+            }
             assert.throws(
                 () => packFiles(real, tokens, { release: true }),
                 err => {
                     assert.equal(err.code, 'PLACEHOLDER');
-                    for (const name of [
-                        'FILE_ID.ANS',
-                        'FILE_ID.DIZ',
-                        'ENIGMA.NFO',
-                        'XIBALBA.ANS',
-                    ]) {
-                        assert.ok(
-                            err.message.includes(name),
-                            `${name} in: ${err.message}`
+                    const named =
+                        /^still a placeholder: ([^.]+(?:\.[A-Z]+)?(?:, [^,.]+\.[A-Z]+)*)\./.exec(
+                            err.message
                         );
-                    }
+                    assert.ok(named, err.message);
+                    assert.deepEqual(named[1].split(', ').sort(), marked.sort());
                     return true;
                 }
             );

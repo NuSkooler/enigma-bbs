@@ -38,6 +38,8 @@ if [ ! -d "$dest" ]; then
 fi
 dest=$(CDPATH='' cd -- "$dest" && pwd) || fail "cannot change to $dest"
 
+[ -w "$dest" ] || fail "cannot write to $dest"
+
 target="$dest/$TOP"
 if [ -e "$target" ] || [ -L "$target" ]; then
     fail "$target already exists. Move it out of the way," \
