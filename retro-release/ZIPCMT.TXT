@@ -1,13 +1,11 @@
 
-  ษออออออออออออออออออออออออออออออออออออออออออออออออออออออออป
-  บ    PLACEHOLDER ZIP COMMENT -- replace before release   บ
-  ศออออออออออออออออออออออออออออออออออออออออออออออออออออออออผ
+         ___,-----,_________,-----,____,-----,  ,---,__,----,_____,-----,jp!
+  /\/\  /   |    /\___/\_____    /\_____    /__/    ____    /\_____    / /\/\
+//\/\/ /___   __/_______/   '  _/__/   '   /_\     /   '  _/__/   '   /__\/\/\\
+\\/\/\ /    ,     /    /    |     /    ,     /    /    |     /    ,     //\/\//
+  \/\ /_____|    ___________     ______|    ___________     ______|    / \/\/
+            `---'           `---'      `---'           `---'      `---'
+        [[ XiBALBA // ENiGMA ซ WHQ! // TELNET://XiBALBA.vip:44510 ]]
 
+   [ PLACEHOLDER: the comment text goes here ]
    ENiGMAซ BBS @VERSION@ (@PACK@), released @DATE@
-
-   ๚๚ X I B A L B A ๚๚  the ENiGMAซ World HQ
-
-      telnet xibalba.vip:44510
-      ssh    xibalba.vip:44511
-      web    https://xibalba.vip
-
