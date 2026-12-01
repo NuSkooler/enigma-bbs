@@ -350,16 +350,14 @@ describe('Retro scene pack', function () {
             assert.deepEqual(stripSauce(text), text);
         });
 
-        it('limits FILE_ID.DIZ to 10 lines of 45 columns', () => {
-            const diz = { name: 'FILE_ID.DIZ', maxLines: 10, maxCols: 45 };
-            const ok = Array(10).fill('x'.repeat(45));
-            assert.equal(validateText(normalizeText(lf(ok)), diz), 10);
+        it('limits FILE_ID.DIZ to 45 columns, with no line limit', () => {
+            const diz = {
+                name: 'FILE_ID.DIZ',
+                ...RetroPack.PACK_FILES.find(f => 'FILE_ID.DIZ' === f.name).template,
+            };
+            const ok = Array(30).fill('x'.repeat(45));
+            assert.equal(validateText(normalizeText(lf(ok)), diz), 30);
 
-            throwsCode(
-                () => validateText(normalizeText(lf([...ok, 'eleven'])), diz),
-                'TOO_LONG',
-                /11 lines; the limit is 10/
-            );
             throwsCode(
                 () => validateText(normalizeText(lf(['ok', 'y'.repeat(46)])), diz),
                 'TOO_WIDE',
@@ -382,7 +380,6 @@ describe('Retro scene pack', function () {
                         { ...tokens, VERSION: '0.7.0-rc.1' },
                         {
                             name: 'FILE_ID.DIZ',
-                            maxLines: 10,
                             maxCols: 45,
                         }
                     ),
@@ -809,11 +806,11 @@ describe('Retro scene pack', function () {
             });
         });
 
-        it('fails when a required file is missing or the DIZ is too big', async () => {
+        it('fails when a required file is missing or the DIZ is too wide', async () => {
             const bad = paths.join(dir, 'src-bad');
-            makeSrc(bad, { diz: Array(11).fill('line') });
+            makeSrc(bad, { diz: ['y'.repeat(46)] });
             await assert.rejects(build({ srcDir: bad, out: 'bad' }), {
-                code: 'TOO_LONG',
+                code: 'TOO_WIDE',
             });
 
             fs.writeFileSync(paths.join(bad, 'FILE_ID.DIZ'), 'ok\n');

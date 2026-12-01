@@ -64,7 +64,7 @@ Each release also carries a ZIP for BBS file areas, in the tradition of the scen
 | Entry | From `retro-release/` | |
 | --- | --- | --- |
 | `FILE_ID.ANS` | `FILE_ID.ANS` | optional (none today); ANSI description with SAUCE, copied as it is |
-| `FILE_ID.DIZ` | `FILE_ID.DIZ` | required template; at most 10 lines of 45 columns, plain CP437 (no escape codes) |
+| `FILE_ID.DIZ` | `FILE_ID.DIZ` | required template; at most 45 columns (no line limit), plain CP437 (no escape codes) |
 | `ENIGMA.NFO` | `ENIGMA.NFO` | required template; at most 80 columns |
 | `ENIGMA.DOC` | `ENIGMA.DOC` | required; the Quick Start Manual, copied byte for byte |
 | `XIBALBA.ANS` | `XIBALBA.ANS` | optional; the board ad, with SAUCE, copied as it is |

@@ -14,7 +14,7 @@
 //  for 0.7.0, E0700RC1.ZIP for 0.7.0-rc.1. It holds, in this order:
 //
 //      FILE_ID.ANS   optional, copied as it is (SAUCE and all)
-//      FILE_ID.DIZ   template; 10 lines of 45 columns at most, plain CP437
+//      FILE_ID.DIZ   template; 45 columns at most (any number of lines), plain CP437
 //      ENIGMA.NFO    template; 80 columns at most
 //      ENIGMA.DOC    copied as it is
 //      XIBALBA.ANS   optional, copied as it is
@@ -68,7 +68,8 @@ const PACK_FILES = [
     { name: 'FILE_ID.ANS', optional: true },
     {
         name: 'FILE_ID.DIZ',
-        template: { maxLines: 10, maxCols: 45 },
+        //  45 columns; no line limit (the scene never kept to 10)
+        template: { maxCols: 45 },
     },
     { name: 'ENIGMA.NFO', template: { maxCols: 80 } },
     { name: 'ENIGMA.DOC' },
