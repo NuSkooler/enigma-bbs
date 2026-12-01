@@ -63,7 +63,7 @@ Each release also carries a ZIP for BBS file areas, in the tradition of the scen
 
 | Entry | From `retro-release/` | |
 | --- | --- | --- |
-| `FILE_ID.ANS` | `FILE_ID.ANS` | optional; ANSI description with SAUCE, copied as it is |
+| `FILE_ID.ANS` | `FILE_ID.ANS` | optional (none today); ANSI description with SAUCE, copied as it is |
 | `FILE_ID.DIZ` | `FILE_ID.DIZ` | required template; at most 10 lines of 45 columns, plain CP437 (no escape codes) |
 | `ENIGMA.NFO` | `ENIGMA.NFO` | required template; at most 80 columns |
 | `ENIGMA.DOC` | `ENIGMA.DOC` | required; the Quick Start Manual, copied byte for byte |
@@ -75,7 +75,7 @@ Each release also carries a ZIP for BBS file areas, in the tradition of the scen
 
 Nothing else in `retro-release/` goes in (`ENIGMA.WPD`, the manual's WordPerfect source, stays out). Every entry, in the pack and in `ENIGMA.ZIP`, has a DOS timestamp of the release: the commit's committer date in UTC, or `SOURCE_DATE_EPOCH` if set. The same commit always builds the same bytes on the same Node.js; another Node.js (zlib) build may compress some entries differently, with the same contents and dates.
 
-**Replacing the placeholders:** `FILE_ID.DIZ`, `ENIGMA.NFO`, `ZIPCMT.TXT`, `FILE_ID.ANS` and `XIBALBA.ANS` in `retro-release/` are placeholders marked PLACEHOLDER. A tag push will not build a pack while any file in it still says PLACEHOLDER (the builder's `--release`); a dry run and a local build only warn. Save the real ones as CP437, the way ANSI and ASCII art editors do. In the templates (these three and the EXTRACT scripts):
+**Placeholders:** a stand-in in `retro-release/` says PLACEHOLDER (today only `FILE_ID.DIZ`). A tag push will not build a pack while any file in it still says PLACEHOLDER (the builder's `--release`); a dry run and a local build only warn. Save the real ones as CP437, the way ANSI and ASCII art editors do. In the templates (`FILE_ID.DIZ`, `ENIGMA.NFO`, `ZIPCMT.TXT` and the EXTRACT scripts):
 
 - `@VERSION@` (`0.7.0`), `@DATE@` (`2026-12-01`, the release date in UTC as YYYY-MM-DD), `@NODE@` (`22+`, from `engines` in `package.json`) and `@PACK@` (`ENIG0700.ZIP`) are filled in. Any other `@NAME@` (capitals between two `@`) is an error. The limits are checked after they are filled in, so leave room: a release candidate's version is `0.7.0-rc.1`.
 - Line ends become CR LF (LF in `EXTRACT.SH`), spaces at the ends of lines and blank lines at the end are dropped, and a SAUCE record an editor added is dropped. Tabs and other control characters are errors.
