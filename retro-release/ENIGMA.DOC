@@ -245,10 +245,10 @@
      Before going further, a few things about this manual:
 
      1.   This is NOT the full ENiGMA« documentation! This manual is a quick
-          start guide and a bit of nostalgia. It is formatted for printing,
-          should you feel the urge. The full documentation is at
-          https://enigma-bbs.github.io/ and a Git checkout also carries it
-          under 'website/src/content/docs'.
+          start guide and a bit of nostalgia. It comes in the release's retro
+          pack, 'ENIG0700.ZIP'. It is formatted for printing, should you feel
+          the urge. The full documentation is at https://enigma-bbs.github.io/
+          and a Git checkout also carries it under 'website/src/content/docs'.
      2.   ENiGMA« runs on many systems. This manual assumes a *nix type setup
           such as Linux with Bash. Nearly everything here works elsewhere with
           small changes; Windows users should read the Windows installation
@@ -382,6 +382,9 @@
      þ    The install script installs releases, along with the Node.js version
           ENiGMA« requires. If GitHub cannot be reached, it never quietly
           installs master instead.
+     þ    Each release comes with a retro scene pack, 'ENIG0700.ZIP':
+          FILE_ID.DIZ, an NFO, this manual and the source in an inner
+          'ENIGMA.ZIP', with 'EXTRACT.SH' and 'EXTRACT.BAT' to unpack it.
      þ    Clearer versions. '--version' and the logs show exactly what you are
           running. Callers, NodeInfo and the REST API see only the release,
           such as 0.7.0, and the new %VR MCI code shows the Git commit on SysOp
@@ -398,9 +401,6 @@
           message upload, cleans up right away.
 
      The full list is in 'WHATSNEW.md'.
-
-
-
 
 
 
@@ -613,6 +613,24 @@
           You will need what a manual install needs: Node.js 22 or newer,
      Python and a compiler. Then carry on with Initial Configuration.
 
+          The retro pack, 'ENIG0700.ZIP', carries the same source in an inner
+     archive, old-school style:
+
+          $ unzip ENIG0700.ZIP
+          $ sh EXTRACT.SH
+          $ cd enigma-bbs-0.7.0
+          $ npm ci
+
+          'EXTRACT.SH' ('EXTRACT.BAT' on Windows) only unpacks 'ENIGMA.ZIP' and
+     prints the next steps; it runs nothing else. Give it a directory to unpack
+     somewhere else ('sh EXTRACT.SH /opt/bbs'). It never overwrites an existing
+     'enigma-bbs-0.7.0'. It needs unzip (or bsdtar); 'EXTRACT.BAT' uses
+     Windows' own tar or PowerShell. Or unpack 'ENIGMA.ZIP' by hand with any
+     unzip tool.
+
+          The same 'SHA256SUMS' check covers the pack: with 'ENIG0700.ZIP' in
+     the directory, it reports "ENIG0700.ZIP: OK".
+
           Releases are also attested: GitHub records that the archive was built
      by ENiGMA«'s own release workflow, from the release's tag. With the GitHub
      CLI installed, you can check that too:
@@ -627,24 +645,6 @@
      itself. To upgrade, unpack the new release beside the old one and move
      your 'config', 'db', 'mods', 'userdata', 'mail', 'file_base' and 'logs'
      directories, and any art of your own, across to it.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
                                          11
