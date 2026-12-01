@@ -1,4 +1,6 @@
 
+   This file passed through...
+
          ___,-----,_________,-----,____,-----,  ,---,__,----,_____,-----,jp!
   /\/\  /   |    /\___/\_____    /\_____    /__/    ____    /\_____    / /\/\
 //\/\/ /___   __/_______/   '  _/__/   '   /_\     /   '  _/__/   '   /__\/\/\\
@@ -7,5 +9,4 @@
             `---'           `---'      `---'           `---'      `---'
         [[ XiBALBA // ENiGMA « WHQ! // TELNET://XiBALBA.vip:44510 ]]
 
-   [ PLACEHOLDER: the comment text goes here ]
    ENiGMA« BBS @VERSION@ (@PACK@), released @DATE@
