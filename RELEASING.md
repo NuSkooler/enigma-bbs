@@ -71,7 +71,7 @@ Each release also carries a ZIP for BBS file areas, in the tradition of the scen
 | `ENIGMA/...` | | the source tree: what `git archive` makes of the commit (export-ignore respected), without `retro-release/` |
 | ZIP comment | `ZIPCMT.TXT` | required template; at most 22 lines of 79 columns |
 
-Nothing else in `retro-release/` goes in (`ENIGMA.WPD`, the manual's WordPerfect source, stays out). Every entry has a DOS timestamp of the release: the commit's committer date in UTC, or `SOURCE_DATE_EPOCH` if set. The same commit always builds the same bytes.
+Nothing else in `retro-release/` goes in (`ENIGMA.WPD`, the manual's WordPerfect source, stays out). Every entry has a DOS timestamp of the release: the commit's committer date in UTC, or `SOURCE_DATE_EPOCH` if set. The same commit always builds the same bytes on the same Node.js; another Node.js (zlib) build may compress some entries differently, with the same contents and dates.
 
 **Replacing the placeholders:** `FILE_ID.DIZ`, `ENIGMA.NFO`, `ZIPCMT.TXT`, `FILE_ID.ANS` and `XIBALBA.ANS` in `retro-release/` are placeholders marked PLACEHOLDER. Save the real ones as CP437, the way ANSI and ASCII art editors do. In the three templates:
 

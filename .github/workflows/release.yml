@@ -200,12 +200,14 @@ jobs:
         #  The 8.3-named ZIP for BBSes, from the same commit as the archives:
         #  FILE_ID.DIZ, ENIGMA.NFO, ENIGMA.DOC and the ZIP comment from
         #  retro-release/, then the source tree under ENIGMA/. Its name comes
-        #  from the version, and the naming scheme has no name for anything
-        #  but X.Y.Z or X.Y.Z-rc.N, so a dry run of another version skips it.
-        #  Dated from the commit, so a rebuild gives the same bytes.
+        #  from the version, and the naming scheme has a name only
+        #  for 0.X.Y up to 0.99.99 (rc up to 9), so a dry run of a version it has
+        #  no name for skips it; a tag push fails instead. Dated from the
+        #  commit, so a rebuild on the same Node.js gives the same bytes.
         run: |
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-            echo "::warning::$VERSION is not a release version: no retro scene pack in this dry run."
+          if [ "$GITHUB_EVENT_NAME" != push ] &&
+            ! node -e 'require("./.github/scripts/retro-pack.js").packName(process.argv[1])' "$VERSION" 2> /dev/null; then
+            echo "::warning::the retro pack has no name for $VERSION: no retro scene pack in this dry run."
             exit 0
           fi
 

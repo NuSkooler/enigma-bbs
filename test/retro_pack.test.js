@@ -288,6 +288,33 @@ describe('Retro scene pack', function () {
             );
         });
 
+        it('refuses a template saved as UTF-8, and takes CP437', () => {
+            const nfo = { name: 'ENIGMA.NFO', maxCols: 80 };
+            //  ENiGMA\u00bd in UTF-8 (C2 BD), then with a byte order mark
+            throwsCode(
+                () =>
+                    renderTemplate(Buffer.from('ENiGMA\u00bd\r\n', 'utf8'), tokens, nfo),
+                'NOT_CP437',
+                /^ENIGMA\.NFO looks like UTF-8; save it as CP437$/
+            );
+            throwsCode(
+                () => renderTemplate(Buffer.from('\ufeffplain\r\n', 'utf8'), tokens, nfo),
+                'NOT_CP437',
+                /byte order mark/
+            );
+            //  CP437: the same text and a box-drawing rule
+            const cp437 = Buffer.from([
+                ...Buffer.from('ENiGMA'),
+                0xab,
+                0x20,
+                0xc4,
+                0xc4,
+                0x0d,
+                0x0a,
+            ]);
+            assert.deepEqual(renderTemplate(cp437, tokens, nfo), cp437);
+        });
+
         it('drops a SAUCE record an art tool saved with a template', () => {
             const sauced = ansWithSauce('x');
             assert.deepEqual(stripSauce(sauced), ANS_BODY('x'));
@@ -582,6 +609,18 @@ describe('Retro scene pack', function () {
             await assert.rejects(build({ srcDir: bad, out: 'bad' }), {
                 code: 'MISSING',
                 message: /ENIGMA\.DOC is missing/,
+            });
+        });
+
+        it('reads the templates from retro-release/ in the repository when no source is given', async () => {
+            //  The fixture repository's retro-release/ has no ENIGMA.NFO
+            await assert.rejects(build({ srcDir: undefined, out: 'nosrc' }), err => {
+                assert.equal(err.code, 'MISSING');
+                assert.equal(
+                    err.message,
+                    `${paths.join(repo, 'retro-release', 'ENIGMA.NFO')} is missing`
+                );
+                return true;
             });
         });
 

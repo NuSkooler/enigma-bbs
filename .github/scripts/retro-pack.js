@@ -29,7 +29,8 @@
 //  (22+) and @PACK@ are replaced; any other @NAME@ is an error. Every entry
 //  carries a DOS timestamp of the release time, the commit's committer date
 //  (or SOURCE_DATE_EPOCH), in UTC, so the same commit always builds the same
-//  bytes.
+//  bytes on the same Node.js (zlib) build. Another zlib may compress some
+//  entries differently; the contents and dates stay the same.
 //
 //  --version is for previewing a pack locally from a commit whose package.json
 //  is not a release version. The workflow never passes it.
@@ -261,9 +262,35 @@ function validateText(buf, { name, maxLines, maxCols }) {
     return lines.length;
 }
 
+//  A template saved as UTF-8 instead of CP437 would count its widths wrong
+//  and show up garbled on a BBS. CP437 art is almost never valid UTF-8 (a
+//  box-drawing byte is not followed by continuation bytes), so a template
+//  with high bytes that decodes as UTF-8 is taken to be UTF-8.
+function checkNotUtf8(buf, name) {
+    const bom = buf.length >= 3 && 0xef === buf[0] && 0xbb === buf[1] && 0xbf === buf[2];
+    let utf8 = bom;
+    if (!utf8 && buf.some(b => b >= 0x80)) {
+        try {
+            new TextDecoder('utf-8', { fatal: true }).decode(buf);
+            utf8 = true;
+        } catch (e) {
+            utf8 = false;
+        }
+    }
+    if (utf8) {
+        throw new PackError(
+            `${name} looks like UTF-8${bom ? ' (it starts with a byte order mark)' : ''}; ` +
+                'save it as CP437',
+            'NOT_CP437'
+        );
+    }
+}
+
 //  A template's bytes as they go into the pack
 function renderTemplate(buf, tokens, { name, maxLines, maxCols }) {
-    const text = substituteTokens(normalizeText(stripSauce(buf)), tokens, name);
+    const body = stripSauce(buf);
+    checkNotUtf8(body, name);
+    const text = substituteTokens(normalizeText(body), tokens, name);
     validateText(text, { name, maxLines, maxCols });
     return text;
 }
@@ -416,7 +443,7 @@ function writeZip(entries, { comment, dosDate }) {
 async function buildPack({
     repo = '.',
     ref = 'HEAD',
-    srcDir = RETRO_DIR,
+    srcDir,
     outDir,
     version,
     sourceDateEpoch = process.env.SOURCE_DATE_EPOCH,
@@ -424,6 +451,7 @@ async function buildPack({
     if (!outDir) {
         throw new PackError('an output directory is required', 'USAGE');
     }
+    srcDir = srcDir || paths.join(repo, RETRO_DIR);
     const commit = git(repo, ['rev-parse', '--verify', `${ref}^{commit}`])
         .toString()
         .trim();
@@ -478,7 +506,8 @@ async function buildPack({
 }
 
 function parseArgs(argv) {
-    const args = { ref: 'HEAD', src: RETRO_DIR };
+    //  --src defaults to retro-release/ in --repo
+    const args = { ref: 'HEAD' };
     for (let i = 0; i < argv.length; ++i) {
         const m = /^--(out|ref|src|version|repo)$/.exec(argv[i]);
         if (!m || i + 1 >= argv.length) {
@@ -531,6 +560,7 @@ module.exports = {
     normalizeText,
     substituteTokens,
     validateText,
+    checkNotUtf8,
     renderTemplate,
     packFiles,
     sourceTreeEntries,
