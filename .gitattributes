@@ -58,3 +58,6 @@ test/fixtures/area_lists/** -text
 /DEV.md             export-ignore
 /CONTRIBUTING.md    export-ignore
 /RELEASING.md       export-ignore
+# The retro release pack (WordPerfect manual, FILE_ID.DIZ, NFO) is built
+# separately; the source archives stay as they are.
+/retro-release      export-ignore

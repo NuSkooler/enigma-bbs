@@ -38,7 +38,7 @@
                        Copyright (c) 2015-2026, Bryan D. Ashby
 
                                     Last updated
-                                  November 30, 2026
+                                  December 1, 2026
 
 
 
@@ -247,8 +247,8 @@
      1.   This is NOT the full ENiGMA« documentation! This manual is a quick
           start guide and a bit of nostalgia. It is formatted for printing,
           should you feel the urge. The full documentation is at
-          https://enigma-bbs.github.io/ and the same pages live under
-          'website/src/content/docs' in your ENiGMA« directory.
+          https://enigma-bbs.github.io/ and a Git checkout also carries it
+          under 'website/src/content/docs'.
      2.   ENiGMA« runs on many systems. This manual assumes a *nix type setup
           such as Linux with Bash. Nearly everything here works elsewhere with
           small changes; Windows users should read the Windows installation
@@ -392,12 +392,12 @@
      þ    The Docker image ships sexyz 3.7, built for amd64, arm64 and armv7.
      þ    BinkP fails clearly, with "Could not start the inbound server", when
           a port is taken, out of range or mistyped.
-     þ    No more delayed EchoMail packets.
+     þ    EchoMail to an uplink is no longer delayed when one packet fails to
+          queue.
      þ    Less left behind in temp: a canceled QWK or Blue Wave export, or
           message upload, cleans up right away.
 
      The full list is in 'WHATSNEW.md'.
-
 
 
 
@@ -485,9 +485,11 @@
 
      Run it straight from GitHub:
 
-          $ cd /where/you/want/it
           $ URL=https://raw.githubusercontent.com/NuSkooler/enigma-bbs
           $ curl -o- $URL/master/misc/install.sh | bash
+
+     It installs into ~/enigma-bbs; set ENIGMA_INSTALL_DIR to choose another
+     place.
 
      WARNING: Do not install or run ENiGMA« as root. Doing so is a security
      risk!
@@ -503,8 +505,6 @@
 
      TIP: Now is a good time to install the recommended programs the script
      lists at the end. You can do it at any time, however.
-
-
 
 
 
@@ -555,7 +555,8 @@
 
           After that, start it in the background the same way, using '-d' in
      place of '-it'. Everything worth keeping lives in those directories, so
-     the container can be replaced at any time.
+     the container can be replaced at any time. To use SSH under Docker, also
+     publish -p 8889:8889.
 
      Image tags:
 
@@ -563,7 +564,6 @@
           0.7        The latest patch release of 0.7
           0.7.0      Exactly 0.7.0, never changes
           edge       The master branch, newest and least tested
-
 
 
 
@@ -625,8 +625,8 @@
 
           An archive install has no Git, so it cannot fetch the next release by
      itself. To upgrade, unpack the new release beside the old one and move
-     your 'config', 'db', 'mods', 'file_base' and 'logs' directories, and any
-     art of your own, across to it.
+     your 'config', 'db', 'mods', 'userdata', 'mail', 'file_base' and 'logs'
+     directories, and any art of your own, across to it.
 
 
 
@@ -1275,7 +1275,7 @@
      To import files you already have, put them in 'file_base/dos' and scan the
      area:
 
-          $ ./oputil.js fb scan --quick --tags retro,dos retro_pc
+          $ ./oputil.js fb scan --tags retro,dos retro_pc
 
           Each file gets an entry, a description from any FILE_ID.DIZ inside
      it, and the #hashtags given with --tags. Reading inside archives takes the
@@ -1427,10 +1427,10 @@
      style. ENiGMA« themes take your menu layout and style it, and callers may
      choose between the themes you offer.
 
-          The default theme, Mystery Skulls by Luciano Ayres of Blocktronics,
-     is in 'art/themes/luciano_blocktronics'. To start a theme of your own,
-     copy that directory to a name of your own, such as 'art/themes/snazztown'.
-     Then edit its 'theme.hjson' and update the 'info' section at the top.
+          The default theme, Mystery Skull by Luciano Ayres of Blocktronics, is
+     in 'art/themes/luciano_blocktronics'. To start a theme of your own, copy
+     that directory to a name of your own, such as 'art/themes/snazztown'. Then
+     edit its 'theme.hjson' and update the 'info' section at the top.
 
      To make it the board's default, set it in 'config.hjson':
 
@@ -2040,28 +2040,28 @@
           UT User's theme name               TP Total messages
           UD User's theme ID                 PT Messages posted today
           UC User's call count               FT Uploads today
-          AS User's ActivityPub address      FB Uploaded today (amount)
-          ND Node number                     DD Downloads today
-          IP User's IP address               DB Downloaded today (amount)
-          ST Server (Telnet, SSH, ...)       MB System memory
-          FN Active file base filter         MF Free memory
-          DN Downloads (count)               LA Load average
-          DK Downloads (amount)              CL Load percentage
-          UP Uploads (count)                 UU System uptime
-          UK Uploads (amount)                LC Last caller
-          NR Upload/download ratio           LT Time of last caller
-          KR Upload/download bytes ratio     LD Date of last caller
-          MS Account creation date           TU Total users
-          PS Post count                      NT New users today
-          PC Post/call ratio                 NM New messages to the user
-          MD Current activity                NP New private mail
-          MA Message area name               NA New in current area
-          ML Message area description        NC New in current conference
-          MC Conference name                 NS New in new scan areas
-          CM Conference description          AT Messages in current area
-          SH Terminal height                 IA Available indicator
-          SW Terminal width                  IV Visible indicator
-          AC Achievements earned             PI Bytes in since startup
+          TO Total time on system            FB Uploaded today (amount)
+          AS User's ActivityPub address      DD Downloads today
+          ND Node number                     DB Downloaded today (amount)
+          IP User's IP address               MB System memory
+          ST Server (Telnet, SSH, ...)       MF Free memory
+          FN Active file base filter         LA Load average
+          DN Downloads (count)               CL Load percentage
+          DK Downloads (amount)              UU System uptime
+          UP Uploads (count)                 LC Last caller
+          UK Uploads (amount)                LT Time of last caller
+          NR Upload/download ratio           LD Date of last caller
+          KR Upload/download bytes ratio     TU Total users
+          MS Account creation date           NT New users today
+          PS Post count                      NM New messages to the user
+          PC Post/call ratio                 NP New private mail
+          MD Current activity                NA New in current area
+          MA Message area name               NC New in current conference
+          ML Message area description        NS New in new scan areas
+          MC Conference name                 AT Messages in current area
+          CM Conference description          IA Available indicator
+          SH Terminal height                 IV Visible indicator
+          SW Terminal width                  PI Bytes in since startup
 
                                          35
 
@@ -2069,7 +2069,8 @@
 
 
 
-          AP Achievement points              PE Bytes out since startup
+          AC Achievements earned             PE Bytes out since startup
+          AP Achievement points
 
           View codes place interactive elements in art. Each takes a number to
      tell it apart, such as '%VM1', and is set up in the menu or theme:
@@ -2082,7 +2083,6 @@
           VM Vertical menu (lightbar)        TV Table view
           HM Horizontal menu                 AV Animation
           FM Full menu
-
 
 
 
