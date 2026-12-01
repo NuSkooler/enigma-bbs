@@ -8,6 +8,7 @@
 //
 //      node .github/scripts/retro-pack.js --out release \
 //          [--repo .] [--ref HEAD] [--src <repo>/retro-release] [--version 0.7.0]
+//          [--release]
 //
 //  The pack is named for the version in package.json at --ref: ENIG0700.ZIP
 //  for 0.7.0, E0700RC1.ZIP for 0.7.0-rc.1. It holds, in this order:
@@ -40,6 +41,9 @@
 //
 //  --version is for previewing a pack locally from a commit whose package.json
 //  is not a release version. The workflow never passes it.
+//  --release is what the workflow passes for a tag push: a file in the pack
+//  that still says PLACEHOLDER is then an error rather than a warning, and
+//  --version is refused.
 //
 
 const fs = require('fs');
@@ -334,11 +338,20 @@ function hasSauce(buf) {
 
 //  The entries before ENIGMA.ZIP, and the ZIP comment, from |srcDir|.
 //  Returns { entries: [ { name, data, mode } ], comment, warnings }.
-function packFiles(srcDir, tokens) {
+//  The stand-ins in retro-release/ say PLACEHOLDER. A release (a tag push)
+//  refuses to ship one; a dry run or a preview only warns.
+const PLACEHOLDER = Buffer.from('PLACEHOLDER');
+
+function packFiles(srcDir, tokens, { release = false } = {}) {
     const warnings = [];
+    const placeholders = [];
     const read = name => {
         const path = paths.join(srcDir, name);
-        return fs.existsSync(path) ? fs.readFileSync(path) : null;
+        const data = fs.existsSync(path) ? fs.readFileSync(path) : null;
+        if (data && data.includes(PLACEHOLDER)) {
+            placeholders.push(name);
+        }
+        return data;
     };
 
     const entries = [];
@@ -377,6 +390,17 @@ function packFiles(srcDir, tokens) {
     });
     if (comment.includes(Buffer.from([0x50, 0x4b, 0x05, 0x06]))) {
         throw new PackError(`${ZIP_COMMENT.name} holds a ZIP end record signature`, 'BAD_COMMENT');
+    }
+
+    if (placeholders.length > 0) {
+        const msg = `still a placeholder: ${placeholders.join(', ')}`;
+        if (release) {
+            throw new PackError(
+                `${msg}. Replace it in ${srcDir} before releasing`,
+                'PLACEHOLDER'
+            );
+        }
+        warnings.push(msg);
     }
 
     return { entries, comment, warnings };
@@ -483,12 +507,16 @@ async function buildPack({
     srcDir,
     outDir,
     version,
+    release = false,
     sourceDateEpoch = process.env.SOURCE_DATE_EPOCH,
 }) {
     if (!outDir) {
         throw new PackError('an output directory is required', 'USAGE');
     }
     srcDir = srcDir || paths.join(repo, RETRO_DIR);
+    if (release && version) {
+        throw new PackError('--version is for previews; a release uses package.json', 'USAGE');
+    }
     const commit = git(repo, ['rev-parse', '--verify', `${ref}^{commit}`])
         .toString()
         .trim();
@@ -520,7 +548,7 @@ async function buildPack({
         PACK: name,
     };
 
-    const front = packFiles(srcDir, tokens);
+    const front = packFiles(srcDir, tokens, { release });
     warnings.push(...front.warnings);
 
     const source = sourceTreeEntries(repo, commit, sourcePrefix(version));
@@ -548,8 +576,13 @@ async function buildPack({
 
 function parseArgs(argv) {
     //  --src defaults to retro-release/ in --repo
-    const args = { ref: 'HEAD' };
+    const args = { ref: 'HEAD', release: false };
     for (let i = 0; i < argv.length; ++i) {
+        //  --release: a tag push; placeholders are refused
+        if ('--release' === argv[i]) {
+            args.release = true;
+            continue;
+        }
         const m = /^--(out|ref|src|version|repo)$/.exec(argv[i]);
         if (!m || i + 1 >= argv.length) {
             throw new PackError(`unexpected argument: ${argv[i]}`, 'USAGE');
@@ -575,6 +608,7 @@ async function main(argv) {
             srcDir: args.src,
             outDir: args.out,
             version: args.version,
+            release: args.release,
         });
         result.warnings.forEach(w => say('warning', w));
         console.error(

@@ -38,6 +38,7 @@ const {
     substituteTokens,
     validateText,
     renderTemplate,
+    packFiles,
     buildPack,
 } = RetroPack;
 
@@ -821,6 +822,58 @@ describe('Retro scene pack', function () {
                 code: 'MISSING',
                 message: /ENIGMA\.DOC is missing/,
             });
+        });
+
+        it('a release refuses a file still marked PLACEHOLDER; a preview warns', async () => {
+            const ph = paths.join(dir, 'src-placeholder');
+            makeSrc(ph);
+            //  the fixtures have none: a release builds
+            await build({ srcDir: ph, out: 'ph-ok', release: true });
+
+            fs.appendFileSync(paths.join(ph, 'ENIGMA.NFO'), 'PLACEHOLDER NFO\n');
+            await assert.rejects(build({ srcDir: ph, out: 'ph', release: true }), {
+                code: 'PLACEHOLDER',
+                message: /^still a placeholder: ENIGMA\.NFO\. Replace it in /,
+            });
+            const preview = await build({ srcDir: ph, out: 'ph' });
+            assert.ok(preview.warnings.includes('still a placeholder: ENIGMA.NFO'));
+
+            await assert.rejects(
+                build({ srcDir: src, out: 'ph', release: true, version: '0.7.1' }),
+                { code: 'USAGE', message: /--version is for previews/ }
+            );
+        });
+
+        it('the stand-ins in retro-release/ are caught as placeholders', () => {
+            const real = paths.join(dir, 'src-real');
+            fs.cpSync(REAL_SRC, real, {
+                recursive: true,
+            });
+            fs.writeFileSync(paths.join(real, 'ENIGMA.DOC'), 'manual\r\n');
+            const tokens = {
+                VERSION: '0.7.0',
+                DATE: '2026-12-01',
+                NODE: '22+',
+                PACK: 'ENIG0700.ZIP',
+            };
+            assert.throws(
+                () => packFiles(real, tokens, { release: true }),
+                err => {
+                    assert.equal(err.code, 'PLACEHOLDER');
+                    for (const name of [
+                        'FILE_ID.ANS',
+                        'FILE_ID.DIZ',
+                        'ENIGMA.NFO',
+                        'XIBALBA.ANS',
+                    ]) {
+                        assert.ok(
+                            err.message.includes(name),
+                            `${name} in: ${err.message}`
+                        );
+                    }
+                    return true;
+                }
+            );
         });
 
         it('reads the templates from retro-release/ in the repository when no source is given', async () => {

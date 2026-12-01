@@ -212,7 +212,12 @@ jobs:
             exit 0
           fi
 
-          out=$(node .github/scripts/retro-pack.js --out release --ref HEAD)
+          #  A tag push refuses the placeholders retro-release/ starts with
+          release=()
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            release=(--release)
+          fi
+          out=$(node .github/scripts/retro-pack.js --out release --ref HEAD "${release[@]}")
           pack=$(head -n 1 <<< "$out")
           if ! [[ "$pack" =~ ^[A-Z0-9]{8}\.ZIP$ ]] || [ ! -f "release/$pack" ]; then
             echo "::error::the retro pack builder named no pack: $out"
