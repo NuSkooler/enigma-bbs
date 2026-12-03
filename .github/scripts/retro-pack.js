@@ -31,7 +31,7 @@
 //
 //  Templates are CP437 (the EXTRACT scripts plain ASCII). Their line ends
 //  become CR LF (LF for EXTRACT.SH), trailing blanks and a SAUCE record are
-//  dropped, and @VERSION@, @DATE@ (YYYY-MM-DD, UTC), @NODE@ (22+) and @PACK@
+//  dropped, and @VERSION@ (or @VER@), @DATE@ (or @RD@; YYYY-MM-DD, UTC), @NODE@ (22+) and @PACK@
 //  are replaced; any other @NAME@ is an error. Tabs and other control
 //  characters are errors in all of them, the scripts included. Every entry,
 //  in both ZIPs, carries a DOS timestamp of the release time, the commit's
@@ -98,6 +98,12 @@ class PackError extends Error {
 //  0.7.0 -> ENIG0700.ZIP, 0.7.12 -> ENIG0712.ZIP, 0.7.0-rc.1 -> E0700RC1.ZIP.
 //  Major 0 is implied, so the scheme runs out at 1.0, a minor or patch of 100
 //  or a tenth release candidate: it fails then, to be revisited.
+//  The template tokens. @VER@ and @RD@ are short spellings of @VERSION@ and
+//  @DATE@, for layouts (a 45-column DIZ) where the long ones do not fit.
+function makeTokens({ version, date, node, pack }) {
+    return { VERSION: version, VER: version, DATE: date, RD: date, NODE: node, PACK: pack };
+}
+
 function packName(version) {
     const m = /^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/.exec(String(version));
     if (!m) {
@@ -229,9 +235,16 @@ function normalizeText(buf, eol = CRLF) {
 }
 
 //  @NAME@ -> tokens[NAME]; an @NAME@ with no value is an error naming the line
+//  A token followed by two or more spaces is a column: the text after the
+//  spaces keeps its place. A longer value takes spaces from the run (always
+//  leaving one), a shorter one adds them. So in a DIZ, "v@VER@      :"
+//  keeps its right border whether the version is 0.7.0 or 0.7.0-rc.1. A
+//  token followed by one space or none is plain text and only grows or
+//  shrinks.
 function substituteTokens(buf, tokens, fileName) {
     const text = buf.toString('latin1');
-    const out = text.replace(/@([A-Z][A-Z0-9_]*)@/g, (match, name, offset) => {
+    const out = text.replace(/@([A-Z][A-Z0-9_]*)@( *)/g, (match, name, spaces, offset) => {
+        match = `@${name}@`;
         if (!Object.prototype.hasOwnProperty.call(tokens, name)) {
             const { lineNo, line } = lineAt(text, offset);
             throw new PackError(
@@ -242,7 +255,16 @@ function substituteTokens(buf, tokens, fileName) {
                 'UNKNOWN_TOKEN'
             );
         }
-        return String(tokens[name]);
+        const value = String(tokens[name]);
+        if (spaces.length < 2) {
+            return value + spaces;
+        }
+        const delta = value.length - match.length;
+        const run =
+            delta > 0
+                ? spaces.length - Math.min(delta, spaces.length - 1)
+                : spaces.length - delta;
+        return value + ' '.repeat(run);
     });
     return Buffer.from(out, 'latin1');
 }
@@ -544,12 +566,12 @@ async function buildPack({
     }
     const time = releaseTime(Number(epoch));
 
-    const tokens = {
-        VERSION: version,
-        DATE: time.iso,
-        NODE: nodeRequirement(pkg.engines && pkg.engines.node),
-        PACK: name,
-    };
+    const tokens = makeTokens({
+        version,
+        date: time.iso,
+        node: nodeRequirement(pkg.engines && pkg.engines.node),
+        pack: name,
+    });
 
     const front = packFiles(srcDir, tokens, { release });
     warnings.push(...front.warnings);
@@ -635,6 +657,7 @@ module.exports = {
     sourcePrefix,
     PackError,
     packName,
+    makeTokens,
     nodeRequirement,
     releaseTime,
     stripSauce,

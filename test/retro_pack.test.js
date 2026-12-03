@@ -284,6 +284,49 @@ describe('Retro scene pack', function () {
             PACK: 'ENIG0700.ZIP',
         };
 
+        it('keeps the text after a token and two or more spaces in its column', () => {
+            const sub = (line, version) =>
+                substituteTokens(
+                    Buffer.from(line),
+                    RetroPack.makeTokens({
+                        version,
+                        date: '2026-12-01',
+                        node: '22+',
+                        pack: 'ENIG0700.ZIP',
+                    }),
+                    'X'
+                ).toString();
+            //  a column: the border stays at the same place
+            assert.equal(sub(':  v@VER@      :', '0.7.0'), ':  v0.7.0      :');
+            assert.equal(sub(':  v@VER@      :', '0.7.0-rc.1'), ':  v0.7.0-rc.1 :');
+            //  past the spaces it can take, one space is always left
+            assert.equal(sub(':  v@VER@  :', '0.7.0-rc.1'), ':  v0.7.0-rc.1 :');
+            //  shorter than the token: spaces are added
+            assert.equal(sub('@VERSION@    |', '0.7.0'), '0.7.0        |');
+            //  @RD@ (4) as a date (10)
+            assert.equal(sub('soft   @RD@        :'), 'soft   2026-12-01  :');
+            //  plain text: one space or none
+            assert.equal(sub('v@VERSION@ (@PACK@)', '0.7.0'), 'v0.7.0 (ENIG0700.ZIP)');
+            assert.equal(sub('v@VER@ x', '0.7.0-rc.1'), 'v0.7.0-rc.1 x');
+        });
+
+        it('takes @VER@ and @RD@ as short spellings of @VERSION@ and @DATE@', () => {
+            const all = RetroPack.makeTokens({
+                version: '0.7.0',
+                date: '2026-12-01',
+                node: '22+',
+                pack: 'ENIG0700.ZIP',
+            });
+            assert.equal(
+                substituteTokens(
+                    Buffer.from('v@VER@ @RD@ / v@VERSION@ @DATE@'),
+                    all,
+                    'X'
+                ).toString(),
+                'v0.7.0 2026-12-01 / v0.7.0 2026-12-01'
+            );
+        });
+
         it('replaces the tokens at byte level, leaving CP437 bytes as they are', () => {
             const out = substituteTokens(
                 Buffer.from([0xab, 0x20, ...Buffer.from('v@VERSION@ @PACK@ me@host')]),
@@ -436,12 +479,12 @@ describe('Retro scene pack', function () {
 
         //  ENIGMA.DOC comes with #1242; it is not needed to check the rest
         it('the files in retro-release/ pass, with the longest values the tokens can take', () => {
-            const longest = {
-                VERSION: '0.99.99-rc.9',
-                DATE: '2099-12-31',
-                NODE: '22.12+',
-                PACK: 'E9999RC9.ZIP',
-            };
+            const longest = RetroPack.makeTokens({
+                version: '0.99.99-rc.9',
+                date: '2099-12-31',
+                node: '22.12+',
+                pack: 'E9999RC9.ZIP',
+            });
             [...RetroPack.PACK_FILES, RetroPack.ZIP_COMMENT]
                 .filter(f => f.template)
                 .forEach(({ name, template }) => {
@@ -614,7 +657,9 @@ describe('Retro scene pack', function () {
 
             assert.deepEqual(
                 data('ENIGMA.NFO'),
-                cp437('   ENiGMA½ 0.7.0  ── the NFO ──\r\n\r\n   Pack: ENIG0700.ZIP\r\n')
+                cp437(
+                    '   ENiGMA½ 0.7.0      ── the NFO ──\r\n\r\n   Pack: ENIG0700.ZIP\r\n'
+                )
             );
             assert.equal(
                 comment.toString('latin1'),
@@ -847,12 +892,12 @@ describe('Retro scene pack', function () {
             const real = paths.join(dir, 'src-real');
             fs.cpSync(REAL_SRC, real, { recursive: true });
             fs.writeFileSync(paths.join(real, 'ENIGMA.DOC'), 'manual PLACEHOLDER\r\n');
-            const tokens = {
-                VERSION: '0.7.0',
-                DATE: '2026-12-01',
-                NODE: '22+',
-                PACK: 'ENIG0700.ZIP',
-            };
+            const tokens = RetroPack.makeTokens({
+                version: '0.7.0',
+                date: '2026-12-01',
+                node: '22+',
+                pack: 'ENIG0700.ZIP',
+            });
             const marked = fs
                 .readdirSync(real)
                 .filter(n => 'ENIGMA.DOC' !== n && 'ENIGMA.WPD' !== n)

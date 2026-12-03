@@ -77,7 +77,7 @@ Nothing else in `retro-release/` goes in (`ENIGMA.WPD`, the manual's WordPerfect
 
 **Placeholders:** a stand-in in `retro-release/` says PLACEHOLDER (today only `FILE_ID.DIZ`). A tag push will not build a pack while any file in it still says PLACEHOLDER (the builder's `--release`); a dry run and a local build only warn. Save the real ones as CP437, the way ANSI and ASCII art editors do. In the templates (`FILE_ID.DIZ`, `ENIGMA.NFO`, `ZIPCMT.TXT` and the EXTRACT scripts):
 
-- `@VERSION@` (`0.7.0`), `@DATE@` (`2026-12-01`, the release date in UTC as YYYY-MM-DD), `@NODE@` (`22+`, from `engines` in `package.json`) and `@PACK@` (`ENIG0700.ZIP`) are filled in. Any other `@NAME@` (capitals between two `@`) is an error. The limits are checked after they are filled in, so leave room: a release candidate's version is `0.7.0-rc.1`.
+- `@VERSION@` or `@VER@` (`0.7.0`), `@DATE@` or `@RD@` (`2026-12-01`, the release date in UTC as YYYY-MM-DD), `@NODE@` (`22+`, from `engines` in `package.json`) and `@PACK@` (`ENIG0700.ZIP`) are filled in. Any other `@NAME@` (capitals between two `@`) is an error. The limits are checked after they are filled in, so leave room: a release candidate's version is `0.7.0-rc.1`. A token followed by two or more spaces is a column: the text after the spaces keeps its place (a longer value takes spaces, always leaving one; a shorter one adds them), so a DIZ's right border stays put. With one space or none it is plain text.
 - Line ends become CR LF (LF in `EXTRACT.SH`), spaces at the ends of lines and blank lines at the end are dropped, and a SAUCE record an editor added is dropped. Tabs and other control characters are errors.
 - An error names the file and line.
 
