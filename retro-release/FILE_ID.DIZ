@@ -1,9 +1,21 @@
-ENiGMAซ BBS v@VERSION@   [PLACEHOLDER DIZ]
-อออออออออออออออออออออออออออออออออออออออออออออ
-BBS software for telnet, SSH and the web:
-message & file bases, FTN + BinkP, doors,
-ActivityPub and more. Needs Node.js @NODE@.
-Released @DATE@. Start with ENIGMA.DOC.
-https://enigma-bbs.github.io/
-อออออออออออออออออออออออออออออออออออออออออออออ
-     -=- Passed through Xibalba BBS! -=-
+        ____.  ___  .  __.  ______
+     ___\  _|__\  \_:_(__|__\  __/__  1
+ :: /  _  _/   \   \_    |   _/    /  / ::
+ .  \_____|____|\___/____|________/   2  .
+ .                                       .
+ :    E N i G M A ซ          v@VER@      :
+ : bulletin board soft       @RD@        :
+๚+---------------------------------------+
+ : A highly customizable BBS software    .
+ : package kicking ass in 2026!          .
+ :
+ : o  telnet, SSH & web terminal access
+ : o  ansi, petscii, atascii, & rip art  ๚
+ : o  ftn networking w/ native binkp
+ : o  doors w/ built-in dos & amiga emu
+ : o  fully themeable menus & art
+ : o  file bases w/ virus scanning
+ : o  activitypub, nntp & gopher
+ : o  cross-platform / open source
+ :
+๚+----------------------------------[ซ]-->
