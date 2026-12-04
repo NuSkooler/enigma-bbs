@@ -23,7 +23,7 @@ Refer to [Upgrading](https://enigma-bbs.github.io/admin/upgrading/) for the step
 
 _Notes for changes merged since the last release. They apply when you upgrade to the next release, or now if you track `master`._
 
-## 0.6.3-beta to 0.7.0 (2026-12-05)
+## 0.6.3-beta to 0.7.0 (2026-12-04)
 
 * **Sysops with their own archivers: end option parsing with `--` in `extract` args.** ENiGMA½ now refuses to pass an archiver a member name that starts with `-` or `@`, and the default `7Zip`, `Arj`, `Rar` and `TarGz` extract arguments put `--` before the archive path or file list.
 

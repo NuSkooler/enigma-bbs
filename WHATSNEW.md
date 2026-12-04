@@ -5,7 +5,7 @@ This document attempts to track **major** changes and additions in ENiGMA½. For
 
 _Merged since the last release: on `master` now, and in the next release._
 
-## 0.7.0 (2026-12-05)
+## 0.7.0 (2026-12-04)
 
 * **Archive extraction refuses member names that look like options** ([GHSA-2224-668p-mr6m](https://github.com/NuSkooler/enigma-bbs/security/advisories/GHSA-2224-668p-mr6m)). When ENiGMA½ extracts named files from an archive, such as the FILE_ID.DIZ or NFO of an upload, it no longer passes the archiver a name that starts with `-` or `@` (or `/` on Windows) or holds a line break, whatever the archiver; the rest are still extracted, and the refused names are logged. An upload whose only description file has such a name gets its description as if it had none. The default `7Zip`, `Arj`, `Rar` and `TarGz` extract arguments now end option parsing with `--`. A non-batch (e.g. X-modem) upload now uses its file name as the upload menu checked it, without any leading `-`, `+` or `@`; one it cannot use fails the transfer. See [UPGRADE](UPGRADE.md) if you define your own archivers.
 
