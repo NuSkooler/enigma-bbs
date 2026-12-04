@@ -7,7 +7,7 @@ const baseClient = require('../../client.js');
 const Log = require('../../logger.js').log;
 const LoginServerModule = require('../../login_server_module.js');
 const { userLogin, checkSSHPubKey } = require('../../user_login.js');
-const enigVersion = require('../../../package.json').version;
+const { getSSHSoftwareVersion } = require('../../misc_util.js');
 const theme = require('../../theme.js');
 const stringFormat = require('../../string_format.js');
 const { Errors, ErrorReasons } = require('../../enig_error.js');
@@ -49,6 +49,72 @@ function isUntrustedTermSizeClient(clientIdent) {
 }
 
 exports.isUntrustedTermSizeClient = isUntrustedTermSizeClient;
+
+//
+//  What a completed key exchange settled on, for the 'SSH handshake' log
+//  line: the algorithms each client actually uses, so the configured lists
+//  can be pruned knowing who would be shut out. Algorithm names and the
+//  client's ident only.
+//
+//  |negotiated| is what ssh2 hands its 'handshake' event:
+//  { kex, serverHostKey, cs: { cipher, mac, compress }, sc: { ... } }.
+//  An AEAD cipher (aes*-gcm@openssh.com, chacha20-poly1305@openssh.com)
+//  authenticates its own packets, so no MAC is negotiated and ssh2 reports an
+//  empty one; that is logged as '<implicit>', as OpenSSH puts it.
+//
+const ImplicitMac = '<implicit>';
+
+function handshakeLogFields(negotiated, header, isRekey) {
+    const n = negotiated || {};
+    const mac = dir => {
+        const m = _.get(n, [dir, 'mac']);
+        return '' === m ? ImplicitMac : m;
+    };
+
+    return {
+        rekey: true === isRekey,
+        kex: n.kex,
+        hostKey: n.serverHostKey,
+        cipherCS: _.get(n, 'cs.cipher'),
+        cipherSC: _.get(n, 'sc.cipher'),
+        macCS: mac('cs'),
+        macSC: mac('sc'),
+        compressCS: _.get(n, 'cs.compress'),
+        compressSC: _.get(n, 'sc.compress'),
+        identRaw: _.get(header, 'identRaw'),
+        software: _.get(header, 'versions.software'),
+    };
+}
+
+exports.handshakeLogFields = handshakeLogFields;
+
+//
+//  ssh2 fails a key exchange with an error of level 'handshake', and for no
+//  algorithm in common with one of these messages (lib/protocol/kex.js).
+//  Which list ran dry is the part worth counting.
+//
+const HandshakeFailureCategories = [
+    [/no matching key exchange algorithm/i, 'kex'],
+    [/no matching host key format/i, 'hostKey'],
+    [/no matching C->S cipher/i, 'cipherCS'],
+    [/no matching S->C cipher/i, 'cipherSC'],
+    [/no matching C->S MAC/i, 'macCS'],
+    [/no matching S->C MAC/i, 'macSC'],
+    [/no matching C->S compression/i, 'compressCS'],
+    [/no matching S->C compression/i, 'compressSC'],
+];
+
+//  null for an error that is not a failed key exchange
+function handshakeFailureCategory(err) {
+    if (!err || 'handshake' !== err.level) {
+        return null;
+    }
+    const message = String(err.message || '');
+    const found = HandshakeFailureCategories.find(([re]) => re.test(message));
+    return found ? found[1] : 'other';
+}
+
+exports.handshakeFailureCategory = handshakeFailureCategory;
 
 function SSHClient(clientConn, connInfo) {
     baseClient.Client.apply(this, arguments);
@@ -744,11 +810,48 @@ function SSHClient(clientConn, connInfo) {
         return emitEnd(); //  'close' alone on abrupt disconnects where 'end' is not emitted
     });
 
-    clientConn.on('error', err => {
-        (self.log || Log).warn(
-            { error: err.message, code: err.code },
-            'SSH connection error'
+    //
+    //  One line per key exchange, the first and any rekey after it: see
+    //  handshakeLogFields(). ssh2 emits 'rekey' just before 'handshake' for
+    //  the second and later exchanges.
+    //
+    let handshakes = 0;
+    clientConn.on('handshake', negotiated => {
+        const fields = handshakeLogFields(
+            negotiated,
+            _.get(connInfo, 'header'),
+            ++handshakes > 1
         );
+        //  a tracked client's logger has its node and session, not its address
+        if (self.remoteAddress) {
+            fields.remoteAddress = self.friendlyRemoteAddress();
+        }
+        (self.log || Log).info(fields, 'SSH handshake');
+    });
+
+    clientConn.on('error', err => {
+        //
+        //  A failed key exchange gets its own line, in place of the generic
+        //  one below, saying which algorithm list had nothing in common.
+        //
+        const category = handshakeFailureCategory(err);
+        if (category) {
+            const fields = {
+                category,
+                error: err.message,
+                identRaw: _.get(connInfo, 'header.identRaw'),
+                software: _.get(connInfo, 'header.versions.software'),
+            };
+            if (self.remoteAddress) {
+                fields.remoteAddress = self.friendlyRemoteAddress();
+            }
+            (self.log || Log).warn(fields, 'SSH handshake failed');
+        } else {
+            (self.log || Log).warn(
+                { error: err.message, code: err.code },
+                'SSH connection error'
+            );
+        }
         emitEnd();
     });
 
@@ -989,7 +1092,8 @@ exports.getModule = class SSHServerModule extends LoginServerModule {
                     passphrase: config.loginServers.ssh.privateKeyPass,
                 },
             ],
-            ident: 'enigma-bbs-' + enigVersion + '-srv',
+            //  SSH-2.0-ENiGMA_BBS_<version>: RFC 4253 allows no hyphens here (#1193)
+            ident: getSSHSoftwareVersion(),
 
             //  Note that sending 'banner' breaks at least EtherTerm!
 

@@ -298,6 +298,18 @@
                             "type": "number",
                             "minimum": 0,
                             "default": 360
+                        },
+                        "perAddress": {
+                            "description": "Failed logins one address may make per perAddressWindowMinutes before its further password checks wait (up to 5 s each) before they run. Shared across telnet, SSH, the web terminal, NNTP and REST. Never refused because of the address; loopback and trustedProxies addresses are never slowed. 0 turns it off.",
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 10
+                        },
+                        "perAddressWindowMinutes": {
+                            "description": "The window for perAddress. The budget refills evenly over it.",
+                            "type": "integer",
+                            "minimum": 1,
+                            "default": 10
                         }
                     },
                     "patternProperties": {
@@ -2069,8 +2081,9 @@
                                             "default": false
                                         },
                                         "port": {
+                                            "description": "Inbound BinkP port. 0 listens on any free port (for testing).",
                                             "type": "number",
-                                            "minimum": 1,
+                                            "minimum": 0,
                                             "maximum": 65535,
                                             "default": 24554
                                         },

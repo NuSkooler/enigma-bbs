@@ -5,13 +5,14 @@
 const paths = require('path');
 const os = require('os');
 
-const packageJson = require('../package.json');
+const { getReleaseVersion } = require('./version.js');
 
 exports.isProduction = isProduction;
 exports.isDevelopment = isDevelopment;
 exports.valueWithDefault = valueWithDefault;
 exports.resolvePath = resolvePath;
 exports.getCleanEnigmaVersion = getCleanEnigmaVersion;
+exports.getSSHSoftwareVersion = getSSHSoftwareVersion;
 exports.getEnigmaUserAgent = getEnigmaUserAgent;
 exports.valueAsArray = valueAsArray;
 
@@ -42,10 +43,19 @@ function resolvePath(path) {
 }
 
 function getCleanEnigmaVersion() {
-    return packageJson.version
+    return getReleaseVersion()
         .replace(/-/g, '.')
         .replace(/alpha/, 'a')
         .replace(/beta/, 'b');
+}
+
+//  The softwareversion part of the SSH identification string, which the SSH
+//  library sends as 'SSH-2.0-<this>'. RFC 4253 section 4.2: printable US-ASCII,
+//  no whitespace and no minus sign. Strict clients (SyncTERM's DeuceSSH, #1193)
+//  reject a hyphen, so anything outside that set, such as the hyphen in
+//  0.7.0-rc.1, becomes an underscore: ENiGMA_BBS_0.7.0_rc.1
+function getSSHSoftwareVersion(version = getReleaseVersion()) {
+    return 'ENiGMA_BBS_' + String(version).replace(/[^\x21-\x2c\x2e-\x7e]/g, '_');
 }
 
 //  See also ftn_util.js getTearLine() & getProductIdentifier()

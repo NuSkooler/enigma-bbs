@@ -89,9 +89,27 @@ function _loginHandler(req, resp, webServer, log) {
 
         const { username, password } = body;
 
-        User.getUserByUsername(username, (err, user) => {
-            if (err || !user) {
-                log.info({ username }, 'REST API login failed (user not found)');
+        //
+        //  Straight to the check, as for the other servers: a name that does
+        //  not exist is looked up there, after the per-address wait
+        //  (core/login_limiter.js), and answered as a wrong password is. A
+        //  lookup here first would answer it without either.
+        //
+        const user = new User();
+        const authInfo = {
+            username,
+            password,
+            remoteAddress: webServer.getClientAddress(req),
+            isCallerGone: () => !!req.socket && true === req.socket.destroyed,
+            //  the address's token comes back only for a login answered 200
+            //  (see below): a right password for an account with a second
+            //  factor gets the same 401 as a wrong one, and must cost the
+            //  same
+            deferRefund: true,
+        };
+        user.authenticateFactor1(authInfo, authErr => {
+            if (authErr || !user.authenticated) {
+                log.info({ username }, 'REST API login failed');
                 return problemDetail(
                     resp,
                     401,
@@ -100,48 +118,39 @@ function _loginHandler(req, resp, webServer, log) {
                 );
             }
 
-            user.authenticateFactor1({ username, password }, authErr => {
-                if (authErr || !user.authenticated) {
-                    log.info({ username }, 'REST API login failed');
-                    return problemDetail(
-                        resp,
-                        401,
-                        'Authentication Failed',
-                        'Invalid credentials'
-                    );
-                }
-
-                issueTokenPair(
-                    user.userId,
-                    user.username,
-                    user.groups || [],
-                    (err, tokens) => {
-                        if (err) {
-                            log.error({ err }, 'Failed to issue token pair');
-                            return problemDetail(
-                                resp,
-                                500,
-                                'Internal Server Error',
-                                'Failed to create session'
-                            );
-                        }
-
-                        //  Refresh token goes in an HttpOnly cookie; access token in response body
-                        setRefreshCookie(resp, tokens);
-
-                        log.info(
-                            { userId: user.userId, username: user.username },
-                            'REST API login success'
+            issueTokenPair(
+                user.userId,
+                user.username,
+                user.groups || [],
+                (err, tokens) => {
+                    if (err) {
+                        log.error({ err }, 'Failed to issue token pair');
+                        return problemDetail(
+                            resp,
+                            500,
+                            'Internal Server Error',
+                            'Failed to create session'
                         );
-
-                        return jsonResponse(resp, 200, {
-                            accessToken: tokens.accessToken,
-                            tokenType: 'Bearer',
-                            expiresIn: tokens.expiresIn,
-                        });
                     }
-                );
-            });
+
+                    //  Refresh token goes in an HttpOnly cookie; access token in response body
+                    setRefreshCookie(resp, tokens);
+                    if ('function' === typeof authInfo.refundAttempt) {
+                        authInfo.refundAttempt();
+                    }
+
+                    log.info(
+                        { userId: user.userId, username: user.username },
+                        'REST API login success'
+                    );
+
+                    return jsonResponse(resp, 200, {
+                        accessToken: tokens.accessToken,
+                        tokenType: 'Bearer',
+                        expiresIn: tokens.expiresIn,
+                    });
+                }
+            );
         });
     });
 }
