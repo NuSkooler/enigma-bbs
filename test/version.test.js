@@ -311,7 +311,14 @@ describe('version (core/version.js)', function () {
             const rev = version.getGitRevision();
             assert.equal(typeof rev, 'string');
             if (rev) {
-                assert.ok(version.getVersion().includes(rev.replace(/-dirty$/, '')));
+                const v = version.getVersion();
+                //  exactly on a release tag the version is the release alone
+                //  (0.7.0), without the commit; anywhere else it carries it
+                const onTag = v.replace(/-dirty$/, '') === version.getReleaseVersion();
+                assert.ok(
+                    onTag || v.includes(rev.replace(/-dirty$/, '')),
+                    `${v} / ${rev}`
+                );
             }
         });
 
