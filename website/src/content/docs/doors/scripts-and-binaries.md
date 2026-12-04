@@ -124,6 +124,8 @@ The following variables can be used in `args` and `preCmdArgs`:
 | `{termHeight}` | Terminal height | `25` |
 | `{termWidth}` | Terminal width | `80` |
 
+If the door program reads command line options, put `--` before `{userName}` when it supports that, since a `users.usernamePattern` of your own may allow a name that starts with `-`.
+
 ```hjson
 args: [
     "-D", "{dropFilePath}",

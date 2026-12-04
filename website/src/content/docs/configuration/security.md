@@ -70,6 +70,9 @@ See [Configuration Files — Secret Files](config-files.md#secret-files) for the
 If `privateKeyPass` is left blank in your config, the SSH host key will be used without a passphrase. This is acceptable if the key file itself is properly permission-restricted and the host is otherwise secured.
 :::
 
+## User Names
+A new user name, whether chosen at sign-up or set with `oputil user rename`, must match `users.usernamePattern`. The default allows letters, digits, spaces and the symbols `~!@#$%^&*()-_+.`, but rejects a name that starts with a dash (`-`). Existing accounts are not checked again. If you set your own `users.usernamePattern`, it replaces the default, so add `(?!-)` after the `^` if you want the same rule.
+
 ## Failed Login Limits
 Three limits under `users.failedLogin` slow down password guessing. All are on by default:
 

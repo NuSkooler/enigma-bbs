@@ -145,7 +145,7 @@ module.exports = {
     'users.usernameMax': { type: 'number', min: 1 },
     'users.usernamePattern': {
         type: 'string',
-        description: 'Regular expression, as a string, that a new user name must match.',
+        description: 'Regular expression, as a string, that a new user name must match. The default rejects a name that starts with a dash.',
     },
     'users.passwordMin': { type: 'number', min: 1 },
     'users.passwordMax': { type: 'number', min: 1 },
