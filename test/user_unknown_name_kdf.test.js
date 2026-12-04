@@ -18,6 +18,7 @@
 //
 
 const { strict: assert } = require('assert');
+const crypto = require('crypto');
 const Database = require('better-sqlite3');
 const _ = require('lodash');
 
@@ -27,7 +28,7 @@ const dbModule = require('../core/database.js');
 const Events = require('../core/events.js');
 const UserProps = require('../core/user_property.js');
 const LoginLimiter = require('../core/login_limiter.js');
-const { ErrorCodes, ErrorReasons } = require('../core/enig_error.js');
+const { Errors, ErrorCodes, ErrorReasons } = require('../core/enig_error.js');
 
 const FreshPaths = [
     '../core/stat_log.js',
@@ -91,7 +92,12 @@ describe('a password login refused before its check (#1179)', function () {
 
         realDerive = User.generatePasswordDerivedKey;
         User.generatePasswordDerivedKey = (password, salt, options, cb) => {
-            derived.push({ password, salt, options });
+            //  options left out (a callback in their place) mean User.PBKDF2
+            derived.push({
+                password,
+                salt,
+                options: 'function' === typeof options ? User.PBKDF2 : options,
+            });
             return realDerive(password, salt, options, cb);
         };
 
@@ -151,7 +157,10 @@ describe('a password login refused before its check (#1179)', function () {
         db.close();
     });
 
-    function addUser(username, props) {
+    //  the answer to a wrong password
+    const InvalidPassword = Errors.AccessDenied('Invalid password').message;
+
+    function addUser(username, props, base = passProps) {
         const userId = Number(
             db.prepare('INSERT INTO user (user_name) VALUES (?)').run(username)
                 .lastInsertRowid
@@ -159,7 +168,7 @@ describe('a password login refused before its check (#1179)', function () {
         const stmt = db.prepare(
             'INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, ?, ?)'
         );
-        _.each(Object.assign({}, passProps, props), (value, name) =>
+        _.each(Object.assign({}, base, props), (value, name) =>
             stmt.run(userId, name, String(value))
         );
         return userId;
@@ -292,6 +301,151 @@ describe('a password login refused before its check (#1179)', function () {
                 assert.equal(derived.length, 0);
                 assert.equal(gated, 0);
             });
+        });
+    });
+
+    //
+    //  A wrong password for an account whose hash is not at the current
+    //  parameters (a legacy one: far cheaper) also pays for a stand-in at
+    //  the current ones, or its fast answer marks the account.
+    //
+    describe('an account with a legacy password hash', () => {
+        let seq = 0;
+
+        //  hashed with User.LegacyPBKDF2, and no PassHashParams
+        const addLegacyUser = () =>
+            new Promise((resolve, reject) => {
+                const salt = crypto.randomBytes(32).toString('hex');
+                realDerive('right-pass', salt, User.LegacyPBKDF2, (err, dk) => {
+                    if (err) {
+                        return reject(err);
+                    }
+                    const username = `legacy${++seq}`;
+                    const userId = addUser(
+                        username,
+                        {
+                            [UserProps.AccountStatus]: User.AccountStatus.active,
+                            [UserProps.PassPbkdf2Salt]: salt,
+                            [UserProps.PassPbkdf2Dk]: dk,
+                        },
+                        {}
+                    );
+                    return resolve({ username, userId, dk });
+                });
+            });
+
+        it('a wrong password: its own check, then one derivation at the current parameters', async () => {
+            const { username } = await addLegacyUser();
+            derived = [];
+            gated = 0;
+            const err = await login({ username, password: 'wrong-pass' });
+            assert.equal(err.code, ErrorCodes.AccessDenied);
+            assert.equal(err.message, InvalidPassword);
+            assert.equal(derived.length, 2);
+            assert.deepEqual(derived[0].options, User.LegacyPBKDF2, 'its own check');
+            const current = derived.filter(d => _.isEqual(d.options, User.PBKDF2));
+            assert.equal(current.length, 1, 'one at the current parameters');
+            assert.equal(current[0].salt, User.unknownUserSalt());
+            assert.equal(current[0].password, 'wrong-pass');
+            assert.equal(gated, 2, 'both through the gate');
+            //  counted once
+            assert.equal(getProps(username)[UserProps.FailedLoginAttempts], '1');
+        });
+
+        it('the right password logs in as before, with no stand-in, and is rehashed', async () => {
+            const { username, dk } = await addLegacyUser();
+            derived = [];
+            const user = new User();
+            const err = await new Promise(resolve =>
+                user.authenticateFactor1(
+                    {
+                        username,
+                        password: 'right-pass',
+                        type: User.AuthFactor1Types.Password,
+                    },
+                    resolve
+                )
+            );
+            assert.ifError(err);
+            assert.equal(user.authenticated, true);
+            assert.equal(derived.length, 1);
+            assert.deepEqual(derived[0].options, User.LegacyPBKDF2);
+
+            //  the upgrade runs in the background
+            for (let i = 0; i < 100; ++i) {
+                if (getProps(username)[UserProps.PassHashParams]) {
+                    break;
+                }
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            const props = getProps(username);
+            assert.deepEqual(JSON.parse(props[UserProps.PassHashParams]), User.PBKDF2);
+            assert.notEqual(props[UserProps.PassPbkdf2Dk], dk);
+            assert.equal(derived.length, 2, 'the rehash');
+            assert.deepEqual(derived[1].options, User.PBKDF2);
+            assert.notEqual(derived[1].salt, User.unknownUserSalt());
+
+            //  and the right password still works, against the new hash
+            derived = [];
+            assert.ifError(await login({ username, password: 'right-pass' }));
+            assert.equal(derived.length, 1);
+            assert.deepEqual(derived[0].options, User.PBKDF2);
+        });
+    });
+
+    //
+    //  Nothing to check a password against, or no password to check: refused
+    //  as a wrong password is, after a stand-in, and counted as one (they
+    //  threw inside the gate, and answered at once).
+    //
+    describe('unusable input', () => {
+        it('an account with no salt or no key: a wrong password', async () => {
+            for (const missing of [UserProps.PassPbkdf2Salt, UserProps.PassPbkdf2Dk]) {
+                const username = `missing-${missing}`;
+                addUser(
+                    username,
+                    { [UserProps.AccountStatus]: User.AccountStatus.active },
+                    _.omit(passProps, missing)
+                );
+                derived = [];
+                gated = 0;
+                const err = await login({ username, password: 'right-pass' });
+                assert.equal(err.code, ErrorCodes.AccessDenied, missing);
+                assert.equal(err.message, InvalidPassword);
+                assert.equal(derived.length, 1);
+                assert.equal(derived[0].salt, User.unknownUserSalt());
+                assert.deepEqual(derived[0].options, User.PBKDF2);
+                assert.equal(gated, 1);
+                assert.equal(getProps(username)[UserProps.FailedLoginAttempts], '1');
+            }
+        });
+
+        it('a password that is not a string: a wrong password', async () => {
+            const username = 'nonstring';
+            addUser(username, { [UserProps.AccountStatus]: User.AccountStatus.active });
+            let count = 0;
+            for (const password of [undefined, null, 12345, {}, ['right-pass']]) {
+                derived = [];
+                gated = 0;
+                const err = await login({ username, password });
+                assert.equal(err.code, ErrorCodes.AccessDenied, String(password));
+                assert.equal(err.message, InvalidPassword);
+                assert.equal(derived.length, 1);
+                assert.equal(derived[0].password, '', 'the stand-in derives from ""');
+                assert.equal(derived[0].salt, User.unknownUserSalt());
+                assert.equal(gated, 1);
+                assert.equal(
+                    getProps(username)[UserProps.FailedLoginAttempts],
+                    String(++count)
+                );
+            }
+        });
+
+        it('an unknown name with a password that is not a string: one stand-in', async () => {
+            const err = await login({ username: 'nobody', password: 12345 });
+            assert.equal(err.code, ErrorCodes.DoesNotExist);
+            assert.equal(derived.length, 1);
+            assert.equal(derived[0].password, '');
         });
     });
 });

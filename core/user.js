@@ -688,7 +688,51 @@ module.exports = class User {
         const self = this;
         const tempAuthInfo = {};
 
+        //
+        //  For a password login refused without a derivation at the current
+        //  parameters (a name that does not exist; an account locked,
+        //  disabled or waiting for activation; a wrong password against a
+        //  legacy hash, or with nothing to check it against, see
+        //  validatePassword()): derive a key from the password all the same,
+        //  with the current parameters and a fixed dummy salt (see
+        //  unknownUserSalt()), then answer with |err|. The refusal then takes
+        //  as long as a wrong password for an account that exists; otherwise
+        //  the time it takes tells whether an account exists, even where
+        //  every refusal has the same answer (REST). The derivation goes
+        //  through the hash gate within the attempt, as a real one does; if
+        //  the gate gives up on it, the answer is the gate's (see the end).
+        //  An SSH key login derives no key for a real account either.
+        //
+        const standInDerivation = (err, callback) => {
+            if (User.AuthFactor1Types.SSHPubKey === authInfo.type) {
+                return callback(err);
+            }
+            return User.generatePasswordDerivedKey(
+                'string' === typeof authInfo.password ? authInfo.password : '',
+                User.unknownUserSalt(),
+                User.PBKDF2,
+                () => callback(err)
+            );
+        };
+
         const validatePassword = (props, callback) => {
+            //
+            //  Nothing a password could match (no salt or key stored for the
+            //  account), or no password to try (not a string, as a protocol
+            //  may hand on): refused as a wrong password is, after the same
+            //  work, and counted as one. Derived as is, either throws at once.
+            //
+            if (
+                'string' !== typeof authInfo.password ||
+                !props[UserProps.PassPbkdf2Salt] ||
+                !props[UserProps.PassPbkdf2Dk]
+            ) {
+                return standInDerivation(
+                    Errors.AccessDenied('Invalid password'),
+                    callback
+                );
+            }
+
             const hashParams = User.getHashParams(props);
             User.generatePasswordDerivedKey(
                 authInfo.password,
@@ -713,7 +757,21 @@ module.exports = class User {
                         passDkBuf.length !== propsDkBuf.length ||
                         !crypto.timingSafeEqual(passDkBuf, propsDkBuf)
                     ) {
-                        return callback(Errors.AccessDenied('Invalid password'));
+                        const wrongErr = Errors.AccessDenied('Invalid password');
+                        //
+                        //  A hash at other parameters than the current ones
+                        //  (a legacy one is far cheaper) would answer a wrong
+                        //  password in another time than every other refusal,
+                        //  and so mark the account. A stand-in at the current
+                        //  parameters first, within the same attempt: should
+                        //  the gate give up on it, the gate's answer wins and
+                        //  the token comes back (once), as for any derivation.
+                        //  A right password is upgraded instead (below).
+                        //
+                        if (User.needsRehash(props)) {
+                            return standInDerivation(wrongErr, callback);
+                        }
+                        return callback(wrongErr);
                     }
 
                     tempAuthInfo.passwordOk = true;
@@ -792,31 +850,6 @@ module.exports = class User {
                 return callback(Errors.AccessDenied('Invalid public key'));
             }
             return callback(null);
-        };
-
-        //
-        //  For a password login refused before its password is checked (a
-        //  name that does not exist, an account locked, disabled or waiting
-        //  for activation): derive a key from the password all the same,
-        //  with the current parameters and a fixed dummy salt (see
-        //  unknownUserSalt()), then answer with |err|. The refusal then takes
-        //  as long as a wrong password for an account that exists; otherwise
-        //  the time it takes tells whether an account exists, even where
-        //  every refusal has the same answer (REST). The derivation goes
-        //  through the hash gate within the attempt, as a real one does; if
-        //  the gate gives up on it, the answer is the gate's (see the end).
-        //  An SSH key login derives no key for a real account either.
-        //
-        const standInDerivation = (err, callback) => {
-            if (User.AuthFactor1Types.SSHPubKey === authInfo.type) {
-                return callback(err);
-            }
-            return User.generatePasswordDerivedKey(
-                authInfo.password || '',
-                User.unknownUserSalt(),
-                User.PBKDF2,
-                () => callback(err)
-            );
         };
 
         async.waterfall(

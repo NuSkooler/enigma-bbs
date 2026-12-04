@@ -451,6 +451,80 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
             };
         }
 
+        it('a legacy hash: its stand-in turned away answers Busy, token back once, counted once', async () => {
+            //  an account hashed with User.LegacyPBKDF2, no PassHashParams
+            const salt = crypto.randomBytes(32).toString('hex');
+            const dk = await new Promise((resolve, reject) =>
+                User.generatePasswordDerivedKey(
+                    RightPass,
+                    salt,
+                    User.LegacyPBKDF2,
+                    (e, d) => (e ? reject(e) : resolve(d))
+                )
+            );
+            const { username, userId } = addUser({
+                [UserProps.PassPbkdf2Salt]: salt,
+                [UserProps.PassPbkdf2Dk]: dk,
+            });
+            db.prepare(
+                'DELETE FROM user_property WHERE user_id = ? AND prop_name = ?'
+            ).run(userId, UserProps.PassHashParams);
+
+            const stillAt = performance.now();
+            LoginLimiter._setClock(() => stillAt);
+            LoginLimiter._setSlots(1);
+            const remoteAddress = '203.0.113.50';
+
+            //  a plain wrong password first: one token spent, one failure
+            const first = await login(username, 'wrong-pass', { remoteAddress });
+            assert.equal(
+                first.err.message,
+                Errors.AccessDenied('Invalid password').message
+            );
+            assert.equal(tokensOf(remoteAddress), 1);
+            assert.equal(failedCount(userId), 1);
+
+            //  then fill the gate just as the stand-in comes to it, from the
+            //  attempt itself: its own check has passed, the stand-in is
+            //  the one turned away
+            const releases = [];
+            const realDerive = User.generatePasswordDerivedKey;
+            let standIns = 0;
+            User.generatePasswordDerivedKey = (password, s, options, cb) => {
+                if (User.unknownUserSalt() === s) {
+                    standIns += 1;
+                    for (let i = 0; i < 1 + LoginLimiter.MaxQueued; ++i) {
+                        realWithHashSlot(
+                            done => releases.push(done),
+                            () => {}
+                        );
+                    }
+                }
+                return realDerive(password, s, options, cb);
+            };
+            let second;
+            const before = derivations;
+            try {
+                second = await login(username, 'wrong-pass', { remoteAddress });
+            } finally {
+                User.generatePasswordDerivedKey = realDerive;
+            }
+            assert.equal(standIns, 1);
+            assert.equal(
+                derivations - before,
+                1,
+                'its own check only: the stand-in ran none'
+            );
+            assert.equal(second.err.code, Errors.Busy().code);
+            assert.equal(tokensOf(remoteAddress), 1, 'its token back, once');
+            assert.equal(failedCount(userId), 1, 'not counted');
+
+            for (let i = 0; i < releases.length; ++i) {
+                releases[i](null, Buffer.alloc(1));
+            }
+            assert.equal(LoginLimiter._state().running, 0);
+        });
+
         it('Busy: a normal failure, not counted toward the account lock', async () => {
             LoginLimiter._setSlots(1);
             const remoteAddress = '203.0.113.18';
