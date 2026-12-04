@@ -820,13 +820,22 @@ module.exports = class User {
                         if (derivedKeyMatches(dk, storedDk)) {
                             return done(null, true);
                         }
-                        //  the stand-in's own outcome does not matter
-                        return derivePasswordKeyHex(
-                            authInfo.password,
-                            User.unknownUserSalt(),
-                            User.PBKDF2,
-                            () => done(null, false)
-                        );
+                        //
+                        //  The stand-in's own outcome does not matter. This
+                        //  runs in the first derivation's callback, outside
+                        //  the gate's own try, so a throw here would keep the
+                        //  slot for good: catch it.
+                        //
+                        try {
+                            return derivePasswordKeyHex(
+                                authInfo.password,
+                                User.unknownUserSalt(),
+                                User.PBKDF2,
+                                () => done(null, false)
+                            );
+                        } catch (e) {
+                            return done(null, false);
+                        }
                     }
                 );
             }, checked);
