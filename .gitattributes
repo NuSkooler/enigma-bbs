@@ -35,6 +35,10 @@ test/fixtures/area_lists/** -text
 *.rip binary
 *.RIP binary
 
+# Retro release artifacts (WordPerfect printouts and the like): CP437 text
+# with CR LF line ends and form feeds, kept byte for byte
+/retro-release/** binary
+
 # Keep development-only files out of `git archive` and GitHub's automatic
 # source downloads, so a release holds what a board needs to run. Anything
 # `npm ci`, startup, oputil or the installer reads stays out of this list.
@@ -54,3 +58,6 @@ test/fixtures/area_lists/** -text
 /DEV.md             export-ignore
 /CONTRIBUTING.md    export-ignore
 /RELEASING.md       export-ignore
+# The retro release pack (WordPerfect manual, FILE_ID.DIZ, NFO) is built
+# separately; the source archives stay as they are.
+/retro-release      export-ignore

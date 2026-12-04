@@ -6,7 +6,7 @@ sidebar:
 ---
 
 ## Keeping Up to Date
-See [Upgrading](upgrading.md).
+See [Upgrading](upgrading.md), which also covers [which version you are running](upgrading.md#which-version-am-i-running).
 
 ## Viewing Activity
 Monitor your system via the [Waiting For Caller (WFC)](../modules/wfc.md) screen and learn how to [monitoring logs](../troubleshooting/monitoring-logs.md).
@@ -51,6 +51,6 @@ SQLite database files become less performant over time and waste space. It is re
 Example:
 ```bash
 for dbfile in /path/to/enigma-bbs/db/*.sqlite3; do
-    sqlite3 ./db/message.sqlite3 "vacuum;"
+    sqlite3 "$dbfile" "vacuum;"
 done
 ```
