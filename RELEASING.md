@@ -2,7 +2,7 @@
 
 The maintainer's runbook for cutting a release. What a version number promises, and which changes need a minor rather than a patch release, is in [Versioning & Releases](https://enigma-bbs.github.io/contributing/versioning/).
 
-A pushed tag `vX.Y.Z` (or `vX.Y.Z-rc.N`) runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which checks the tag against `package.json`, runs lint and the tests, and creates a **draft** GitHub release with the source archives, `SHA256SUMS`, build provenance and notes taken from `WHATSNEW.md`. Nothing is public until the draft is published by hand.
+A pushed tag `vX.Y.Z` (or `vX.Y.Z-rc.N`) runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which checks the tag against `package.json`, runs lint and the tests, and creates a **draft** GitHub release with the source archives, `SHA256SUMS`, build provenance and notes taken from `WHATSNEW.md`. The archives are not public until the draft is published by hand. Docker is separate: the same tag also runs [`.github/workflows/docker.yml`](.github/workflows/docker.yml), which publishes the image **immediately**, with no draft.
 
 ## 1. Release pull request
 
@@ -29,11 +29,15 @@ git tag -s vX.Y.Z -m "ENiGMA½ X.Y.Z"
 git push origin vX.Y.Z
 ```
 
+**Pushing the tag publishes the Docker images at once**: `:X.Y.Z` and `:X.Y`, and `:latest` too for a plain release that is the highest version so far (a release candidate gets only `:X.Y.Z-rc.N`). Only the GitHub release is held as a draft. Everything that must be checked first, such as `master` CI being green, happens before the push.
+
 **Before pushing the tag, let the Docker run for the merge on `master` finish** (Actions > Docker). Both runs build for about 11 minutes, and whichever finishes last owns `:latest`. Before the first release tag exists, the `master` run sets `:latest` too, so a `master` run that finishes after the release run would leave `:latest` on a `master` build. The same goes for pushing two release tags at once.
 
 The tag must equal `v` + the `package.json` version, or the workflow fails. A release candidate is `vX.Y.Z-rc.N` with `X.Y.Z-rc.N` in `package.json`; its notes come from a `## X.Y.Z-rc.N` section if there is one, else `## X.Y.Z`, and it is marked as a pre-release.
 
-## 3. Watch the workflow
+## 3. Watch the workflows
+
+**Actions > Docker** for the tag builds and publishes the images. It runs alongside Release and is not held by it.
 
 **Actions > Release** for the tag: `build`, then `attest`, then `publish`. If `build` fails, fix it on `master` with a pull request, delete the tag (`git push --delete origin vX.Y.Z`, `git tag -d vX.Y.Z`) and tag the new merge commit. If a draft was already created for the tag, delete it first: `publish` will not replace it.
 
@@ -46,7 +50,7 @@ From the draft release (`gh release download vX.Y.Z`; if your `gh` can't see dra
 - The archive holds what a board needs and nothing it does not (`tar -tzf`). What is left out is `export-ignore` in `.gitattributes`.
 - A fresh install of the release: `ENIGMA_VERSION=X.Y.Z` with `misc/install.sh`.
 - An upgrade from the previous release: check out the previous tag, start it with a copy of a real board's `config/` and `db/`, then check out `vX.Y.Z`, `npm ci`, and start again. Watch the log for database upgrades.
-- Docker: `docker pull enigmabbs/enigma-bbs:X.Y.Z` once the image for the tag is published, and start it.
+- Docker: `docker pull enigmabbs/enigma-bbs:X.Y.Z` and start it. The image is already public by now, so a problem found here means a follow-up patch release, not a pulled draft.
 - Read the notes as rendered: links, the upgrade notes link, and the database warning if there should be one.
 
 ## 5. Publish

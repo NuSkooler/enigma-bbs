@@ -53,6 +53,10 @@ describe('version (core/version.js)', function () {
             ['v0.7.0-rc.1', '0.7.0-rc.1'],
             ['v0.7.0-rc.1-dirty', '0.7.0-rc.1-dirty'],
             ['v1.12.3', '1.12.3'],
+            //  exactly on a release tag, --long
+            ['v0.7.0-0-gabc1234', '0.7.0'],
+            ['v0.7.0-0-gabc1234-dirty', '0.7.0-dirty'],
+            ['v0.7.0-rc.1-0-gabc1234', '0.7.0-rc.1'],
             //  commits after one
             ['v0.7.0-14-gabc1234', '0.7.0-14-gabc1234'],
             ['v0.7.0-14-gabc1234-dirty', '0.7.0-14-gabc1234-dirty'],
@@ -86,6 +90,52 @@ describe('version (core/version.js)', function () {
             ].forEach(input =>
                 assert.equal(version.formatDescribe(input, Pkg), undefined, input)
             );
+        });
+    });
+
+    describe('resolveVersionInfo: the git revision', () => {
+        [
+            ['v0.7.0-0-gabc1234', 'abc1234'],
+            ['v0.7.0-0-gabc1234-dirty', 'abc1234-dirty'],
+            ['v0.7.0-14-gdeadbee', 'deadbee'],
+            ['v0.7.0-rc.1-3-g0123456789-dirty', '0123456789-dirty'],
+            ['abc1234', 'abc1234'],
+            ['62f9dbecd-dirty', '62f9dbecd-dirty'],
+            ['v0.7.0', ''],
+        ].forEach(([describe, revision]) => {
+            it(`${describe} -> '${revision}'`, () => {
+                assert.equal(
+                    version.resolveVersionInfo(fakeDeps({ describe })).revision,
+                    revision
+                );
+            });
+        });
+
+        it('without git: from a -g<commit> in the environment variable, else empty', () => {
+            const info = env =>
+                version.resolveVersionInfo(
+                    fakeDeps({ hasGit: false, describe: new Error('no'), env })
+                );
+            assert.equal(
+                info({ [version.EnvVarName]: '0.7.0-14-gabc1234' }).revision,
+                'abc1234'
+            );
+            assert.equal(
+                info({ [version.EnvVarName]: '0.6.3-beta-g7735706f8-dirty' }).revision,
+                '7735706f8-dirty'
+            );
+            assert.equal(info({ [version.EnvVarName]: '0.7.0' }).revision, '');
+            assert.equal(info({}).revision, '');
+            assert.equal(info({}).version, Pkg);
+        });
+
+        it('revisionFromVersionString', () => {
+            assert.equal(
+                version.revisionFromVersionString('0.7.0-1-gabcdef0'),
+                'abcdef0'
+            );
+            assert.equal(version.revisionFromVersionString('0.6.3-beta'), '');
+            assert.equal(version.revisionFromVersionString(undefined), '');
         });
     });
 
@@ -135,7 +185,7 @@ describe('version (core/version.js)', function () {
             });
             assert.deepEqual(calls[0].args, ['rev-parse', '--show-toplevel']);
             assert.equal(calls[1].args[0], 'describe');
-            ['--tags', '--dirty', '--always'].forEach(a =>
+            ['--tags', '--long', '--dirty', '--always'].forEach(a =>
                 assert.ok(calls[1].args.includes(a), a)
             );
             const m = calls[1].args.indexOf('--match');
@@ -238,6 +288,33 @@ describe('version (core/version.js)', function () {
             assert.equal(version.getVersion(), v);
         });
 
+        it('getShortVersion is X.Y.Z of the package.json version', () => {
+            const short = version.getShortVersion();
+            assert.match(short, /^\d+\.\d+\.\d+$/);
+            assert.ok(version.getReleaseVersion().startsWith(short));
+        });
+
+        [
+            ['0.7.0', '0.7.0'],
+            ['0.6.3-beta', '0.6.3'],
+            ['0.7.0-rc.1', '0.7.0'],
+            ['10.20.30-alpha.2+build', '10.20.30'],
+            ['1.2', '1.2'],
+            ['unknown', 'unknown'],
+        ].forEach(([release, expected]) => {
+            it(`getShortVersion: ${release} -> ${expected}`, () => {
+                assert.equal(version.getShortVersion(release), expected);
+            });
+        });
+
+        it('getGitRevision is a string, worked out with getVersion', () => {
+            const rev = version.getGitRevision();
+            assert.equal(typeof rev, 'string');
+            if (rev) {
+                assert.ok(version.getVersion().includes(rev.replace(/-dirty$/, '')));
+            }
+        });
+
         it('the install root is the ENiGMA tree, not the process cwd', () => {
             assert.equal(version.InstallRoot, paths.resolve(__dirname, '..'));
         });
@@ -277,6 +354,8 @@ describe('version (core/version.js)', function () {
 
         const resolve = root =>
             version.resolveVersion({ root, releaseVersion: Pkg, env: {} });
+        const revision = root =>
+            version.resolveVersionInfo({ root, releaseVersion: Pkg, env: {} }).revision;
 
         before(function () {
             try {
@@ -305,18 +384,23 @@ describe('version (core/version.js)', function () {
             //  no release tag yet (a non-release tag does not count)
             git(repo, 'tag', 'not-a-release');
             assert.equal(resolve(repo), `${Pkg}-g${short()}`);
+            assert.equal(revision(repo), short());
 
             git(repo, 'tag', '-a', 'v0.7.0', '-m', 'v0.7.0');
             assert.equal(resolve(repo), '0.7.0');
+            assert.equal(revision(repo), short());
 
             fs.writeFileSync(paths.join(repo, 'file.txt'), 'two\n');
             assert.equal(resolve(repo), '0.7.0-dirty');
+            assert.equal(revision(repo), `${short()}-dirty`);
 
             git(repo, 'commit', '-q', '-am', 'two');
             assert.equal(resolve(repo), `0.7.0-1-g${short()}`);
+            assert.equal(revision(repo), short());
 
             fs.writeFileSync(paths.join(repo, 'file.txt'), 'three\n');
             assert.equal(resolve(repo), `0.7.0-1-g${short()}-dirty`);
+            assert.equal(revision(repo), `${short()}-dirty`);
 
             //  an untracked file is not a modification
             git(repo, 'checkout', '-q', '--', 'file.txt');

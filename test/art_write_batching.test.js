@@ -10,7 +10,9 @@
 //  batched (ViewController.redrawAll(), the WFC's _refreshAll()) now are.
 //
 //  The expected values that are not derived in the test were measured on
-//  origin/master db3bc81d, before the change.
+//  origin/master db3bc81d, before the change. The 2FACONFSCR.ans md5s were
+//  re-measured when an MCI code's replacement began restoring the art's own
+//  SGR after it (the art has an SGR change between codes).
 //
 const { strict: assert } = require('assert');
 const crypto = require('crypto');
@@ -193,7 +195,7 @@ describe('Art output batching (WP3)', function () {
                 'petscii',
                 629,
                 2218,
-                '5b7e5a0795fc11f8f5aea2a231a52b38',
+                '8efaa1e82052eabe4c2e3775ae98fbec',
                 '298afc4700647f21d7bad6ec132874c8',
             ],
             [
@@ -303,7 +305,7 @@ describe('Art output batching (WP3)', function () {
             assert.equal(s.calls.rawWrite, 1);
             assert.equal(s.calls.writeUnfilteredRip, 0);
             assert.equal(s.writes.length, 1);
-            assert.equal(md5(s.wire()), 'c87f83af0f2a9b447073e308769aaed1');
+            assert.equal(md5(s.wire()), '926f00bd3b345383d51cf76ebffb7c21');
             assert.deepEqual(s.term.emulation.outputFilter.state, {
                 prev: 0x6d,
                 csi: 0,
@@ -354,7 +356,7 @@ describe('Art output batching (WP3)', function () {
                 'art/themes/luciano_blocktronics/2FACONFSCR.ans',
                 'petscii',
                 13,
-                '5b7e5a0795fc11f8f5aea2a231a52b38',
+                '8efaa1e82052eabe4c2e3775ae98fbec',
                 '',
             ],
             [

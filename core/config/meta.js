@@ -223,6 +223,19 @@ module.exports = {
         min: 0,
         description: 'Unlock a locked account after this long. 0 requires the sysop to unlock it.',
     },
+    'users.failedLogin.perAddress': {
+        type: 'number',
+        integer: true,
+        min: 0,
+        description:
+            'Failed logins one address may make per perAddressWindowMinutes before its further password checks wait (up to 5 s each) before they run. Shared across telnet, SSH, the web terminal, NNTP and REST. Never refused because of the address; loopback and trustedProxies addresses are never slowed. 0 turns it off.',
+    },
+    'users.failedLogin.perAddressWindowMinutes': {
+        type: 'number',
+        integer: true,
+        min: 1,
+        description: 'The window for perAddress. The budget refills evenly over it.',
+    },
     'users.unlockAtEmailPwReset': {
         type: 'boolean',
         description: 'A successful password reset by email also unlocks a locked account.',
