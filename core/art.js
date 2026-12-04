@@ -235,11 +235,6 @@ function sliceAtEOF(data, eofMarker) {
     return data.slice(0, eof);
 }
 
-function hasSauceRecord(data) {
-    const at = data.length - sauce.SAUCE_SIZE;
-    return at >= 0 && 'SAUCE00' === data.slice(at, at + 7).toString();
-}
-
 //
 //  Native art's bytes without a SAUCE record (and its comment block and the
 //  0x1A before it). Native art carries no SAUCE as a rule; one that does must
@@ -260,20 +255,9 @@ function hasSauceRecord(data) {
 //  does in the editor.
 //
 function stripNativeTrailer(data, { padding }) {
-    let end = data.length;
-    const sauced = hasSauceRecord(data);
-    if (sauced) {
-        const numComments = data[end - sauce.SAUCE_SIZE + 104];
-        end -= sauce.SAUCE_SIZE;
-        const commentStart = end - 5 - numComments * 64;
-        if (
-            numComments > 0 &&
-            commentStart >= 0 &&
-            'COMNT' === data.slice(commentStart, commentStart + 5).toString()
-        ) {
-            end = commentStart;
-        }
-    }
+    const trailerStart = sauce.sauceTrailerOffset(data);
+    const sauced = null !== trailerStart;
+    let end = sauced ? trailerStart : data.length;
     if (padding) {
         while (end > 0 && 0x1a === data[end - 1]) {
             --end;
@@ -286,7 +270,7 @@ function stripNativeTrailer(data, { padding }) {
 
 //  The character width (TInfo1) of |data|'s SAUCE record, or null
 function sauceCharacterWidth(data) {
-    if (!hasSauceRecord(data)) {
+    if (!sauce.hasSauceRecord(data)) {
         return null;
     }
     const width = data.readUInt16LE(data.length - sauce.SAUCE_SIZE + 96);
