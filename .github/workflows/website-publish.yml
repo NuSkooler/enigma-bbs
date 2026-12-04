@@ -8,6 +8,9 @@ on:
       #  The API reference is generated from the spec, and the spec check reads
       #  these, so a route change can change what gets published.
       - 'core/rest/**'
+      #  The release and upgrade notes pages are built from these.
+      - 'WHATSNEW.md'
+      - 'UPGRADE.md'
       - '.github/workflows/website-publish.yml'
 
   workflow_dispatch:
