@@ -1,0 +1,2184 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+               úú- --ÄÄÄÄÄÍÄÄÍÍÍÍÍÄÍÄÍÍÍÍÍÄÍÄÍÍÍÍÍÄÍÄÍÄÄÄÍÍÄÄÄÄ-- -úú
+                ÜÜÜÜÜÜ ÜÜ     ÜÜ  ÜÜÜÜÜÜ ÜÜ          ÜÜÜÜÜ    Ü  Ü
+               ÛÛÜÜÜÛÛ ÛÛßßÛÛ ÜÜ ÛÛÜÜÜÛÛ ÛÛßßÛÛÜÜÜ  ÜÜÜÜÜÛÛ   ß Üß ßÛ
+               ÛÛÜ Ü   ÛÛ  ÛÛ ÛÛ  Ü ÜÜÛÛ ÛÛ  ÛÛ  ÛÛ ÛÛÜÜ ÛÛÜ Ü Û  ÜÛÜ
+       
+               úú- --ÄÄÄÄÄÍÄÄÍÍÍÍÍÄÍÄÍÍÍÍÍÄÍÄÍÍÍÍÍÄÍÄÍÄÄÄÍÍÄÄÄÄ-- -úú
+                                                                   5m
+
+                                    E N i G M A «
+                               Bulletin Board Software
+
+                              :: Quick Start Manual ::
+                                  for version 0.7.0
+
+                       Copyright (c) 2015-2026, Bryan D. Ashby
+
+                                    Last updated
+                                  December 4, 2026
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                          1
+
+
+
+
+
+
+     License . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .  4
+
+     Before Proceeding . . . . . . . . . . . . . . . . . . . . . . . . . . .  5
+
+     Welcome to 0.7.0  . . . . . . . . . . . . . . . . . . . . . . . . . . .  6
+
+     What's New in 0.7.0 . . . . . . . . . . . . . . . . . . . . . . . . . .  7
+
+     System Requirements . . . . . . . . . . . . . . . . . . . . . . . . . .  8
+
+     Installation - Install Script . . . . . . . . . . . . . . . . . . . . .  9
+
+     Installation - Docker . . . . . . . . . . . . . . . . . . . . . . . . . 10
+
+     Installation - Release Archive  . . . . . . . . . . . . . . . . . . . . 11
+
+     Installation - Manual . . . . . . . . . . . . . . . . . . . . . . . . . 12
+
+     Initial Configuration . . . . . . . . . . . . . . . . . . . . . . . . . 13
+
+     Launching the System  . . . . . . . . . . . . . . . . . . . . . . . . . 14
+
+     Calling Your Board  . . . . . . . . . . . . . . . . . . . . . . . . . . 15
+
+     Creating a SysOp User . . . . . . . . . . . . . . . . . . . . . . . . . 16
+
+     Enabling SSH  . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 17
+
+     Monitoring Logs . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18
+
+     Editing Configuration . . . . . . . . . . . . . . . . . . . . . . . . . 19
+
+     Common Paths  . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20
+
+     Adding Message Areas  . . . . . . . . . . . . . . . . . . . . . . . . . 21
+
+     Your First File Area  . . . . . . . . . . . . . . . . . . . . . . . . . 22
+
+     Working with Menus  . . . . . . . . . . . . . . . . . . . . . . . . . . 23
+
+     Theming Your System . . . . . . . . . . . . . . . . . . . . . . . . . . 25
+
+     Doors at a Glance . . . . . . . . . . . . . . . . . . . . . . . . . . . 26
+
+     The Waiting For Caller Screen . . . . . . . . . . . . . . . . . . . . . 27
+
+     Management with Oputil  . . . . . . . . . . . . . . . . . . . . . . . . 28
+
+     Scheduling Backups  . . . . . . . . . . . . . . . . . . . . . . . . . . 29
+
+     Going Public  . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30
+
+                                          2
+
+
+
+
+
+     Keeping Up to Date  . . . . . . . . . . . . . . . . . . . . . . . . . . 31
+
+     Beyond the Basics . . . . . . . . . . . . . . . . . . . . . . . . . . . 32
+
+     Getting Help  . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 33
+
+     Appendix A - Pipe Colour Codes  . . . . . . . . . . . . . . . . . . . . 34
+
+     Appendix B - MCI Codes  . . . . . . . . . . . . . . . . . . . . . . . . 35
+
+     Closing . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 37
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                          3
+
+
+
+
+
+                                     [ License ]
+
+     Copyright (c) 2015-2026, Bryan D. Ashby
+     All rights reserved.
+
+     Redistribution and use in source and binary forms, with or without
+     modification, are permitted provided that the following conditions are
+     met:
+
+     þ    Redistributions of source code must retain the above copyright
+          notice, this list of conditions and the following disclaimer.
+     þ    Redistributions in binary form must reproduce the above copyright
+          notice, this list of conditions and the following disclaimer in the
+          documentation and/or other materials provided with the distribution.
+
+     THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+     IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+     THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+     PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+     CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+     EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+     PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+     PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+     LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+     NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+     SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                          4
+
+
+
+
+
+                                [ Before Proceeding ]
+
+     Before going further, a few things about this manual:
+
+     1.   This is NOT the full ENiGMA« documentation! This manual is a quick
+          start guide and a bit of nostalgia. It comes in the release's retro
+          pack, 'ENIG0700.ZIP'. It is formatted for printing, should you feel
+          the urge. The full documentation is at https://enigma-bbs.github.io/
+          and a Git checkout also carries it under 'website/src/content/docs'.
+     2.   ENiGMA« runs on many systems. This manual assumes a *nix type setup
+          such as Linux with Bash. Nearly everything here works elsewhere with
+          small changes; Windows users should read the Windows installation
+          page in the documentation.
+     3.   Commands to type are shown after a '$' prompt. Paths such as
+          'config/config.hjson' are relative to your ENiGMA« directory,
+          '~/enigma-bbs' unless you chose another.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                          5
+
+
+
+
+
+                                [ Welcome to 0.7.0 ]
+
+          ENiGMA« 0.7.0 is the first cut release of ENiGMA«. Until now there
+     was only the 'master' branch, and running a board meant following it. From
+     0.7.0 on, ENiGMA« comes in numbered releases, each tagged in Git (this one
+     is 'v0.7.0') and published on GitHub with release notes.
+
+          What that means for you:
+
+     þ    The install script installs the latest release unless you ask for
+          something else.
+     þ    Docker's 'latest' image is the latest release. The 'master' branch is
+          published as 'edge'.
+     þ    Patch releases (0.7.1, 0.7.2, ...) bring fixes to 0.7. New features
+          arrive in the next minor release.
+     þ    Every release lists what is new in 'WHATSNEW.md' and what to do when
+          upgrading in 'UPGRADE.md', both in your ENiGMA« directory.
+
+     To see which version you are running:
+
+          $ ./oputil.js --version
+
+          On a release it says just that, '0.7.0'. On a checkout past a release
+     it says how far past: '0.7.0-14-gabc1234' is 14 commits after 0.7.0, at
+     commit abc1234. Please include it in bug reports.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                          6
+
+
+
+
+
+                               [ What's New in 0.7.0 ]
+
+     The highlights since 0.6.3-beta:
+
+     þ    A real release. 0.7.0 is signed and tagged, and ships with download
+          archives, SHA256SUMS and build attestation.
+     þ    Docker images are tagged by release; see Installation - Docker.
+     þ    Docker uploads, avatars and mail survive recreating the container.
+          Until now they could stay inside the container and be lost on an
+          upgrade. At each start the container also reports any stock art,
+          config or mods your directories are missing, such as the art for a
+          new feature.
+     þ    Limits on failed logins. Each address gets a budget of failed logins,
+          after which its attempts are slowed. This covers Telnet, SSH, the web
+          terminal, NNTP and REST. A board wide cap on password hashing keeps a
+          flood of logins from tying up the server. Loopback and trusted proxy
+          addresses are never slowed.
+     þ    SyncTERM and other strict SSH clients can connect. The SSH
+          identification string is now RFC 4253 compliant:
+          'SSH-2.0-ENiGMA_BBS_0.7.0'. If fail2ban or monitoring rules match the
+          old string, update them.
+     þ    The install script installs releases, along with the Node.js version
+          ENiGMA« requires. If GitHub cannot be reached, it never quietly
+          installs master instead.
+     þ    Each release comes with a retro scene pack, 'ENIG0700.ZIP':
+          FILE_ID.DIZ, an NFO, this manual and the source in an inner
+          'ENIGMA.ZIP', with 'EXTRACT.SH' and 'EXTRACT.BAT' to unpack it.
+     þ    Clearer versions. '--version' and the logs show exactly what you are
+          running. Callers, NodeInfo and the REST API see only the release,
+          such as 0.7.0, and the new %VR MCI code shows the Git commit on SysOp
+          screens.
+     þ    Art keeps its colours after an MCI code. This fixes the black on
+          black blocks on the default theme's login screen, and the theme now
+          fits its art better.
+     þ    The Docker image ships sexyz 3.7, built for amd64, arm64 and armv7.
+     þ    BinkP fails clearly, with "Could not start the inbound server", when
+          a port is taken, out of range or mistyped.
+     þ    EchoMail to an uplink is no longer delayed when one packet fails to
+          queue.
+     þ    Less left behind in temp: a canceled QWK or Blue Wave export, or
+          message upload, cleans up right away.
+
+     The full list is in 'WHATSNEW.md'.
+
+
+
+
+
+
+
+
+
+
+                                          7
+
+
+
+
+
+                               [ System Requirements ]
+
+          In general, ENiGMA« runs wherever Node.js runs. It is known to run on
+     Linux, FreeBSD, OpenBSD, macOS and Windows, on Intel and ARM machines
+     alike, Raspberry Pi included.
+
+     Minimum Requirements:
+
+     þ    Node.js 22 or newer (the install script installs it for you)
+     þ    Git
+     þ    Python and a C/C++ compiler (GCC, Clang or MSVC) for the native
+          modules that npm builds
+
+     Recommended:
+
+     þ    Archivers such as zip, 7-Zip, lha, arj and unrar, so uploads can be
+          listed and described
+     þ    sexyz or lrzsz for X, Y and ZModem transfers
+
+          The official Docker image includes all of the above. See "External
+     Binaries" in the documentation for the rest.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                          8
+
+
+
+
+
+                          [ Installation - Install Script ]
+
+          ENiGMA« comes with 'install.sh', a Bash script that works on most
+     *nix systems. It installs mise, uses it to install the Node.js version
+     ENiGMA« needs, fetches the latest ENiGMA« release and walks you through a
+     first configuration.
+
+     Run it straight from GitHub:
+
+          $ URL=https://raw.githubusercontent.com/NuSkooler/enigma-bbs
+          $ curl -o- $URL/master/misc/install.sh | bash
+
+     It installs into ~/enigma-bbs; set ENIGMA_INSTALL_DIR to choose another
+     place.
+
+     WARNING: Do not install or run ENiGMA« as root. Doing so is a security
+     risk!
+
+          The script asks whether to install enig-term, the web terminal; the
+     answer defaults to no. To install a particular version, set
+     ENIGMA_VERSION:
+
+          $ curl -o- $URL/master/misc/install.sh | ENIGMA_VERSION=0.7.0 bash
+
+          A release is installed as a Git clone with its tag checked out, so
+     Git reports a "detached HEAD". That is expected.
+
+     TIP: Now is a good time to install the recommended programs the script
+     lists at the end. You can do it at any time, however.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                          9
+
+
+
+
+
+                              [ Installation - Docker ]
+
+          If you would rather keep Node.js and friends off your system, run the
+     official image. Docker must already be installed. Make a directory for
+     your board, change into it, and start the container once in the
+     foreground. The first run walks you through creating a configuration:
+
+          $ docker run -it -p 8888:8888 --name ENiGMABBS \
+              -v "$(pwd)/config:/enigma-bbs/config" \
+              -v "$(pwd)/db:/enigma-bbs/db" \
+              -v "$(pwd)/logs:/enigma-bbs/logs" \
+              -v "$(pwd)/filebase:/enigma-bbs/filebase" \
+              -v "$(pwd)/art:/enigma-bbs/art" \
+              -v "$(pwd)/mods:/enigma-bbs/mods" \
+              -v "$(pwd)/userdata:/enigma-bbs/userdata" \
+              -v "$(pwd)/mail:/mail" \
+              enigmabbs/enigma-bbs:latest
+
+          After that, start it in the background the same way, using '-d' in
+     place of '-it'. Everything worth keeping lives in those directories, so
+     the container can be replaced at any time. To use SSH under Docker, also
+     publish -p 8889:8889.
+
+     Image tags:
+
+          latest     The latest release
+          0.7        The latest patch release of 0.7
+          0.7.0      Exactly 0.7.0, never changes
+          edge       The master branch, newest and least tested
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         10
+
+
+
+
+
+                         [ Installation - Release Archive ]
+
+          Each release on GitHub comes with source archives,
+     'enigma-bbs-0.7.0.tar.gz' and 'enigma-bbs-0.7.0.zip', and a 'SHA256SUMS'
+     file to check them against. Download an archive and 'SHA256SUMS' from
+     https://github.com/NuSkooler/enigma-bbs/releases into one directory, then
+     check, unpack and install:
+
+          $ sha256sum -c --ignore-missing SHA256SUMS
+          enigma-bbs-0.7.0.tar.gz: OK
+          $ tar -xzf enigma-bbs-0.7.0.tar.gz
+          $ cd enigma-bbs-0.7.0
+          $ npm ci
+
+     On macOS, use 'shasum -a 256 -c' in place of 'sha256sum -c'.
+
+          You will need what a manual install needs: Node.js 22 or newer,
+     Python and a compiler. Then carry on with Initial Configuration.
+
+          The retro pack, 'ENIG0700.ZIP', carries the same source in an inner
+     archive, old-school style:
+
+          $ unzip ENIG0700.ZIP
+          $ sh EXTRACT.SH
+          $ cd enigma-bbs-0.7.0
+          $ npm ci
+
+          'EXTRACT.SH' ('EXTRACT.BAT' on Windows) only unpacks 'ENIGMA.ZIP' and
+     prints the next steps; it runs nothing else. Give it a directory to unpack
+     somewhere else ('sh EXTRACT.SH /opt/bbs'). It never overwrites an existing
+     'enigma-bbs-0.7.0'. It needs unzip (or bsdtar); 'EXTRACT.BAT' uses
+     Windows' own tar or PowerShell. Or unpack 'ENIGMA.ZIP' by hand with any
+     unzip tool.
+
+          The same 'SHA256SUMS' check covers the pack: with 'ENIG0700.ZIP' in
+     the directory, it reports "ENIG0700.ZIP: OK".
+
+          Releases are also attested: GitHub records that the archive was built
+     by ENiGMA«'s own release workflow, from the release's tag. With the GitHub
+     CLI installed, you can check that too:
+
+          $ gh attestation verify enigma-bbs-0.7.0.tar.gz \
+              --repo NuSkooler/enigma-bbs \
+              --signer-workflow \
+              NuSkooler/enigma-bbs/.github/workflows/release.yml \
+              --source-ref refs/tags/v0.7.0
+
+          An archive install has no Git, so it cannot fetch the next release by
+     itself. To upgrade, unpack the new release beside the old one and move
+     your 'config', 'db', 'mods', 'userdata', 'mail', 'file_base' and 'logs'
+     directories, and any art of your own, across to it.
+
+
+                                         11
+
+
+
+
+
+                              [ Installation - Manual ]
+
+          Installing by hand is easy too, though you may have to hop through a
+     few dependencies first: Git, Python and a compiler, as listed under System
+     Requirements. It is recommended to manage Node.js with Node Version
+     Manager (NVM). An example flow:
+
+          $ nvm install 22
+          $ cd ~
+          $ git clone https://github.com/NuSkooler/enigma-bbs.git
+          $ cd enigma-bbs
+          $ git checkout v0.7.0
+          $ npm ci
+
+     For NVM see https://github.com/nvm-sh/nvm
+
+          'npm ci' installs exactly the package versions the release was tested
+     with, from its 'package-lock.json'. The install script and the Docker
+     image do the same.
+
+          On Windows, install Node.js from https://nodejs.org/ and the Visual
+     Studio Build Tools; the Windows installation page in the documentation has
+     the details.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         12
+
+
+
+
+
+                              [ Initial Configuration ]
+
+          Before using the system you will need a configuration. ENiGMA« keeps
+     its main setup in 'config/config.hjson'. HJSON is JSON for humans:
+     comments are allowed and most quotes and commas are optional. Plain JSON
+     works too. Editors such as Visual Studio Code and Sublime Text have HJSON
+     plugins.
+
+     To create your first configuration, run:
+
+          $ ./oputil.js config new
+
+          You will be asked for your board's name, a logging level, and a first
+     message conference and area. The last three questions offer starter menus
+     for Commodore (PETSCII), Atari (ATASCII) and RIPscrip callers; each
+     defaults to no.
+
+          Along with 'config.hjson', this writes your menus to 'config/menus',
+     in files named after your board. A board called "Snazz Town" gets
+     'snazz_town-main.hjson', 'snazz_town-login.hjson' and so on.
+
+     To check a configuration for mistakes at any time:
+
+          $ ./oputil.js config validate
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         13
+
+
+
+
+
+                              [ Launching the System ]
+
+          Once configured, you are ready to launch. The system is started with
+     'main.js' in your ENiGMA« directory:
+
+          $ ./main.js
+
+          You will be greeted by a banner and "System started!". ENiGMA« writes
+     little else to the screen; what it is doing goes to the logs. Telnet
+     listens on port 8888 by default.
+
+     To shut down, press Ctrl-C. Connected callers are told and logged off in
+     an orderly way.
+
+          To keep a board running for good, run it under systemd or PM2. See
+     "Production Installation" in the documentation, which also covers the PATH
+     trouble version managers such as mise cause for services.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         14
+
+
+
+
+
+                               [ Calling Your Board ]
+
+          A BBS is only as good as the terminal you call it with. The ordinary
+     'telnet' and 'ssh' commands will connect, but a BBS terminal shows ANSI
+     art, CP437 characters and fonts as they were meant to be seen. ENiGMA« has
+     been tested with many; these are the usual recommendations:
+
+          IcyTERM    Linux, macOS, Windows  Modern, great CP437 and fonts
+          SyncTERM   Linux, macOS, Windows  The long-standing reference
+          NetRunner  Windows                From the author of Mystic BBS
+          VTX        Web browser            Pairs with the WebSocket server
+          fTelnet    Web browser            Telnet only
+
+          SyncTERM and IcyTERM can also call as a Commodore (PETSCII) or Atari
+     (ATASCII) terminal, and draw RIPscrip graphics, if you added those starter
+     menus.
+
+          Feeling nostalgic? Period DOS terminals such as Telix, Telemate,
+     Qmodem and Procomm Plus connect too, from DOSBox Staging through its
+     emulated Hayes modem: dial the board's address with ATDT.
+
+          Your callers can also reach the board from a web browser with
+     enig-term, the web terminal the install script offers. It needs the web
+     server and a secure WebSocket; see "enig-term Web Terminal" in the
+     documentation.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         15
+
+
+
+
+
+                              [ Creating a SysOp User ]
+
+          The first user to log in to a new system becomes the System Operator
+     (SysOp), or "root" user: user ID 1, in the 'sysops' group. There is no
+     separate step to claim the account, so create it before you open the board
+     to the world.
+
+          Launch the system and connect locally (telnet://localhost:8888 by
+     default). Choose "apply" at the login matrix and answer the New User
+     Application (NUA). Everything you enter can be changed later from your
+     user settings or with 'oputil.js'.
+
+     TIP: The NUA can be customized to ask whatever you like later.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         16
+
+
+
+
+
+                                  [ Enabling SSH ]
+
+          SSH is off until it has a host key. Create one with 'oputil.js',
+     choosing a password of at least eight characters:
+
+          $ ./oputil.js ssh create
+
+     The key is written to 'config/security/ssh_private_key.pem'. Then enable
+     the server in 'config.hjson' and give it the key's password:
+
+          loginServers: {
+            ssh: {
+              enabled: true
+              privateKeyPass: your-key-password
+            }
+          }
+
+          SSH listens on port 8889 by default. To keep the password out of
+     'config.hjson', read it from a file instead, for example: privateKeyPass:
+     "@file:/path/to/ssh_key_pass".
+
+          SSH matters for more than privacy: some SysOp features, the Waiting
+     For Caller screen among them, are only offered over a secure connection.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         17
+
+
+
+
+
+                                 [ Monitoring Logs ]
+
+          As mentioned, ENiGMA« prints very little. To see what is going on, or
+     to debug a problem, look to the logs! Logs are written to
+     'logs/enigma-bbs.log' as structured JSON, one entry per line. That is
+     handy for other tools but hard on human eyes. This is where Bunyan comes
+     in: the 'bunyan' command turns the logs into something much more readable.
+
+     If you have not yet installed Bunyan, install it globally:
+
+          $ npm install -g bunyan
+
+     You can now follow the live log in a human readable form:
+
+          $ tail -F logs/enigma-bbs.log | bunyan
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         18
+
+
+
+
+
+                              [ Editing Configuration ]
+
+          System configuration lives in 'config/config.hjson'. Any text editor
+     will do, though one with an HJSON plugin helps. Most changes take effect
+     live: save the file and a running ENiGMA« picks them up. Watch the log as
+     you do; it will complain if something is wrong.
+
+          The 'config.hjson' that 'oputil.js config new' generates has a basic
+     set of settings and some examples. It is not everything that can be
+     configured, however. The defaults for the whole system are in
+     'core/config_default.js', and any of them can be overridden in your
+     'config.hjson'. The documentation goes into detail on much of it.
+
+          As an example, say you want to change your board's name. Near the top
+     of 'config.hjson' you will find something like this:
+
+          general: {
+            boardName: Snazz Town
+          }
+
+          You can probably guess what to do next. Change the value and save!
+
+     To see your whole configuration as ENiGMA« reads it:
+
+          $ ./oputil.js config cat
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         19
+
+
+
+
+
+                                  [ Common Paths ]
+
+     These are the places you will visit most, relative to your ENiGMA«
+     directory:
+
+          art/general/            Art outside any theme: welcome, logoff, ...
+          art/themes/             Themes, one directory each with a theme.hjson
+          config/config.hjson     The system configuration
+          config/menus/           Your board's menu files
+          config/security/        Keys and certificates, e.g. the SSH host key
+          core/config_default.js  Every default; override them in config.hjson
+          db/                     SQLite databases: users, messages, files, ...
+          drop/                   Dropfiles for local doors
+          file_base/              Uploaded files, unless an area says otherwise
+          logs/                   Logs; see Monitoring Logs
+          mail/                   FTN mail for exchange with an external mailer
+          misc/menu_templates/    The stock menus your config was made from
+          mods/                   Mods: modules of your own
+          www/                    The built in web server's files
+          WHATSNEW.md             What is new in each release
+          UPGRADE.md              What to do when upgrading
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         20
+
+
+
+
+
+                              [ Adding Message Areas ]
+
+          Messages live in areas, and areas live in conferences. A common setup
+     has a local conference for your own board, plus one for each message
+     network you join. 'oputil.js config new' created your first conference and
+     area; they are under 'messageConferences' in 'config.hjson'.
+
+     A local conference with two areas looks like this:
+
+          messageConferences: {
+            local: {
+              name: Local
+              desc: Local discussion
+              default: true
+              areas: {
+                general: {
+                  name: General
+                  desc: General chit-chat
+                  default: true
+                }
+                bbs_talk: {
+                  name: BBS Talk
+                  desc: All things BBS
+                  maxMessages: 2000
+                }
+              }
+            }
+          }
+
+          The keys, 'local', 'general' and 'bbs_talk' here, are the conference
+     and area tags. Use snake_case for them, and keep them once callers start
+     posting, since messages are filed under them. 'default: true' marks where
+     new users start.
+
+          Each area keeps 1024 messages unless 'maxMessages' says otherwise,
+     and messages of any age unless 'maxAgeDays' does. Older ones are trimmed
+     once a day. By default any user can read and post; an 'acs' block with
+     'read' and 'write' changes that.
+
+          Save the file and the new areas appear at once.
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         21
+
+
+
+
+
+                              [ Your First File Area ]
+
+          The file base separates where files are stored from how callers see
+     them. A storage tag names a directory. An area is what callers browse, and
+     draws its files from one or more storage tags.
+
+          fileBase: {
+            storageTags: {
+              retro_dos: "dos"
+              user_uploads: "uploads"
+            }
+            areas: {
+              retro_pc: {
+                name: Retro PC
+                desc: Oldschool PC/DOS
+                storageTags: [ "retro_dos" ]
+              }
+              uploads: {
+                name: Uploads
+                desc: User uploads
+                acs: { write: GM[users] }
+                storageTags: [ "user_uploads" ]
+              }
+            }
+          }
+
+          Storage tag paths that are not absolute are under 'file_base/'. The
+     'acs' block lets any user upload to the Uploads area.
+
+     To import files you already have, put them in 'file_base/dos' and scan the
+     area:
+
+          $ ./oputil.js fb scan --tags retro,dos retro_pc
+
+          Each file gets an entry, a description from any FILE_ID.DIZ inside
+     it, and the #hashtags given with --tags. Reading inside archives takes the
+     archivers listed under System Requirements.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         22
+
+
+
+
+
+                               [ Working with Menus ]
+
+          Everything a caller sees and does in ENiGMA« is menu driven. A menu
+     is a screen (or a collection of screens) plus its relation to other menus,
+     referred to as its "flow". For example, one of the first menus a caller
+     sees on connecting is 'matrix'. Choosing "login" there leads to the
+     'login' menu, and so on.
+
+     The first menus of a default install look a bit like this:
+
+                                             +-----------------+
+                           +-----------+     | telnetConnected |
+                    +------> Telnet    +-----> (menu)          |
+                    |      | WebSocket |     +-----------------+
+          +------------+   +-----------+
+          | Connection |
+          +------------+   +-----------+     +-----------------+
+                    |      |    SSH    |     |  sshConnected   |
+                    +------>           +----->  (menu)         |
+                           +-----------+     +-----------------+
+
+          Menus may name art to show and settings such as whether to clear the
+     screen. More advanced menus name a 'module' that runs code of its own.
+     Change the art, the flow, the access requirements (ACS) and so on as much
+     as you like.
+
+          Adding a menu is easy! Let's run through a common case: a bulletin of
+     the latest news, shown when callers press "B" at the main menu.
+
+          For the sake of organization and manageable file sizes, your menus
+     are split over several files in 'config/menus'. The main menu is in the
+     one ending in '-main.hjson'. Open it, find the 'mainMenu' entry, and add a
+     new entry after its closing '}':
+
+          mainMenuBulletins: {
+            desc: Bulletins
+            art: BULLETIN
+            config: {
+              cls: true
+              pause: true
+            }
+          }
+
+          That creates a menu called 'mainMenuBulletins'. Its art comes from
+     'BULLETIN.ANS', which you place in 'art/general'. It clears the screen
+     first and pauses before returning to the main menu. Other menus can now
+     refer to it.
+
+
+
+
+
+
+                                         23
+
+
+
+
+
+     Next, point the main menu at it. In 'mainMenu' you will find entries such
+     as this one:
+
+          {
+            value: { command: "O" }
+            action: @menu:mainMenuOnelinerz
+          }
+
+     Add one for our bulletins:
+
+          {
+            value: { command: "B" }
+            action: @menu:mainMenuBulletins
+          }
+
+          That's it! When callers type "B" at the main menu, they will see our
+     bulletin.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         24
+
+
+
+
+
+                               [ Theming Your System ]
+
+          Running the default setup is boring! Often the first step in making a
+     board your own is swapping out art and colours for something more your
+     style. ENiGMA« themes take your menu layout and style it, and callers may
+     choose between the themes you offer.
+
+          The default theme, Mystery Skull by Luciano Ayres of Blocktronics, is
+     in 'art/themes/luciano_blocktronics'. To start a theme of your own, copy
+     that directory to a name of your own, such as 'art/themes/snazztown'. Then
+     edit its 'theme.hjson' and update the 'info' section at the top.
+
+     To make it the board's default, set it in 'config.hjson':
+
+          theme: {
+            default: snazztown
+            preLogin: snazztown
+          }
+
+          Now for the fun part. Let's change how the selected (focused) item of
+     the matrix lightbar looks. Find 'matrix' in your new 'theme.hjson'. Out of
+     the box its focused item has that sWEET aMIGA sTYLE; change
+     'focusItemFormat' to give it a little l33t flavor instead:
+
+          matrix: {
+            mci: {
+              VM1: {
+                focusItemFormat: "|15{text!styleL33t}"
+              }
+            }
+          }
+
+          Another quick change is to swap 'MATRIX.ANS' for art of your own, or
+     let the system pick one at random by creating 'MATRIX1.ANS', 'MATRIX2.ANS'
+     and so on.
+
+          A lot can be done with themes. Read the theming pages in the
+     documentation, and poke around the default theme's 'theme.hjson' and art
+     to get a feel for it.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         25
+
+
+
+
+
+                                [ Doors at a Glance ]
+
+          No BBS is complete without door games, and ENiGMA« runs them several
+     ways, most with nothing extra to install on the server:
+
+     þ    DOS doors run in v86, an x86 emulator built in to ENiGMA«. No DOSBox,
+          QEMU or DOSEMU needed.
+     þ    Amiga doors (AmiExpress XIM, Paragon and CLI doors) run in a built in
+          Amiga emulator.
+     þ    Infocom style interactive fiction, Zork and friends, runs natively.
+     þ    Native programs and scripts that talk over stdio run as doors too.
+     þ    Hosted door services, BBSLink and DoorParty, are a menu entry away.
+
+          The easiest to try is interactive fiction. Download a story file,
+     such as Colossal Cave Adventure's 'advent.z5', from the IF Archive
+     (https://www.ifarchive.org/). Then add a menu for it to your doors menu
+     file, the one in 'config/menus' ending in '-doors.hjson':
+
+          doorAdventure: {
+            desc: Playing Colossal Cave Adventure
+            module: zmachine_door
+            config: {
+              name: Adventure
+              game_path: /home/bbs/games/advent.z5
+              nodeMax: 3
+              tooManyArt: DOORMANY
+            }
+          }
+
+     In the same file, give 'doorsMainMenu' an entry that leads to it:
+
+          {
+            value: { command: "ADV" }
+            action: @menu:doorAdventure
+          }
+
+          Callers press "D" at the main menu for doors, then type "ADV". The
+     doors menu file also has examples for v86, Amiga, BBSLink and DoorParty
+     doors to start from.
+
+          A DOS door needs a FreeDOS disk image with the door installed, which
+     you can prepare in QEMU or DOSBox-X. 'oputil.js fat' copies files into an
+     image without booting it, and 'oputil.js v86' boots one in a browser based
+     DOS desktop for setting it up. v86 also needs two BIOS files, which the
+     install script fetches for you. See "Native v86 Emulation" in the
+     documentation.
+
+
+
+
+
+
+
+                                         26
+
+
+
+
+
+                          [ The Waiting For Caller Screen ]
+
+          Remember the Waiting For Caller (WFC) screen? ENiGMA« has one: who is
+     online, what is happening, and SysOp actions, all in one place. It is
+     reached from your terminal with '!WFC' at the main menu.
+
+     Because it is powerful, the WFC is guarded. By default you must:
+
+     1.   Be connected securely, over SSH or secure WebSocket (not Telnet)
+     2.   Have two factor authentication (2FA) turned on for your account
+     3.   Be user ID 1, the SysOp
+     4.   Be in the 'wfc' group
+
+          Turn on 2FA from your own user settings on the board ("2FA" at the
+     main menu). Then add yourself to the group:
+
+          $ ./oputil.js user group YourName +wfc
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         27
+
+
+
+
+
+                             [ Management with Oputil ]
+
+          As you may have noticed, ENiGMA« does not come with graphical or full
+     screen utilities for managing the system. For user management, file base
+     imports and the like, the command line tool 'oputil.js' is used. It is the
+     same tool we used to create a configuration.
+
+          Oputil groups its commands, for example 'user', 'config', 'fb' (file
+     base), 'mb' (message base) and 'ssh'. When we ran "./oputil.js config new"
+     the group was 'config'. The easiest way to learn oputil is simply to use
+     it, along with its --help:
+
+          $ ./oputil.js --help
+          $ ./oputil.js fb --help
+
+          Poke around and see what is available; most day to day tasks are
+     here. For example, to look up a user:
+
+          $ ./oputil.js user info NuSkooler
+
+     Or to reset a forgotten password:
+
+          $ ./oputil.js user pw NuSkooler n3wp4ss
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         28
+
+
+
+
+
+                               [ Scheduling Backups ]
+
+          Nothing is worse than spending months building a board only to lose
+     it. ENiGMA« can back up its own databases while it runs, with a consistent
+     copy that a plain file copy can't promise, but out of the box it only does
+     so when asked.
+
+     Give it a schedule in 'config.hjson'. This backs up every night at 4:00 am
+     and keeps the last seven:
+
+          eventScheduler: {
+            events: {
+              backupDatabases: {
+                schedule: at 4:00 am
+                args: [ "7" ]
+              }
+            }
+          }
+
+          Each backup is a directory under 'db/backup', named for when it was
+     made. The board's own databases are copied: users, messages, files and the
+     rest. Databases kept by mods are not.
+
+          That covers the databases. Also back up your 'config', 'art' and
+     'mods' directories and your file base with the backup tool of your choice;
+     Borg has served the author well. Point it at 'db/backup' rather than the
+     live databases.
+
+          A backup can also be made on demand from the WFC's task screen.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         29
+
+
+
+
+
+                                  [ Going Public ]
+
+          Before you hand out your board's address, run down this checklist:
+
+     1.   Your SysOp account exists. The first user to log in becomes the
+          SysOp, so be first!
+     2.   SSH is on, and your account has 2FA.
+     3.   './oputil.js config validate' finds nothing to complain about.
+     4.   The board runs under systemd or PM2, as an ordinary user, never root.
+     5.   Backups are scheduled, and you have tried restoring one.
+     6.   Your router forwards the ports callers will use to the board. The
+          defaults, 8888 for Telnet and 8889 for SSH, need no root; the router
+          can forward the classic port 23 to 8888.
+     7.   If your address at home changes from time to time, a dynamic DNS
+          service such as Duck DNS gives the board a name that follows it.
+
+          Failed login limits are on from the start. A caller is disconnected
+     after 3 failed logins, an account is locked for six hours after 9 in a
+     row, and an address that fails more than 10 times in ten minutes has its
+     further attempts slowed. All three can be changed under
+     'users.failedLogin'.
+
+          Then tell the world! List your board on the Telnet BBS Guide
+     (https://www.telnetbbsguide.com/) and say hello on Xibalba.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         30
+
+
+
+
+
+                               [ Keeping Up to Date ]
+
+          New releases bring fixes and features. Before any upgrade:
+
+     1.   Back up your system: at least your 'config', 'db', 'art' and 'mods'
+          directories, and your file base.
+     2.   Read 'UPGRADE.md' for every version between yours and the new one.
+
+     To move a script or manual install to a newer release, stop the board,
+     then:
+
+          $ cd ~/enigma-bbs
+          $ git fetch --tags
+          $ git checkout v0.7.1
+          $ npm ci
+
+          'npm ci' starts 'node_modules' afresh each time, so it is also all
+     you need after upgrading Node.js. Running the install script again does
+     the same job: 'ENIGMA_VERSION=latest' moves you to the latest release.
+
+          With Docker, pull the new image and recreate the container from the
+     same directories. Your art, config and mods are never overwritten; the
+     container's log says if a new feature's stock files are missing, and '-e
+     ENIGMA_STOCK_FILES=copy-missing' copies them in.
+
+          New features sometimes come with new menu or theme entries that your
+     configuration does not have yet. Compare your menus with
+     'misc/menu_templates' and your theme with the default theme to find them.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         31
+
+
+
+
+
+                                [ Beyond the Basics ]
+
+          This manual only scratches the surface. A few of the places to go
+     next, each with its own section in the documentation:
+
+     þ    Message networks. FidoNet style networks such as fsxNet, with a built
+          in BinkP mailer and no binkd to run. QWK networks too.
+     þ    Offline mail. Callers can take their mail away in QWK and Blue Wave
+          packets.
+     þ    Internet mail. Callers send and receive email from the board's
+          private mail.
+     þ    MRC. Multi-Relay Chat joins your callers to chat rooms shared by
+          boards around the world.
+     þ    Content servers. Your message areas over Gopher and NNTP, and files
+          and more over the built in web server.
+     þ    REST API. Programmatic access to the board, with API keys from
+          'oputil.js rest'.
+     þ    ActivityPub. Messages that travel to and from the Fediverse
+          (experimental).
+     þ    Achievements. BBSing gamified!
+     þ    Commodore, Atari and RIPscrip callers. Starter menus and themes made
+          for their terminals.
+     þ    Mods. Modules of your own, written in JavaScript, in 'mods/'.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         32
+
+
+
+
+
+                                  [ Getting Help ]
+
+     Run into trouble? Found a bug? Just can't figure out this crazy system?
+     Help is out there:
+
+     þ    The documentation at https://enigma-bbs.github.io/
+     þ    Xibalba BBS, the ENiGMA« WHQ: xibalba.vip, port 44510 for Telnet and
+          44511 for SSH
+     þ    Discord: https://discord.gg/M2pbyvuGva
+     þ    GitHub Discussions at
+          https://github.com/NuSkooler/enigma-bbs/discussions
+     þ    The FSX_ENG echo on fsxNet, carried by many fine boards
+     þ    GitHub issues at https://github.com/NuSkooler/enigma-bbs/issues. If
+          you have hit a bug, this is probably the quickest way to a fix (or to
+          submit one yourself!)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         33
+
+
+
+
+
+                         [ Appendix A - Pipe Colour Codes ]
+
+          Renegade style pipe codes set colours almost anywhere ENiGMA« shows
+     text: prompts, menus, themes, and messages too. A code is a '|' and two
+     digits, and codes combine: '|15|17' is white on blue. Codes are upper case
+     only.
+
+     Foreground:
+
+          |00 Black               |08 Dark grey
+          |01 Blue                |09 Light blue
+          |02 Green               |10 Light green
+          |03 Cyan                |11 Light cyan
+          |04 Red                 |12 Light red
+          |05 Magenta             |13 Light magenta
+          |06 Brown               |14 Yellow
+          |07 Light grey          |15 White
+
+     Background:
+
+          |16 Black               |24 Dark grey *
+          |17 Blue                |25 Light blue *
+          |18 Green               |26 Light green *
+          |19 Cyan                |27 Light cyan *
+          |20 Red                 |28 Light red *
+          |21 Magenta             |29 Light magenta *
+          |22 Brown               |30 Yellow *
+          |23 Light grey          |31 White *
+
+     * The iCE colours. Terminals that support iCE colour show them as bright
+     backgrounds; on others, and in blink mode, the text blinks instead.
+
+     A few more codes work in configuration, menu and theme strings:
+
+          ||        A literal '|': '||07' shows |07
+          |CF##     Cursor forward ## columns (|CB, |CU, |CD: back, up, down)
+          |XY       An MCI code, such as |UN for the user's name
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         34
+
+
+
+
+
+                             [ Appendix B - MCI Codes ]
+
+          MCI codes are two letter codes that ENiGMA« fills in as it shows art
+     and text. In art a code is written with '%', such as '%UN'; in strings,
+     with '|', such as '|UN'. These are the predefined codes:
+
+          BN Board name                      DR Door runs
+          VL Version label                   DM Time spent in doors
+          VN Version number (0.7.0)          TR Time remaining today
+          VR Git commit (SysOp screens)      TA Time allowed today
+          SN SysOp user name                 TD Time used today
+          SR SysOp real name                 DT Current date
+          SL SysOp location                  CT Current time
+          SA SysOp affiliations              OS Operating system
+          SS SysOp sex                       OA System architecture
+          SE SysOp email address             SC CPU model
+          UN User name                       NV Node.js version
+          UI User ID                         AN Active nodes
+          UG User's groups                   TC Total calls, ever
+          UR User's real name                TT Total calls, today
+          LO User's location                 RR A random rumor
+          UA User's age                      SD Downloads, system wide
+          BD User's birthday                 SO Downloaded, system wide
+          US User's sex                      SU Uploads, system wide
+          UE User's email address            SP Uploaded, system wide
+          UW User's web address              TF Total files
+          UF User's affiliations             TB Total file base size
+          UT User's theme name               TP Total messages
+          UD User's theme ID                 PT Messages posted today
+          UC User's call count               FT Uploads today
+          TO Total time on system            FB Uploaded today (amount)
+          AS User's ActivityPub address      DD Downloads today
+          ND Node number                     DB Downloaded today (amount)
+          IP User's IP address               MB System memory
+          ST Server (Telnet, SSH, ...)       MF Free memory
+          FN Active file base filter         LA Load average
+          DN Downloads (count)               CL Load percentage
+          DK Downloads (amount)              UU System uptime
+          UP Uploads (count)                 LC Last caller
+          UK Uploads (amount)                LT Time of last caller
+          NR Upload/download ratio           LD Date of last caller
+          KR Upload/download bytes ratio     TU Total users
+          MS Account creation date           NT New users today
+          PS Post count                      NM New messages to the user
+          PC Post/call ratio                 NP New private mail
+          MD Current activity                NA New in current area
+          MA Message area name               NC New in current conference
+          ML Message area description        NS New in new scan areas
+          MC Conference name                 AT Messages in current area
+          CM Conference description          IA Available indicator
+          SH Terminal height                 IV Visible indicator
+          SW Terminal width                  PI Bytes in since startup
+
+                                         35
+
+
+
+
+
+          AC Achievements earned             PE Bytes out since startup
+          AP Achievement points
+
+          View codes place interactive elements in art. Each takes a number to
+     tell it apart, such as '%VM1', and is set up in the menu or theme:
+
+          TL Text label                      SM Spinner menu
+          ET Edit text                       TM Toggle menu (yes/no)
+          ME Masked edit text                KE Key entry (hotkeys)
+          MT Multi line text edit            TK Ticker (scrolling marquee)
+          BT Button                          SB Status bar
+          VM Vertical menu (lightbar)        TV Table view
+          HM Horizontal menu                 AV Animation
+          FM Full menu
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         36
+
+
+
+
+
+                                     [ Closing ]
+
+          I hope you enjoyed the quick start manual. Good luck and happy
+     hacking!
+
+     --------------------------------------------------------------------------
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                         37
