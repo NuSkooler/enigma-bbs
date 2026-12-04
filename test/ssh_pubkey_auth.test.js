@@ -129,6 +129,9 @@ describe('SSH public key authentication', function () {
     let port;
     let serverClients;
     const emitted = [];
+    //  the address new connections come from, as the login server would set
+    //  it (none in this harness otherwise: shared, never slowed; #1224)
+    let connectAddress;
 
     before(done => {
         config = _.merge(configDefault(), {
@@ -220,6 +223,9 @@ describe('SSH public key authentication', function () {
                 hasFileAreaRead: () => true,
             };
             client.on('end', () => client.end());
+            if (connectAddress) {
+                client.remoteAddress = connectAddress;
+            }
             serverClients.push(client);
         });
         server.listen(0, '127.0.0.1', () => {
@@ -1527,6 +1533,95 @@ describe('SSH public key authentication', function () {
                 ),
                 'logged at warn'
             );
+        });
+
+        describe('the per-address limit (#1224)', () => {
+            const LoginLimiter = require('../core/login_limiter.js');
+            let waits;
+            let savedFailedLogin;
+
+            beforeEach(() => {
+                LoginLimiter._reset();
+                waits = [];
+                //  waits a tenth as long, and recorded
+                LoginLimiter._setTimer((fn, ms) => {
+                    waits.push(ms);
+                    return setTimeout(fn, ms / 10);
+                });
+                savedFailedLogin = Object.assign({}, config.users.failedLogin);
+                config.users.failedLogin.perAddress = 1;
+                config.users.failedLogin.disconnect = 0;
+            });
+
+            afterEach(() => {
+                connectAddress = undefined;
+                config.users.failedLogin = savedFailedLogin;
+                LoginLimiter._setTimer(null);
+                LoginLimiter._reset();
+            });
+
+            it('a keyboard-interactive request sent during the wait is held, then answered', async () => {
+                connectAddress = '203.0.113.40';
+                const user = passwordUser();
+                const result = await keyboardLogin(
+                    user.username,
+                    (n, finish, proto, sshClient) => {
+                        if (1 === n) {
+                            return finish(['wrong-pass']); //  the free one
+                        }
+                        if (2 === n) {
+                            finish(['wrong-pass']); //  waits 1 s (100 ms here)
+                            //  meanwhile, another request: the one waiting is
+                            //  given up on, unhashed
+                            return setTimeout(
+                                () => proto.authKeyboard(user.username),
+                                30
+                            );
+                        }
+                        //  the held request, asked for its password
+                        finish([RightPass]);
+                        return sshClient;
+                    }
+                );
+                assertLoggedIn(result, user);
+                assert.equal(result.prompts, 3);
+                assert.equal(track.maxInFlight, 1, 'one login at a time');
+                assert.equal(track.started, 3);
+                assert.deepEqual(
+                    waits,
+                    [1000, 1000],
+                    'the given-up one gave its token back'
+                );
+            });
+
+            it('reconnecting does not reset the budget', async () => {
+                connectAddress = '203.0.113.41';
+                const user = passwordUser();
+                const twoWrong = () =>
+                    keyboardLogin(user.username, (n, finish, proto, sshClient) => {
+                        if (n <= 2) {
+                            return finish(['wrong-pass']);
+                        }
+                        return sshClient.end();
+                    });
+                await twoWrong();
+                assert.deepEqual(waits, [1000]);
+                await twoWrong();
+                assert.deepEqual(waits, [1000, 2000, 4000]);
+                assert.equal(getProp(user.userId, UserProps.FailedLoginAttempts), '4');
+            });
+
+            it('a loopback connection is never slowed', async () => {
+                connectAddress = '127.0.0.1';
+                const user = passwordUser();
+                await keyboardLogin(user.username, (n, finish, proto, sshClient) => {
+                    if (n <= 4) {
+                        return finish(['wrong-pass']);
+                    }
+                    return sshClient.end();
+                });
+                assert.deepEqual(waits, []);
+            });
         });
 
         it('failedLogin.disconnect: no request in the slow refusal wait starts a login', async () => {

@@ -208,6 +208,61 @@ describe('userLogin() when the connection ends during login (#1080)', function (
         assert.deepEqual(events, []);
     });
 
+    describe('the per-address limit (#1224)', () => {
+        it('passes the address, and whether the caller is gone, to the check', async () => {
+            const client = makeClient({ endDuringAuth: false });
+            let authInfo;
+            const real = client.user.authenticateFactor1;
+            client.user.authenticateFactor1 = (info, cb) => {
+                authInfo = info;
+                return real(info, cb);
+            };
+            let abandoned = false;
+            await new Promise(resolve =>
+                userLogin(
+                    client,
+                    'somebody',
+                    'secret',
+                    { isAbandoned: () => abandoned },
+                    resolve
+                )
+            );
+            assert.equal(authInfo.remoteAddress, '192.0.2.20');
+            assert.equal(authInfo.isCallerGone(), false);
+            abandoned = true;
+            assert.equal(authInfo.isCallerGone(), true);
+            abandoned = false;
+            client.clientEnded = true;
+            assert.equal(authInfo.isCallerGone(), true);
+        });
+
+        it('a check given up on as the caller moved on is not a failed attempt', async () => {
+            const { Errors } = require('../core/enig_error.js');
+            const authErr = Errors.General('gone', ErrorReasons.ClientEnded);
+            const client = makeClient({ endDuringAuth: false, authErr });
+            const err = await login(client);
+
+            assert.equal(err.reasonCode, ErrorReasons.ClientEnded);
+            assert.equal(client.sessionFailedLoginAttempts, undefined);
+            assert.ok(!client.log.entries.some(e => /Failed login attempt/.test(e.msg)));
+            assert.deepEqual(events, []);
+        });
+
+        it('a Busy check is refused, but counts toward neither disconnect nor anything else', async () => {
+            const { Errors } = require('../core/enig_error.js');
+            const client = makeClient({
+                endDuringAuth: false,
+                authErr: Errors.Busy('busy'),
+            });
+            const err = await login(client);
+
+            assert.equal(err.code, Errors.Busy().code);
+            assert.equal(client.sessionFailedLoginAttempts, undefined);
+            assert.ok(!client.log.entries.some(e => /Failed login attempt/.test(e.msg)));
+            assert.deepEqual(events, [], 'no login');
+        });
+    });
+
     describe('callers', () => {
         //
         //  system_menu_method.js destructures userLogin at require time, so

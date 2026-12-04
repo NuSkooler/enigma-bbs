@@ -11,6 +11,7 @@ const Events = require('./events.js');
 const UserProps = require('./user_property.js');
 const Log = require('./logger.js').log;
 const StatLog = require('./stat_log.js');
+const LoginLimiter = require('./login_limiter.js');
 const { generateActorKeyPair } = require('./activitypub/key_pair.js');
 
 //  deps
@@ -692,6 +693,11 @@ module.exports = class User {
                 hashParams,
                 (err, dk) => {
                     if (err) {
+                        //  given up on without hashing (the caller went, or
+                        //  too much was waiting): no attempt at the password
+                        if (LoginLimiter.isGateError(err)) {
+                            tempAuthInfo.notCounted = true;
+                        }
                         return callback(err);
                     }
 
@@ -706,6 +712,8 @@ module.exports = class User {
                     ) {
                         return callback(Errors.AccessDenied('Invalid password'));
                     }
+
+                    tempAuthInfo.passwordOk = true;
 
                     //  a legacy hash is upgraded once the login is accepted
                     //  (see upgradePasswordHash()), never for a refused one
@@ -785,8 +793,34 @@ module.exports = class User {
 
         async.waterfall(
             [
+                function checkAddressBudget(callback) {
+                    //
+                    //  A password check from an address over its failed
+                    //  login budget waits first (see core/login_limiter.js).
+                    //  Before the user name is looked up: the wait depends
+                    //  on the address alone. What follows runs in the
+                    //  attempt's store, so its derivation takes the
+                    //  attempt's place in the hash queue.
+                    //
+                    if (User.AuthFactor1Types.SSHPubKey === authInfo.type) {
+                        return callback(null);
+                    }
+                    LoginLimiter.beforeCheck(
+                        authInfo.remoteAddress,
+                        { isCallerGone: authInfo.isCallerGone },
+                        (err, attempt) => {
+                            tempAuthInfo.limiterAttempt = attempt;
+                            return callback(err);
+                        }
+                    );
+                },
                 function fetchUserId(callback) {
-                    //  get user ID
+                    //
+                    //  Should a stand-in derivation for a name that does not
+                    //  exist be added here (#1179, PR #1186), it runs inside
+                    //  the attempt; if the gate gives up on it, the answer is
+                    //  the gate's (see the end), whatever it passes on.
+                    //
                     User.getUserIdAndName(username, (err, uid, un) => {
                         tempAuthInfo.userId = uid;
                         tempAuthInfo.username = un;
@@ -902,6 +936,49 @@ module.exports = class User {
                 },
             ],
             err => {
+                //
+                //  The address's token comes back once factor 1 is accepted
+                //  (and, from the limiter itself, for a check given up on
+                //  before hashing); it is spent otherwise. Not for a right
+                //  password refused after all (the account was locked,
+                //  disabled or made inactive meanwhile): its answer is the
+                //  wrong ones', and so must its budget be.
+                //
+                //  With authInfo.deferRefund the caller gives it back
+                //  itself, through authInfo.refundAttempt(), once it has
+                //  accepted the login: for one whose answer to a right
+                //  password still refused (a second factor it can not ask
+                //  for) is the same as to a wrong one (REST).
+                //
+                const attempt = tempAuthInfo.limiterAttempt;
+
+                //
+                //  A derivation the gate gave up on (too busy, or the caller
+                //  went) answers with the gate's error, real name or not,
+                //  and counts toward nothing: the same answer and effects
+                //  for a name that does not exist (with a stand-in derivation,
+                //  should one be added) as for one that does.
+                //
+                if (attempt && attempt.gateError) {
+                    attempt.finish();
+                    if (authInfo.deferRefund) {
+                        authInfo.refundAttempt = () => {};
+                    }
+                    return cb(attempt.gateError);
+                }
+
+                const accepted = !err && true === tempAuthInfo.passwordOk;
+                if (attempt) {
+                    if (accepted && !authInfo.deferRefund) {
+                        attempt.succeeded();
+                    }
+                    attempt.finish();
+                }
+                if (authInfo.deferRefund) {
+                    authInfo.refundAttempt =
+                        accepted && attempt ? attempt.succeeded : () => {};
+                }
+
                 if (err) {
                     const isAccountStatusErr = [
                         ErrorReasons.Disabled,
@@ -1079,10 +1156,10 @@ module.exports = class User {
                                 groupStmt.run(group, self.userId);
                             }
                         })();
-                        return callback(null);
                     } catch (err) {
                         return callback(err);
                     }
+                    return callback(null);
                 },
 
                 //  3. Async: NewUserPrePersist event — fires after DB commit so userId is set.
@@ -1465,19 +1542,21 @@ module.exports = class User {
     //  first user there is.
     //
     static getUserIdAndName(username, cb) {
+        //  callbacks run outside the try (see getUserName())
+        let row;
         try {
-            const row = userDb
+            row = userDb
                 .prepare(
                     `SELECT id, user_name FROM user WHERE user_name = ? COLLATE NOCASE;`
                 )
                 .get(username);
-            if (row) {
-                return cb(null, row.id, row.user_name);
-            }
-            return cb(Errors.DoesNotExist('No matching username'));
         } catch (err) {
             return cb(err);
         }
+        if (row) {
+            return cb(null, row.id, row.user_name);
+        }
+        return cb(Errors.DoesNotExist('No matching username'));
     }
 
     //
@@ -1486,19 +1565,20 @@ module.exports = class User {
     //  check each name found exactly.
     //
     static getUserIdsAndNamesLike(pattern, cb) {
+        let rows;
         try {
-            const rows = userDb
+            rows = userDb
                 .prepare(
                     `SELECT id, user_name FROM user WHERE user_name LIKE ? ESCAPE '\\';`
                 )
                 .all(pattern);
-            return cb(
-                null,
-                rows.map(row => ({ userId: row.id, userName: row.user_name }))
-            );
         } catch (err) {
             return cb(err);
         }
+        return cb(
+            null,
+            rows.map(row => ({ userId: row.id, userName: row.user_name }))
+        );
     }
 
     static getUserByUsername(username, cb) {
@@ -1511,8 +1591,9 @@ module.exports = class User {
     }
 
     static getUserIdAndNameByRealName(realName, cb) {
+        let row;
         try {
-            const row = userDb
+            row = userDb
                 .prepare(
                     `SELECT id, user_name
                     FROM user
@@ -1523,13 +1604,13 @@ module.exports = class User {
                     );`
                 )
                 .get(realName);
-            if (row) {
-                return cb(null, row.id, row.user_name);
-            }
-            return cb(Errors.DoesNotExist('No matching real name'));
         } catch (err) {
             return cb(err);
         }
+        if (row) {
+            return cb(null, row.id, row.user_name);
+        }
+        return cb(Errors.DoesNotExist('No matching real name'));
     }
 
     static getUserIdAndNameByLookup(lookup, cb) {
@@ -1575,21 +1656,22 @@ module.exports = class User {
             sql += ';';
         }
 
+        const properties = {};
         try {
-            const properties = {};
             for (const row of userDb.prepare(sql).iterate(userId)) {
                 properties[row.prop_name] = row.prop_value;
             }
-            return cb(null, properties);
         } catch (err) {
             return cb(err, null);
         }
+        return cb(null, properties);
     }
 
     //  :TODO: make this much more flexible - propValue should allow for case-insensitive compare, etc.
     static getUserIdsWithProperty(propName, propValue, cb) {
+        let userIds;
         try {
-            const userIds = userDb
+            userIds = userDb
                 .prepare(
                     `SELECT user_id
                     FROM user_property
@@ -1597,19 +1679,20 @@ module.exports = class User {
                 )
                 .all(propName, propValue)
                 .map(r => r.user_id);
-            return cb(null, userIds);
         } catch (err) {
             return cb(err, []);
         }
+        return cb(null, userIds);
     }
 
     static getUserCount(cb) {
+        let row;
         try {
-            const row = userDb.prepare(`SELECT count() AS user_count FROM user;`).get();
-            return cb(null, row.user_count);
+            row = userDb.prepare(`SELECT count() AS user_count FROM user;`).get();
         } catch (err) {
             return cb(err);
         }
+        return cb(null, row.user_count);
     }
 
     static getUserList(options, cb) {
@@ -1626,18 +1709,19 @@ module.exports = class User {
             );
         }
 
+        let userList;
         try {
-            const userList = userDb
+            userList = userDb
                 .prepare(
                     `SELECT u.id as userId, u.user_name as userName, ${asList.join(', ')}
                     FROM user u ${joinList.join(' ')}
                     ORDER BY u.user_name;`
                 )
                 .all();
-            return cb(null, userList);
         } catch (err) {
             return cb(err);
         }
+        return cb(null, userList);
     }
 
     static generatePasswordDerivedKeyAndSalt(password, cb) {
@@ -1701,10 +1785,10 @@ module.exports = class User {
                 stmt.run(userId, UserProps.PassPbkdf2Salt, info.salt);
                 stmt.run(userId, UserProps.PassPbkdf2Dk, info.dk);
                 stmt.run(userId, UserProps.PassHashParams, JSON.stringify(User.PBKDF2));
-                return cb(null);
             } catch (dbErr) {
                 return cb(dbErr);
             }
+            return cb(null);
         });
     }
 
@@ -1723,14 +1807,22 @@ module.exports = class User {
             options = User.PBKDF2;
         }
 
-        password = Buffer.from(password).toString('hex');
-
-        crypto.pbkdf2(
-            password,
-            salt,
-            options.iterations,
-            options.keyLen,
-            options.digest,
+        //
+        //  Within the board-wide limit on derivations (see
+        //  core/login_limiter.js). Bad input throws here, inside the gate,
+        //  which gives the slot back and calls back with the error.
+        //
+        LoginLimiter.withHashSlot(
+            done => {
+                crypto.pbkdf2(
+                    Buffer.from(password).toString('hex'),
+                    salt,
+                    options.iterations,
+                    options.keyLen,
+                    options.digest,
+                    done
+                );
+            },
             (err, dk) => {
                 if (err) {
                     return cb(err);

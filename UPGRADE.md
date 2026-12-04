@@ -2,15 +2,15 @@
 This document covers information for keeping your system updated through periodic upgrades as well as version-to-version upgrade notes. **Be sure to read these notes for _any_ upgrade!**
 
 # Before Upgrading
-1. Always back up your system! (See [Administration - Backing Up Your System](./website/src/content/docs/admin/administration.md#backing-up-your-system))
+1. Always back up your system! (See [Administration - Backing Up Your System](https://enigma-bbs.github.io/admin/administration/#backing-up-your-system))
 2. Seriously, always back up your system!
 3. Review the version to version release notes within this document.
-4. [Upgrade](./website/src/content/docs/admin/upgrading.md)
+4. [Upgrade](https://enigma-bbs.github.io/admin/upgrading/)
 
 # The Upgrade Process
 ENiGMA½ does not currently have much of a "release process" in that instead, it is expected that if you want new features, you will `git pull` them to your system.
 
-Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details around this process.
+Refer to [Upgrading](https://enigma-bbs.github.io/admin/upgrading/) for details around this process.
 
 # Problems
 1. Check [TROUBLESHOOTING](TROUBLESHOOTING.md) first.
@@ -19,6 +19,34 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
 # Version to Version Notes
 > :warning: Be sure to inspect these notes during any upgrades!
+
+## Unreleased
+
+_Notes for changes merged since the last release. They apply when you upgrade to the next release, or now if you track `master`._
+
+* **The SSH identification string changed** ([#1193](https://github.com/NuSkooler/enigma-bbs/issues/1193)), from `SSH-2.0-enigma-bbs-<version>-srv` to `SSH-2.0-ENiGMA_BBS_<version>`, so that strict clients such as SyncTERM can connect. Nothing to do unless something of yours matches the old string, such as a fail2ban filter, a monitoring check or a firewall rule: update it to the new one. A pre-release reads `SSH-2.0-ENiGMA_BBS_0.7.0_rc.1`.
+
+* **Docker: `:latest` becomes the latest release, and `master` moves to `:edge`** ([#1197](https://github.com/NuSkooler/enigma-bbs/issues/1197)). Until now every push to `master` was published as `enigmabbs/enigma-bbs:latest`, the only tag.
+
+  **What changes by itself:** once 0.7.0 is released, `:latest` is the highest release and changes only when there is a new one; `master` is published as `:edge`. Each release is also published as `:X.Y.Z` (e.g. `:0.7.0`), which never changes, and `:X.Y` (e.g. `:0.7`), which follows that line's patch releases. A release candidate is published only as `:X.Y.Z-rc.N`. Until 0.7.0 is released, `:latest` still follows `master`, and `:edge` already does.
+
+  **Action:** Docker users who want to keep getting every change on `master` switch their image to `enigmabbs/enigma-bbs:edge`. To stay on a release line, use `:0.7`; to pin one release, `:0.7.0`. If you stay on `:latest`, you get releases only, starting with 0.7.0. See [Docker](https://enigma-bbs.github.io/installation/docker/#image-tags).
+
+* **Docker: copy uploads, mail, avatars and web content out of the old container before you recreate it** ([#1217](https://github.com/NuSkooler/enigma-bbs/issues/1217), [#1221](https://github.com/NuSkooler/enigma-bbs/issues/1221), [#1227](https://github.com/NuSkooler/enigma-bbs/issues/1227)). Until now, unless you mounted them yourself or pointed your config at the volumes, four directories were kept inside the container and were lost whenever it was recreated: `file_base/`, where the file base stores uploads by default (the image's volume is `filebase/`), `mail/`, where the default FTN/BSO paths and inbound email keep queued and untossed mail (the volume is `/mail`), `userdata/` (avatars) and `www/`.
+
+  **What changes by itself:** when nothing is mounted at `/enigma-bbs/file_base`, the container links it to the `filebase` volume, and when nothing is mounted at `/enigma-bbs/mail`, it links that to the `/mail` volume, so the default paths store into the volumes. No config change is needed. A `fileBase.areaStoragePrefix` you already pointed at `/enigma-bbs/filebase/`, mail paths that already point at `/mail/...`, and a mount of your own at either path keep working as they are. `userdata` is now a volume. At each start the container logs how many of the image's stock art, config, mods and web files your mounted directories lack; see [Docker](https://enigma-bbs.github.io/installation/docker/#stock-files-after-an-upgrade).
+
+  **Action:** before you recreate the container with the new image, and while the old one is still **running** (`docker exec` needs a running container; `docker start ENiGMABBS` first if it's stopped), copy what it holds onto the host. From the directory with your other volumes:
+
+  ```bash
+  docker exec ENiGMABBS sh -c 'cp -a /enigma-bbs/file_base/. /enigma-bbs/filebase/'
+  docker exec ENiGMABBS sh -c 'cp -a /enigma-bbs/mail/. /mail/'
+  docker cp ENiGMABBS:/enigma-bbs/userdata/. ./userdata/
+  ```
+
+  The first two copy uploads and mail into your `filebase` and `/mail` volumes from inside the container, where they can write to them. A copy of a directory that is not there just fails: nothing was stored in it. Skip the first if you mounted `file_base` yourself, and the second if you mounted `/enigma-bbs/mail` yourself; those are already on the host. Stop your mailer (or the BBS's own BinkP polling) first if you can, so nothing is half written while you copy. Then add `-v "$(pwd)/userdata:/enigma-bbs/userdata"` to your `docker run` (or the same volume to your compose file). Without it the container still starts, but `userdata` is not kept when it is recreated.
+
+  If you changed or added files in `www/`, also `docker cp ENiGMABBS:/enigma-bbs/www/. ./www/` and mount it with `-v "$(pwd)/www:/enigma-bbs/www"`. A mounted `www` no longer gets the stock templates from new images, so after each upgrade compare it with the image's: `docker exec ENiGMABBS diff -ru /enigma-bbs-pre/www /enigma-bbs/www`. If you never changed `www`, leave it unmounted and it comes from each new image.
 
 ## 0.6.2-beta to 0.6.3-beta
 
@@ -56,7 +84,7 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
   **What changes by itself:** interrupts, help pages and pauses that clear the screen pause the background drawing (`drawInBackground()`) of the views under them while they wait, and redraw them once afterwards. Interrupts and the stock help pages also keep every key, including the one that dismisses them, from the forms underneath.
 
-  **Action:** none for most mods. A `drawInBackground()` draw function should only draw: while the screen is covered it still runs, but its output is thrown away, and the view gets a full `redraw()` afterwards. If a view of yours changes state inside its draw function, move that change before the call. See [When something covers the screen](website/src/content/docs/art/views/views.md#when-something-covers-the-screen).
+  **Action:** none for most mods. A `drawInBackground()` draw function should only draw: while the screen is covered it still runs, but its output is thrown away, and the view gets a full `redraw()` afterwards. If a view of yours changes state inside its draw function, move that change before the call. See [When something covers the screen](https://enigma-bbs.github.io/art/views/views/#when-something-covers-the-screen).
 
 * **Mod authors: a menu that has been left stops** (new `hasLeftMenu()`). Nothing in your configuration, menus, art or themes needs to change.
 
@@ -68,7 +96,7 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
   **What changes by itself:** `leave()` now destroys every form still in the menu's `viewControllers`. A destroyed form cannot be attached again: `setFocus(true)`, `activate()`, `attachClientEvents()` and `switchFocus()` on it do nothing (a debug log line says so). Before, a callback that finished after the caller had left the menu could re-attach one of its forms, and keys typed on the next menu reached it too. A reload, or coming back to the menu, creates a new instance with new forms, which is unaffected. `removeViewController()`, `setFocus(false)` and `detachClientEvents()` keep their meaning: they detach the form (and tear it down), and `setFocus(true)` attaches it again, as before.
 
-  **Action:** none for most mods. Only a module that attaches one of its forms after its menu was left notices, and that was already a bug. See [Form states](website/src/content/docs/art/views/views.md#form-states).
+  **Action:** none for most mods. Only a module that attaches one of its forms after its menu was left notices, and that was already a bug. See [Form states](https://enigma-bbs.github.io/art/views/views/#form-states).
 
 * **Mod authors: the full screen editor keeps its forms' view listeners.** Nothing in your configuration, menus, art or themes needs to change, and nothing changes for a mod that does not extend the full screen editor (`core/fse.js`).
 
@@ -93,7 +121,7 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
   The stock templates and the luciano_blocktronics theme have been fixed (`MET3` to `ME3`, and a few theme keys such as `ET8`/`ET9` to `ME8`/`SM9` on the user config screen). Your own copies of menus made from older templates are not changed; fix them when convenient.
 
-  **New, opt-in:** `position` in an `mci` block places a view (see [Placing Views from Configuration](website/src/content/docs/art/mci.md#placing-views-from-configuration)). It does nothing unless you add it.
+  **New, opt-in:** `position` in an `mci` block places a view (see [Placing Views from Configuration](https://enigma-bbs.github.io/art/mci/#placing-views-from-configuration)). It does nothing unless you add it.
 
 ## 0.6.0-beta to 0.6.1-beta
 
@@ -121,7 +149,7 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
   **What changes by itself:** padded and truncated text that carries `||`, `|CF##`, an unknown `|XY` or a pipe-coded MCI value now takes the columns it shows, so it can sit up to one column per `||` (or a few per `|CF##`) differently than before. In message bodies, `|1A`-style text shows as typed and `|CF##` moves the cursor in ANSI messages. The REST API's `stripAnsi` (on by default) now strips pipe codes as well as ANSI, so API clients get message and file text without `|07`-style codes; pass `?stripAnsi=false` for the raw text, as before.
 
-  **Theme authors:** if you added or removed spaces in a padded format to make up for `||` or `|CF##` being miscounted, take them out. See [Colour Codes](website/src/content/docs/art/colour-codes.md) for the codes, and for how they differ from Mystic's and Renegade's.
+  **Theme authors:** if you added or removed spaces in a padded format to make up for `||` or `|CF##` being miscounted, take them out. See [Colour Codes](https://enigma-bbs.github.io/art/colour-codes/) for the codes, and for how they differ from Mystic's and Renegade's.
 
   **A button's `itemFormat` value is no longer rendered twice.** In a button view (`%BT`) with an `itemFormat` or `focusItemFormat`, `{text}` is now the button's text as it is drawn without the format: the format's own codes render, but a pipe left in the text (from `||` in the text, or an MCI value holding one) stays a pipe. Before, it was read as a code a second time. If a theme relied on that, for example a button text of `||07` to get colour 07 inside the format, put the colour code in the text as `|07` or in the `itemFormat` itself. Text and edit fields take no `itemFormat` from a theme, and menu views format their items their own way, so neither is affected.
 
@@ -129,7 +157,7 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
   **What changes by itself:** if other software shares your outbound and queues `^` or `#` attachments from somewhere else (a separate tosser routing files through its own inbound, for example), those files are still sent, but no longer deleted or truncated afterwards. The log says `outside the mail directories` and `oputil bso list` shows them as `KEPT`. A flow file entry naming a file in ENiGMA½'s configuration, security, database or log directories is no longer sent at all (`REFUSED`). A `#` line whose file is a symlink is still sent and marked sent, but no longer truncated (the log says so); a `^` symlink in a mail directory removes the link, never what it points to. Recovering a moved packet by its name beside the flow file now needs a `^`, `-` or `#` line whose stored path points into a directory named like an outbound (`outbound`, a network's outbound directory, either with a zone suffix, or a point directory). Other entries whose file sits beside the flow file are not sent; `oputil bso list` shows them as `MISFILED` and `prune` leaves them alone, so fix the path or move the file back.
 
-  **Action:** if you see `KEPT` entries that should be removed after sending, add their directory to the new `scannerTossers.ftn_bso.binkp.flowDispositionRoots` list. See [`flowDispositionRoots`](website/src/content/docs/messageareas/binkp.md#binkpflowdispositionroots).
+  **Action:** if you see `KEPT` entries that should be removed after sending, add their directory to the new `scannerTossers.ftn_bso.binkp.flowDispositionRoots` list. See [`flowDispositionRoots`](https://enigma-bbs.github.io/messageareas/binkp/#binkpflowdispositionroots).
 
 * **Flow file lines are read the way other mailers read them.** This changes nothing for lines ENiGMA½ writes itself.
 
@@ -143,29 +171,29 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
   **Action:** none.
 
-* **ATASCII (Atari) callers (new, optional).** ENiGMA½ can now talk to Atari 8-bit style terminals: SyncTERM and IcyTerm in their Atari modes, and, through a dedicated Telnet port, terminal programs that announce nothing (real Atari hardware has not been tested). See [ATASCII (Atari) Callers](website/src/content/docs/servers/loginservers/atascii.md).
+* **ATASCII (Atari) callers (new, optional).** ENiGMA½ can now talk to Atari 8-bit style terminals: SyncTERM and IcyTerm in their Atari modes, and, through a dedicated Telnet port, terminal programs that announce nothing (real Atari hardware has not been tested). See [ATASCII (Atari) Callers](https://enigma-bbs.github.io/servers/loginservers/atascii/).
 
   **What changes by itself:** a caller whose terminal announces the Telnet terminal type `ATASCII` is now sent ATASCII. Before, such a caller was sent ANSI, which an ATASCII terminal prints as a screen of escape codes. They see your existing menus and art translated, in one colour and wrapped at 40 columns: readable, not pretty, and in most stock menus the item in focus looks the same as the others, because the stock theme marks focus with brightness, which one colour cannot show. Nothing changes for ANSI or PETSCII callers, and nothing in your configuration, menus or themes is touched.
 
-  **Action:** none, unless you want to offer ATASCII callers a proper board. Then either build your own menus, art and theme for them (showing focus with reverse video or a background colour), or start from the ATASCII starter (the PETSCII starter's menu tree laid out for a 40x24 Atari screen, with login, messages, who's online and last callers, plus a theme of placeholder art). A new board is offered it by `oputil.js config new`, after the PETSCII question. On an existing board it is four manual steps, in [An existing board](website/src/content/docs/servers/loginservers/atascii.md#an-existing-board): include the ATASCII menu file, add a `TE[atascii]` branch to `telnetConnected` (beside the `TE[petscii]` one if you have the PETSCII starter), copy the starter theme into your themes directory, and set `theme.emulations.atascii`. Do not copy an ATASCII theme into your themes directory without also routing ATASCII callers to menus made for it: such a theme is given to every ATASCII caller, and almost none of your stock menus have art in it.
+  **Action:** none, unless you want to offer ATASCII callers a proper board. Then either build your own menus, art and theme for them (showing focus with reverse video or a background colour), or start from the ATASCII starter (the PETSCII starter's menu tree laid out for a 40x24 Atari screen, with login, messages, who's online and last callers, plus a theme of placeholder art). A new board is offered it by `oputil.js config new`, after the PETSCII question. On an existing board it is four manual steps, in [An existing board](https://enigma-bbs.github.io/servers/loginservers/atascii/#an-existing-board): include the ATASCII menu file, add a `TE[atascii]` branch to `telnetConnected` (beside the `TE[petscii]` one if you have the PETSCII starter), copy the starter theme into your themes directory, and set `theme.emulations.atascii`. Do not copy an ATASCII theme into your themes directory without also routing ATASCII callers to menus made for it: such a theme is given to every ATASCII caller, and almost none of your stock menus have art in it.
 
   **Keys:** for every ATASCII session, CTRL W is Page Up, CTRL Z is Page Down and CTRL X is End, because an Atari keyboard has none of those keys. If you already run your own menus for ATASCII callers, those three Ctrl combinations no longer arrive as themselves. ESC, and CTRL combinations other than those three and CTRL H, I, J and M, arrive as themselves.
 
   **Limits to know:** an Atari-mode terminal cannot type `` ` ``, `{`, `}` or `~`; native `.ata` art goes out as it is, and SyncTERM draws five ESC-prefixed glyphs (the escape symbol and the arrows) as other characters; doors receive ATASCII key codes untranslated, so keep them away from ATASCII callers with `TE[ansi]`; SSH callers are not routed to the starter menus.
 
-* **PETSCII (Commodore) callers (new, optional).** ENiGMA½ can now talk to Commodore-style terminals: SyncTERM and IcyTerm in their C64 or C128 modes, and terminal programs on real hardware through a dedicated Telnet port. See [PETSCII (Commodore) Callers](website/src/content/docs/servers/loginservers/petscii.md).
+* **PETSCII (Commodore) callers (new, optional).** ENiGMA½ can now talk to Commodore-style terminals: SyncTERM and IcyTerm in their C64 or C128 modes, and terminal programs on real hardware through a dedicated Telnet port. See [PETSCII (Commodore) Callers](https://enigma-bbs.github.io/servers/loginservers/petscii/).
 
   **What changes by itself:** a caller whose terminal announces the Telnet terminal type `PETSCII` is now sent PETSCII. Before, such a caller was sent ANSI, which a PETSCII terminal prints as a screen of escape codes. They see your existing menus and art translated and wrapped at 40 columns: readable, not pretty. Nothing changes for ANSI callers, and nothing in your configuration, menus or themes is touched.
 
-  **Action:** none, unless you want to offer PETSCII callers a proper board. Then either build your own menus, art and theme for them, or start from the PETSCII starter (a small 40 column menu tree with login, messages, who's online and last callers, plus a theme of placeholder art). A new board is offered it by `oputil.js config new`. On an existing board it is four manual steps, in [An existing board](website/src/content/docs/servers/loginservers/petscii.md#an-existing-board): include the PETSCII menu file, add one `TE[petscii]` branch to `telnetConnected`, copy the starter theme into your themes directory, and set `theme.emulations.petscii`. Do not copy a PETSCII theme into your themes directory without also routing PETSCII callers to menus made for it: such a theme is given to every PETSCII caller, and almost none of your stock menus have art in it.
+  **Action:** none, unless you want to offer PETSCII callers a proper board. Then either build your own menus, art and theme for them, or start from the PETSCII starter (a small 40 column menu tree with login, messages, who's online and last callers, plus a theme of placeholder art). A new board is offered it by `oputil.js config new`. On an existing board it is four manual steps, in [An existing board](https://enigma-bbs.github.io/servers/loginservers/petscii/#an-existing-board): include the PETSCII menu file, add one `TE[petscii]` branch to `telnetConnected`, copy the starter theme into your themes directory, and set `theme.emulations.petscii`. Do not copy a PETSCII theme into your themes directory without also routing PETSCII callers to menus made for it: such a theme is given to every PETSCII caller, and almost none of your stock menus have art in it.
 
   **Keys:** for every PETSCII session, F1 is Escape, F3 is Page Up and F5 is Page Down, because a Commodore keyboard has none of those keys. If you already run your own menus for PETSCII callers, those three function keys no longer arrive as themselves.
 
-  **Also new and optional:** additional Telnet listeners (`loginServers.telnet.listeners`), each with its own port, `firstMenu` and `emulation`; the `TE[...]` [ACS](website/src/content/docs/configuration/acs.md) code for a session's terminal emulation; `info.emulation` in a [theme](website/src/content/docs/art/themes.md#terminal-emulation); and `skipFileBase` for the [new scan](website/src/content/docs/modules/new-scan.md) module.
+  **Also new and optional:** additional Telnet listeners (`loginServers.telnet.listeners`), each with its own port, `firstMenu` and `emulation`; the `TE[...]` [ACS](https://enigma-bbs.github.io/configuration/acs/) code for a session's terminal emulation; `info.emulation` in a [theme](https://enigma-bbs.github.io/art/themes/#terminal-emulation); and `skipFileBase` for the [new scan](https://enigma-bbs.github.io/modules/new-scan/) module.
 
 * **Amiga doors (new, optional).** The `amiga_door` menu module runs AmiExpress (/X) XIM doors inside an embedded vAmiga emulator. It depends on the new `enigma-vamiga` npm package, which bundles the emulator core (WebAssembly) and the AROS replacement Kickstart, so no external emulator, Kickstart ROM or Workbench is needed.
 
-  **Action:** run `npm install` after upgrading so the new dependency is present. Nothing else changes unless you add Amiga doors: see [Amiga Doors](website/src/content/docs/doors/amiga.md) for building a door image with `misc/amiga_door/image/make_image.sh` and the `doorMyGameAmiga` example in `misc/menu_templates/doors.in.hjson`. The one new system setting, `doors.amiga.snapshotCacheEntries` (default 4), caps how many booted-machine snapshots are kept in memory; each is about 1.5 MB.
+  **Action:** run `npm install` after upgrading so the new dependency is present. Nothing else changes unless you add Amiga doors: see [Amiga Doors](https://enigma-bbs.github.io/doors/amiga/) for building a door image with `misc/amiga_door/image/make_image.sh` and the `doorMyGameAmiga` example in `misc/menu_templates/doors.in.hjson`. The one new system setting, `doors.amiga.snapshotCacheEntries` (default 4), caps how many booted-machine snapshots are kept in memory; each is about 1.5 MB.
 
   **From a development build with Amiga doors (enigma-vamiga 0.1.x).** The module now needs enigma-vamiga 0.2.0 or later and refuses to start doors on 0.1.x, saying so in the log; `npm install` brings it in; restart ENiGMA afterwards, because the package is checked once, when the module loads. The emulator's disk is now the door's image file: what a door writes goes into the image as it writes it, after a hangup or a crash as much as after a clean exit, and the image is synced when the session ends. There is no copy-and-rename any more, so keep your own copy of an image whose data you would not want to lose. `persistOn` no longer does anything; a menu that has it still loads, with one warning per door in the log, and you can delete it. `persist: false` still keeps the image unchanged, but such a door no longer runs while a persisting door is using the same image (nor the other way round): callers get the usual busy message. Images must be named `.hdf`. Cached snapshots from 0.1.x are refused and rebuilt on their own. Expect much less memory per session with large images (about 60 MB whatever the image size; a 100 MB image cost about 340 MB) and about 40% more CPU per idle door (about 7% of a core instead of 5%).
 
@@ -173,11 +201,11 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
 * **PM2: raise `kill_timeout` to 20000.** ENiGMA½ now shuts down in order on `SIGTERM` as well as `SIGINT`, and takes up to about 3 seconds when Amiga doors are running (15 seconds at the very most, if a step hangs). PM2 sends `SIGKILL` 1600 ms after asking a process to stop, unless told otherwise, which can land in the middle of that.
 
-  **Action:** if you run ENiGMA½ under `pm2`, set `kill_timeout: 20000` in your ecosystem file, or start it with `pm2 start main.js --kill-timeout 20000`. The Docker image now sets `PM2_KILL_TIMEOUT=20000` for `pm2-runtime` itself; give the container longer than that to stop (`docker stop -t 30`, or `stop_grace_period: 30s` in Compose), since Docker's default is 10 seconds. Under systemd the default `TimeoutStopSec` of 90 seconds is enough. See [Stopping](website/src/content/docs/installation/production.md#stopping).
+  **Action:** if you run ENiGMA½ under `pm2`, set `kill_timeout: 20000` in your ecosystem file, or start it with `pm2 start main.js --kill-timeout 20000`. The Docker image now sets `PM2_KILL_TIMEOUT=20000` for `pm2-runtime` itself; give the container longer than that to stop (`docker stop -t 30`, or `stop_grace_period: 30s` in Compose), since Docker's default is 10 seconds. Under systemd the default `TimeoutStopSec` of 90 seconds is enough. See [Stopping](https://enigma-bbs.github.io/installation/production/#stopping).
 
-* **Docker image: new archivers, and RARLAB `unrar` in place of `unrar-free`** ([#905](https://github.com/NuSkooler/enigma-bbs/issues/905), [#906](https://github.com/NuSkooler/enigma-bbs/issues/906)). The image now has everything the default archivers and description tools call, including `zip`/`unzip`, `exiftool`, `xdms` and [unarc](website/src/content/docs/configuration/archivers.md#unarc), and reads Amiga LZX and Atari ATR with unarc through the new `ENIGMA_UNARC_ARCHIVERS` variable. `unrar-free` is gone.
+* **Docker image: new archivers, and RARLAB `unrar` in place of `unrar-free`** ([#905](https://github.com/NuSkooler/enigma-bbs/issues/905), [#906](https://github.com/NuSkooler/enigma-bbs/issues/906)). The image now has everything the default archivers and description tools call, including `zip`/`unzip`, `exiftool`, `xdms` and [unarc](https://enigma-bbs.github.io/configuration/archivers/#unarc), and reads Amiga LZX and Atari ATR with unarc through the new `ENIGMA_UNARC_ARCHIVERS` variable. `unrar-free` is gone.
 
-  **Action:** none, unless your `config.hjson` changes the `Rar` archiver to work with `unrar-free` (a `cmd` of `unrar-free`, or your own `entryMatch`): remove that, and the default, written for RARLAB's `unrar`, applies. An `Atr` or `Lzx` entry of your own replaces the image's unarc redirection outright, so it must be a complete archiver entry; a partial one such as `Lzx: { list: { cmd: "my-unlzx" } }` leaves LZX listing broken. To re-describe files stored while the image lacked a tool, rescan their areas: `docker exec ENiGMABBS ./oputil.js fb scan --full --update AREA_TAG`. The rescan updates descriptions only; such files stay recorded as plain files. See [Docker](website/src/content/docs/installation/docker.md#archivers-and-file-descriptions).
+  **Action:** none, unless your `config.hjson` changes the `Rar` archiver to work with `unrar-free` (a `cmd` of `unrar-free`, or your own `entryMatch`): remove that, and the default, written for RARLAB's `unrar`, applies. An `Atr` or `Lzx` entry of your own replaces the image's unarc redirection outright, so it must be a complete archiver entry; a partial one such as `Lzx: { list: { cmd: "my-unlzx" } }` leaves LZX listing broken. To re-describe files stored while the image lacked a tool, rescan their areas: `docker exec ENiGMABBS ./oputil.js fb scan --full --update AREA_TAG`. The rescan updates descriptions only; such files stay recorded as plain files. See [Docker](https://enigma-bbs.github.io/installation/docker/#archivers-and-file-descriptions).
 
 * **`enabled: false` on a server is now obeyed.** It was ignored for Telnet: a board with `loginServers.telnet.enabled: false` in its `config.hjson` still accepted Telnet callers.
 
@@ -211,19 +239,19 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
 * **ActivityPub: the board has an instance actor** ([#966](https://github.com/NuSkooler/enigma-bbs/issues/966)). Fetches the board makes for itself are now signed as an `Application` actor at `/_enig/ap/actor`, so servers that answer only signed fetches answer them. Its key is made at the first start, about a second after it, and stored in `db/activitypub.sqlite3`; keep it, since remote servers that cached the key do not all pick up a new one at once. WebFinger finds it as `acct:<domain>@<domain>`, so a local user named exactly like your web domain is no longer found through WebFinger; the log warns at startup if you have one.
 
-  **Action:** none, unless that warning appears. Behind a reverse proxy, nothing new needs forwarding: it is under `/_enig/` like every other ActivityPub URL. See [Instance Actor](website/src/content/docs/servers/contentservers/activitypub-handler.md#instance-actor).
+  **Action:** none, unless that warning appears. Behind a reverse proxy, nothing new needs forwarding: it is under `/_enig/` like every other ActivityPub URL. See [Instance Actor](https://enigma-bbs.github.io/servers/contentservers/activitypub-handler/#instance-actor).
 
 * **ActivityPub: a fediverse server on your own network needs `allowedPrivateAddresses`** ([#966](https://github.com/NuSkooler/enigma-bbs/issues/966)). Outbound requests now refuse a name that resolves to a private address, so a server on your LAN whose name resolves privately can no longer federate until it is listed. Your board's own URLs are exempt and need nothing.
 
-  **Action:** if you federate with such a server, add its address or range to `contentServers.web.handlers.activityPub.allowedPrivateAddresses`; see [ActivityPub Web Handler](website/src/content/docs/servers/contentservers/activitypub-handler.md#servers-on-your-own-network).
+  **Action:** if you federate with such a server, add its address or range to `contentServers.web.handlers.activityPub.allowedPrivateAddresses`; see [ActivityPub Web Handler](https://enigma-bbs.github.io/servers/contentservers/activitypub-handler/#servers-on-your-own-network).
 
 * **Event scheduler: new built-in tasks, more logging, and checked entries** ([#440](https://github.com/NuSkooler/enigma-bbs/issues/440)). Four built-in events appear (`optimizeDatabases`, `checkpointDatabases`, `backupDatabases`, `tossInboundNow`); none has a schedule, so none runs unless asked, and a startup line lists them. `schedule` is now optional, so an entry with only an `action` is accepted as a manual-only task instead of being rejected as invalid. Each event run now logs its start and end at `info`, a failing `@method` logs at `warn` instead of `debug`, and a scheduled run skipped because the previous run is still going is logged at `info`. An `@execute` action whose process is ended by a signal now counts as failed; before, only a non-zero exit code did.
 
-  **Action:** none required. `oputil.js config validate` now knows the members an event entry may have (`schedule`, `action`, `args`, `desc`, `confirm`, `manual`, `enabled`, `timeout`) and warns about any other, so run it once: a warning on an entry of yours is most likely a misspelling. To switch off a built-in event, set `enabled: false` on it. See [Event Scheduler](website/src/content/docs/configuration/event-scheduler.md).
+  **Action:** none required. `oputil.js config validate` now knows the members an event entry may have (`schedule`, `action`, `args`, `desc`, `confirm`, `manual`, `enabled`, `timeout`) and warns about any other, so run it once: a warning on an entry of yours is most likely a misspelling. To switch off a built-in event, set `enabled: false` on it. See [Event Scheduler](https://enigma-bbs.github.io/configuration/event-scheduler/).
 
 * **The WFC task screen reaches new installations only** ([#440](https://github.com/NuSkooler/enigma-bbs/issues/440)). Your `menu.hjson` is yours and is never rewritten, so <kbd>T</kbd> does nothing on an upgraded board until you add it.
 
-  **Action:** to get the task screen, copy from `misc/menu_templates/main.in.hjson` into `mainMenuWaitingForCaller` in your `menu.hjson`: the `t` / `shift + t` key on form `0` (`action: @method:displayTasks`), the new forms `5` (the task screen) and `6` (its confirm prompt), and the `tasks: wfctasks` and `taskPrompt: wfctaskprompt` art keys. The art is optional: without `wfctasks` a plain text list is shown, and without `wfctaskprompt` a plain `[y/N]` question. A theme of your own can add the formats listed under [WFC: Tasks](website/src/content/docs/modules/wfc.md#tasks); `luciano_blocktronics` ships them. The activity ticker now shows failed and overdue tasks by default; set `taskFailed: ""` and `taskOverdue: ""` under `ticker.events` to turn that off.
+  **Action:** to get the task screen, copy from `misc/menu_templates/main.in.hjson` into `mainMenuWaitingForCaller` in your `menu.hjson`: the `t` / `shift + t` key on form `0` (`action: @method:displayTasks`), the new forms `5` (the task screen) and `6` (its confirm prompt), and the `tasks: wfctasks` and `taskPrompt: wfctaskprompt` art keys. The art is optional: without `wfctasks` a plain text list is shown, and without `wfctaskprompt` a plain `[y/N]` question. A theme of your own can add the formats listed under [WFC: Tasks](https://enigma-bbs.github.io/modules/wfc/#tasks); `luciano_blocktronics` ships them. The activity ticker now shows failed and overdue tasks by default; set `taskFailed: ""` and `taskOverdue: ""` under `ticker.events` to turn that off.
 
 * **`!BINKP` is replaced by the `binkpPullNow` WFC task** ([#440](https://github.com/NuSkooler/enigma-bbs/issues/440)). Two built-in manual-only events are added, `exportOutboundNow` and `binkpPullNow`, and appear on the WFC task screen and in the startup line naming manual-only events. The `!BINKP` command and the `sysopBinkpPollNow` menu are removed from `misc/menu_templates/main.in.hjson`. They never worked: the command's `acs: SU` is not an ACS code, so it was refused for everyone (with `Invalid ACS string!` in the log). The `binkp/binkp_poll_module` module is kept, but it now runs the full pull cycle (every node `binkp.pullSchedule` would dial, plus any with mail waiting) instead of dialing only nodes with mail waiting.
 
@@ -231,11 +259,11 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
 * **Reverse proxies on a public address must be listed in `trustedProxies`** ([#981](https://github.com/NuSkooler/enigma-bbs/issues/981)). The new top-level `trustedProxies` setting names the proxies whose `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Proto` headers are believed. Its default covers loopback and the private ranges (`127.0.0.0/8`, `::1/128`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`). The WebSocket login server with `proxied: true` used to accept those headers from any peer; it now ignores them from a peer not in the list, so such a connection gets the proxy's address and is not treated as secure. The web server is unchanged unless you set the new `contentServers.web.proxied: true`, which makes its rate limits per visitor by using the forwarded address from a trusted proxy.
 
-  **Action:** none if your proxy runs on the same host, in another container or on the LAN. If it connects from any other address, add that address to `trustedProxies` in `config.hjson`; the log names it at `warn` (`Ignoring forwarded headers from a WebSocket peer not in trustedProxies`). Setting `trustedProxies` replaces the default, so list the defaults you still need alongside it. Make sure the proxy sets `X-Forwarded-For` itself (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`; Caddy and Traefik do by default), since a header passed through unchanged was written by the client; without it every caller appears to come from the proxy, and the log says so once per proxy. A WebSocket caller that comes through a trusted proxy (with `proxied: true`) is no longer treated as local. See [Trusted Proxies](website/src/content/docs/servers/loginservers/websocket.md#trusted-proxies).
+  **Action:** none if your proxy runs on the same host, in another container or on the LAN. If it connects from any other address, add that address to `trustedProxies` in `config.hjson`; the log names it at `warn` (`Ignoring forwarded headers from a WebSocket peer not in trustedProxies`). Setting `trustedProxies` replaces the default, so list the defaults you still need alongside it. Make sure the proxy sets `X-Forwarded-For` itself (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`; Caddy and Traefik do by default), since a header passed through unchanged was written by the client; without it every caller appears to come from the proxy, and the log says so once per proxy. A WebSocket caller that comes through a trusted proxy (with `proxied: true`) is no longer treated as local. See [Trusted Proxies](https://enigma-bbs.github.io/servers/loginservers/websocket/#trusted-proxies).
 
 * **With `--config`, relative paths resolve beside your `config.hjson`** ([#927](https://github.com/NuSkooler/enigma-bbs/issues/927)). `paths.config`, which relative names such as `general.menuFile`, `general.achievementFile` and the offline mail bulletins (`messageNetworks.offlineMail`) are taken from, now defaults to the directory the loaded `config.hjson` is in, the same directory `includes` were always read from. It used to default to the install's `config/` directory whatever `--config` said. A board using the install's own `config/config.hjson` sees no change, and neither does one that sets `paths.config`.
 
-  **Action:** only if you start ENiGMA½ or `oputil.js` with `--config` pointing somewhere other than the install's `config/`, and rely on relative paths in that `config.hjson` finding files in the install's `config/` directory: set `paths.config` to that directory, for example `paths: { config: "/enigma-bbs/config/" }` (quoted: an unquoted HJSON value runs to the end of the line), or move the files beside your `config.hjson`. The defaults count too: `general.menuFile` and `general.achievementFile` default to the relative names `menu.hjson` and `achievements.hjson`, so a board that never set them was reading the install's copies. That includes boards made by `oputil.js config new` before this release, which wrote an absolute `menuFile` but no `achievementFile` (it now writes both). Without an `achievements.hjson` to find, achievements are switched off and the log says `Achievements file not found` at `warn`, with the path it tried; set `general.achievementFile` to the install's copy, for example `"/enigma-bbs/config/achievements.hjson"`, or copy it beside your `config.hjson`. Set it in `config.hjson` itself: like any setting that has a default, `paths.config` in a file listed in `includes` does not replace it. See [Relative Paths](website/src/content/docs/configuration/config-hjson.md#relative-paths).
+  **Action:** only if you start ENiGMA½ or `oputil.js` with `--config` pointing somewhere other than the install's `config/`, and rely on relative paths in that `config.hjson` finding files in the install's `config/` directory: set `paths.config` to that directory, for example `paths: { config: "/enigma-bbs/config/" }` (quoted: an unquoted HJSON value runs to the end of the line), or move the files beside your `config.hjson`. The defaults count too: `general.menuFile` and `general.achievementFile` default to the relative names `menu.hjson` and `achievements.hjson`, so a board that never set them was reading the install's copies. That includes boards made by `oputil.js config new` before this release, which wrote an absolute `menuFile` but no `achievementFile` (it now writes both). Without an `achievements.hjson` to find, achievements are switched off and the log says `Achievements file not found` at `warn`, with the path it tried; set `general.achievementFile` to the install's copy, for example `"/enigma-bbs/config/achievements.hjson"`, or copy it beside your `config.hjson`. Set it in `config.hjson` itself: like any setting that has a default, `paths.config` in a file listed in `includes` does not replace it. See [Relative Paths](https://enigma-bbs.github.io/configuration/config-hjson/#relative-paths).
 
 * **BinkP: a caller giving the wrong password for a node is refused.** A caller that presents the address of a node you have a `sessionPassword` for, and sends a different or no password, now gets `M_ERR "Bad password"` and the session ends, as binkd does. Before, such a session went on as a non-secure session. Outbound mail is now only offered once the caller has authenticated. A caller presenting several addresses with different configured passwords is refused the same way. Nodes without a `sessionPassword` are unaffected.
 
@@ -265,7 +293,7 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
 * **More archive formats, through unarc (optional).** The file base can list and describe ARC, PAK, ZOO, ACE, SQZ, UC2, `.Z`, xz, Zstandard and CAB archives, C64 Lynx, T64 and D64 files, and the files on Amiga DMS disks, using [unarc](https://github.com/mkrueger/unarc-rs). unarc is not shipped with ENiGMA½. Until it is installed these formats are handled as plain files, as before, and DMS keeps its `xdms` description.
 
-  **Action:** none required. To use the new formats, install unarc as [Archivers](website/src/content/docs/configuration/archivers.md#unarc) describes. It needs version 0.8.0 or later, now on crates.io: `cargo install --locked unarc-cli`. The Docker image ships it from 0.6.0-beta on.
+  **Action:** none required. To use the new formats, install unarc as [Archivers](https://enigma-bbs.github.io/configuration/archivers/#unarc) describes. It needs version 0.8.0 or later, now on crates.io: `cargo install --locked unarc-cli`. The Docker image ships it from 0.6.0-beta on.
 
   * **Amiga LZX and Atari ATR** still use `unlzx` and `atr` by default, so a board with those keeps working unchanged. unarc reads both as well, including SpartaDOS ATR disks, which `atr` cannot. Once it is installed you can drop the two tools by pointing their archivers at it in `config.hjson`:
 
@@ -633,7 +661,7 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
 * **TIC file echoes can now be forwarded to downlinks** ([#743](https://github.com/NuSkooler/enigma-bbs/issues/743)). Previously ENiGMA½ was always a leaf node for file echoes. **No action is required**: forwarding happens only for a `ticAreas` entry that names `downlinks`, and an area without them behaves exactly as before.
 
-  **If you want to carry an echo for others**, add `uplinks`, `downlinks` and `network` to the area and give each downlink a `nodes` entry with its own `tic.password`. `uplinks` names who is allowed to publish into the echo and is **required for forwarding** — an area with downlinks and no uplinks forwards nothing, and says so at startup. It exists because authentication is not per-area: without it, any node you have configured for any reason could announce into that echo and have you relay it under your own address. See [TIC Support](website/src/content/docs/filebase/tic-support.md#forwarding-to-downlinks). Two things to know before you point a downlink at it:
+  **If you want to carry an echo for others**, add `uplinks`, `downlinks` and `network` to the area and give each downlink a `nodes` entry with its own `tic.password`. `uplinks` names who is allowed to publish into the echo and is **required for forwarding** — an area with downlinks and no uplinks forwards nothing, and says so at startup. It exists because authentication is not per-area: without it, any node you have configured for any reason could announce into that echo and have you relay it under your own address. See [TIC Support](https://enigma-bbs.github.io/filebase/tic-support/#forwarding-to-downlinks). Two things to know before you point a downlink at it:
 
   * **A node with no `tic.password` is never authenticated** — the password check is skipped entirely when none is configured — so files received from such a node are **not** forwarded. This is deliberate: importing affects only your own file base, while forwarding makes other systems receive traffic your `Path` and `Seenby` lines vouch for. Set a password per node, or set `tic.allowUnverifiedForward` if you accept the risk.
   * **TICs from the unsecure inbound are never forwarded**, even where you have set `tic.secureInOnly` to `false` in order to import from there.
@@ -699,7 +727,7 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
 * **Automatic message area creation is available, and off** ([#241](https://github.com/NuSkooler/enigma-bbs/issues/241)). EchoMail for an FTN area tag you have not configured can now create that area instead of being skipped and lost. **No action is required**: with no `autoAreas` block in your configuration nothing changes, and with no network enabled the feature does no work at all.
 
-  **If you want it**, run `./oputil.js mb auto-areas init` once and then add an `autoAreas` block per network — see [FTN](./website/src/content/docs/messageareas/ftn.md#automatic-area-creation). Two things are worth knowing before you turn it on:
+  **If you want it**, run `./oputil.js mb auto-areas init` once and then add an `autoAreas` block per network — see [FTN](https://enigma-bbs.github.io/messageareas/ftn/#automatic-area-creation). Two things are worth knowing before you turn it on:
 
   * The `init` command adds `auto-areas.hjson` to `includes` in your `config.hjson`. **Do not remove that file while it is still listed** — a file listed in `includes` that does not exist stops the board from starting. To back the feature out, remove the `includes` entry first, then the file.
   * Created areas are **read-only by design**: no `uplinks`, so nothing exports, plus a write-deny `acs` so nothing can be posted into them. If you want to actually link one, define it in your own `config.hjson` with `uplinks` and your own `acs` — `config.hjson` wins over the generated file, so you do not need to edit or remove anything there.
@@ -810,7 +838,7 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
     }
     ```
 
-  Either way, explicitly setting `defaultNetwork` to a network name is recommended for multi-network systems: it pins the layout so that adding or reordering entries in `messageNetworks.ftn.networks` can never relocate a spool directory. See [BSO Import / Export](./website/src/content/docs/messageareas/bso-import-export.md).
+  Either way, explicitly setting `defaultNetwork` to a network name is recommended for multi-network systems: it pins the layout so that adding or reordering entries in `messageNetworks.ftn.networks` can never relocate a spool directory. See [BSO Import / Export](https://enigma-bbs.github.io/messageareas/bso-import-export/).
 
 * **Network names are now matched case-insensitively when resolving outbound directories.** Systems using a mixed-case key in `messageNetworks.ftn.networks` (e.g. `fsxNet`) on a case-sensitive filesystem could have outbound mail written to a directory the mailer never scanned. No action required.
 
@@ -864,7 +892,7 @@ Refer to [Upgrading](./website/src/content/docs/admin/upgrading.md) for details 
 
   You will also need to create an art file named `user_status_config` (`.ans`, `.asc`, etc.) containing `TL10` and `TL11` MCI codes for the availability and visibility indicators respectively. The `menuInfoFormat10`/`menuInfoFormat11` format strings support `{availableIndicator}`, `{visibleIndicator}`, `{isAvailable}`, and `{isVisible}` tokens and can be styled with pipe codes in your theme.
 
-* **Recommended:** review any secrets currently stored as plain text in `config.hjson` (`privateKeyPass`, SMTP/IMAP passwords, BinkP `sessionPassword`, FTN `packetPassword`, TIC `password`, `jwtSecret`, door service credentials) and consider moving them to `@file:` or `@environment:` references. This is optional but strongly encouraged — existing plain-text values continue to work unchanged. See [Security](./website/src/content/docs/configuration/security.md#keeping-secrets-out-of-confighjson) for examples.
+* **Recommended:** review any secrets currently stored as plain text in `config.hjson` (`privateKeyPass`, SMTP/IMAP passwords, BinkP `sessionPassword`, FTN `packetPassword`, TIC `password`, `jwtSecret`, door service credentials) and consider moving them to `@file:` or `@environment:` references. This is optional but strongly encouraged — existing plain-text values continue to work unchanged. See [Security](https://enigma-bbs.github.io/configuration/security/#keeping-secrets-out-of-confighjson) for examples.
 
 ## 0.3.0-beta to 0.4.0-beta
 N/A
@@ -935,7 +963,7 @@ N/A
   diff ./misc/menu_templates/message_base.in.hjson ./config/menus/your_board-message_base.hjson
   ```
 
-  Apply only the form `2` changes shown above. See [Configuration Files](./website/src/content/docs/configuration/config-files.md) for details.
+  Apply only the form `2` changes shown above. See [Configuration Files](https://enigma-bbs.github.io/configuration/config-files/) for details.
 
 * ⚠️ **New FSE keyboard shortcuts and find overlay require menu config updates.** The following changes apply to all FSE menu entries (`messageBaseNewPost`, `messageAreaViewPost`, `messageAreaReplyPost`, and their private-mail equivalents).
 
@@ -997,7 +1025,7 @@ N/A
 
 * **nodemailer upgraded to v8.** If you have `email.transport` configured with AWS SES, you will need to update your transport config to use the SESv2 SDK — see the [nodemailer SES docs](https://nodemailer.com/transports/ses). All other transports (SMTP, etc.) require no changes.
 
-* **Pause prompt and TickerView enhancements** — new `pause: pageBreak` pagination mode, `pausePrompt`, `pausePosition`, `continuousKey`/`quitKey`, and TickerView (`%TK`) support in pause prompts. Existing `pause: true` configs continue to work unchanged. See [What's New](WHATSNEW.md) and [Pause Prompts](./website/src/content/docs/art/pause-prompts.md) for details.
+* **Pause prompt and TickerView enhancements** — new `pause: pageBreak` pagination mode, `pausePrompt`, `pausePosition`, `continuousKey`/`quitKey`, and TickerView (`%TK`) support in pause prompts. Existing `pause: true` configs continue to work unchanged. See [What's New](WHATSNEW.md) and [Pause Prompts](https://enigma-bbs.github.io/art/pause-prompts/) for details.
 
 ## 0.0.13-beta to 0.0.14-beta
 * A new ActivityPub menu template has been created. Upgrades will **not** have this file present so you will need to copy the template to your `config/menus` directory and rename it appropriately (it must match the `include` statement in your main `menu.hjson` file). Example:
@@ -1006,7 +1034,7 @@ N/A
 cp ./misc/menu_templates/activitypub.in.hjson ./config/menus/my_board_name-activitypub.hjson`
 ```
 
-This will expose the default ActivityPub setup. Enabling ActivityPub functionality requires the web server enabled and ActivityPub itself enabled in your `config.hjson`. See [Configuration Files Include Statements](./website/src/content/docs/configuration/config-files.md#includes) for more information on using `include`.
+This will expose the default ActivityPub setup. Enabling ActivityPub functionality requires the web server enabled and ActivityPub itself enabled in your `config.hjson`. See [Configuration Files Include Statements](https://enigma-bbs.github.io/configuration/config-files/#includes) for more information on using `include`.
 
 * ⚠ The menu flag `noHistory` has been revamped to work as expected. Some menu entires now need this flag. Look for any "NoResults" entries and remove `menuFlags`. For example, here is the (updated) default `fileBaseListEntriesNoResults` menu:
 
@@ -1021,7 +1049,7 @@ fileBaseListEntriesNoResults: {
 }
 ```
 
-See also: [Menu Modules](./website/src/content/docs/modding/menu-modules.md).
+See also: [Menu Modules](https://enigma-bbs.github.io/modding/menu-modules/).
 
 
 * Due to changes to supported algorithms in newer versions of openssl, the default list of supported algorithms for the ssh login server has changed. There are both removed ciphers as well as optional new kex algorithms available now. ***NOTE:*** Changes to supported algorithms are only needed to support keys generated with new versions of openssl, if you already have a ssl key in use you should not have to make any changes to your config.
@@ -1029,7 +1057,7 @@ See also: [Menu Modules](./website/src/content/docs/modding/menu-modules.md).
   * Added kex: 'curve25519-sha256', 'curve25519-sha256@libssh.org', 'curve25519-sha256', 'curve25519-sha256@libssh.org', 'ecdh-sha2-nistp256', 'ecdh-sha2-nistp384', 'ecdh-sha2-nistp521'
 
 ## 0.0.12-beta to 0.0.13-beta
-* To enable the new Waiting for Caller (WFC) support, please see [WFC](./website/src/content/docs/modules/wfc.md).
+* To enable the new Waiting for Caller (WFC) support, please see [WFC](https://enigma-bbs.github.io/modules/wfc/).
 * :exclamation: The SSH server's `ssh2` module has gone through a major upgrade. Existing users will need to comment out two SSH KEX algorithms from their `config.hjson` if present else clients such as NetRunner will not be able to connect over SSH. Comment out `diffie-hellman-group-exchange-sha256` and `diffie-hellman-group-exchange-sha1`
 * Gopher configuration change. See [WHATSNEW](WHATSNEW.md)
 * All features and changes are backwards compatible. There are a few new configuration options in a new `term` section in the configuration. These are all optional, but include the following options in case you use them:
@@ -1158,7 +1186,7 @@ sqlite> INSERT INTO message_fts(message_fts) VALUES('rebuild');
 ```
 
 ### Archiver Changes
-If you have overridden or made additions to archivers in your `config.hjson` you will need to update them. See [Archive Configuration](./website/src/content/docs/configuration/archivers.md) and `core/config.js`
+If you have overridden or made additions to archivers in your `config.hjson` you will need to update them. See [Archive Configuration](https://enigma-bbs.github.io/configuration/archivers/) and `core/config.js`
 
 ### File Base Configuration
-As 0.0.4-alpha contains file bases, you'll want to create a suitable configuration if you wish to use the feature. See [File Base Configuration](./website/src/content/docs/filebase/index.md).
+As 0.0.4-alpha contains file bases, you'll want to create a suitable configuration if you wish to use the feature. See [File Base Configuration](https://enigma-bbs.github.io/filebase/).

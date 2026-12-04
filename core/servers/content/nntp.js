@@ -175,39 +175,52 @@ class NNTPServer extends NNTPServerBase {
 
         return new Promise(resolve => {
             const user = new User();
-            user.authenticateFactor1(
-                { type: User.AuthFactor1Types.Password, username, password },
-                err => {
-                    if (err) {
-                        this.log.warn(
-                            { username, reason: err.message, ip: this._address(session) },
-                            `NNTP authentication failure for "${username}"`
-                        );
-                        return resolve(false);
-                    }
+            const authInfo = {
+                type: User.AuthFactor1Types.Password,
+                username,
+                password,
+                //  the raw socket address: the per-address limit on
+                //  password checks keys on it (core/login_limiter.js)
+                remoteAddress: session.in_stream && session.in_stream.remoteAddress,
+                isCallerGone: () => !!session.out_stream && !session.out_stream.writable,
+                //  the address's token comes back only for a login accepted
+                //  (below): a right password for an account with a second
+                //  factor is refused as a wrong one is, and must cost the same
+                deferRefund: true,
+            };
+            user.authenticateFactor1(authInfo, err => {
+                if (err) {
+                    this.log.warn(
+                        { username, reason: err.message, ip: this._address(session) },
+                        `NNTP authentication failure for "${username}"`
+                    );
+                    return resolve(false);
+                }
 
-                    //
-                    //  Factor 1 alone leaves the user unauthenticated when a
-                    //  second factor is enabled, and NNTP has no way to
-                    //  collect one.
-                    //
-                    if (!user.authenticated) {
-                        this.log.info(
-                            { username, ip: this._address(session) },
-                            `NNTP login refused for "${username}": account requires 2-factor authentication, which NNTP does not support`
-                        );
-                        return resolve(false);
-                    }
-
-                    session.authUser = user;
-
+                //
+                //  Factor 1 alone leaves the user unauthenticated when a
+                //  second factor is enabled, and NNTP has no way to
+                //  collect one.
+                //
+                if (!user.authenticated) {
                     this.log.info(
                         { username, ip: this._address(session) },
-                        `NNTP authentication success for "${username}"`
+                        `NNTP login refused for "${username}": account requires 2-factor authentication, which NNTP does not support`
                     );
-                    return resolve(true);
+                    return resolve(false);
                 }
-            );
+
+                session.authUser = user;
+                if ('function' === typeof authInfo.refundAttempt) {
+                    authInfo.refundAttempt();
+                }
+
+                this.log.info(
+                    { username, ip: this._address(session) },
+                    `NNTP authentication success for "${username}"`
+                );
+                return resolve(true);
+            });
         });
     }
 

@@ -120,4 +120,48 @@ describe('ANSIEscapeParser', function () {
             ]);
         });
     });
+
+    describe('MCI replacement (mciReplaceChar)', function () {
+        //  what the terminal is sent: literals and controls, in order
+        function wire(input) {
+            const parser = new ANSIEscapeParser({
+                termWidth: 80,
+                termHeight: 25,
+                mciReplaceChar: ' ',
+            });
+            let out = '';
+            parser.on('literal', l => (out += l));
+            parser.on('control', c => (out += c));
+            parser.parse(input);
+            return { out, parser };
+        }
+
+        it('restores the art SGR after a code: USERLOG.ANS login row', function () {
+            //  the bold set between the two codes must reach the blocks
+            const { out, parser } = wire(
+                `${ESC}[0;36mLOGIN_ ${ESC}[37m%ET1${ESC}[1m%ET1${ESC}[7C${ESC}[30mÛÛ`
+            );
+            assert.equal(
+                out,
+                `${ESC}[0;36mLOGIN_ ${ESC}[37m${ESC}[0;37m    ${ESC}[1m${ESC}[0;37m    ` +
+                    `${ESC}[0;1;37m${ESC}[7C${ESC}[30mÛÛ`
+            );
+            assert.equal(parser.graphicRendition.intensity, 1);
+            assert.equal(parser.graphicRendition.fg, 30);
+        });
+
+        it('sends nothing extra when no SGR changes between codes', function () {
+            const { out } = wire(`${ESC}[1;33mName: %TL1 and %TL2`);
+            assert.equal(out, `${ESC}[1;33mName: ${ESC}[1;33m     and ${ESC}[1;33m    `);
+        });
+
+        it("emits 'sgr update' with the art's rendition after the replacement", function () {
+            const { out } = events(`${ESC}[37m%ET1${ESC}[1m%ET1x`, {
+                mciReplaceChar: ' ',
+            });
+            const last = out.filter(e => 'sgr update' === e[0]).pop();
+            assert.equal(last[1].intensity, 1);
+            assert.equal(last[1].fg, 37);
+        });
+    });
 });

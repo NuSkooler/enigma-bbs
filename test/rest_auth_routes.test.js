@@ -7,6 +7,7 @@ const configModule = require('../core/config');
 const { applyUserSchema, applySystemSchema } = require('./helpers/rest_auth_schema');
 
 const dbModule = require('../core/database');
+const { Errors } = require('../core/enig_error');
 
 const API_BASE = '/_enig/api/v1';
 const AUTH_PATH = `${API_BASE}/auth`;
@@ -57,7 +58,7 @@ let User;
 let userDb;
 let testUserId;
 
-function makeRoutes() {
+function makeRoutes(webServerOverrides = {}) {
     const routes = [];
     const errors = [];
     require('../core/rest/routes/auth').register(
@@ -68,6 +69,10 @@ function makeRoutes() {
             checkRateLimit() {
                 return true;
             },
+            getClientAddress(req) {
+                return req.socket && req.socket.remoteAddress;
+            },
+            ...webServerOverrides,
         },
         {
             info() {},
@@ -137,7 +142,7 @@ function makeRoutes() {
 }
 
 describe('REST auth routes: refresh cookie lifecycle', () => {
-    let originalUserDb, originalSystemDb, originalLookup, originalConfig;
+    let originalUserDb, originalSystemDb, originalFactor1, originalConfig;
 
     beforeEach(() => {
         originalConfig = configModule._pushTestConfig({
@@ -170,22 +175,20 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
         }
         auth = require('../core/rest/auth');
         User = require('../core/user');
-        originalLookup = User.getUserByUsername;
-        User.getUserByUsername = (_username, cb) =>
-            cb(null, {
-                userId: testUserId,
-                username: 'fixture',
-                groups: [],
-                authenticated: true,
-                authenticateFactor1(_info, next) {
-                    next(null);
-                },
-            });
+        //  the login route checks with a new User: its check stands in
+        originalFactor1 = User.prototype.authenticateFactor1;
+        User.prototype.authenticateFactor1 = function (_info, next) {
+            this.userId = testUserId;
+            this.username = 'fixture';
+            this.groups = [];
+            this.authenticated = true;
+            next(null);
+        };
     });
 
     afterEach(() => {
         configModule._popTestConfig(originalConfig);
-        if (User) User.getUserByUsername = originalLookup;
+        if (User) User.prototype.authenticateFactor1 = originalFactor1;
         if (userDb?.open) userDb.close();
         if (dbModule.dbs.system !== originalSystemDb) dbModule.dbs.system.close();
         dbModule.dbs.user = originalUserDb;
@@ -200,10 +203,142 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
             delete require.cache[require.resolve(path)];
         }
     });
+    it('checks the password with the client address the web server works out (#1224)', async () => {
+        const ctx = makeRoutes({ getClientAddress: () => '198.51.100.7' });
+        let info;
+        User.prototype.authenticateFactor1 = (authInfo, next) => {
+            info = authInfo;
+            next(Errors.Busy('busy'));
+        };
+        const resp = await ctx.request('login');
+        assert.equal(info.remoteAddress, '198.51.100.7');
+        assert.equal(info.isCallerGone(), false);
+        assert.equal(resp.status, 401, 'Busy is answered as any failed login');
+    });
+
+    //
+    //  The real check, on the real lookup (#1224): an unknown name is not
+    //  answered before the per-address wait, nor without spending a token.
+    //
+    it('answers an unknown name as a wrong password, wait and budget alike (#1224)', async () => {
+        const LoginLimiter = require('../core/login_limiter');
+        const configDefault = require('../core/config_default');
+        Object.assign(configModule.get(), { users: configDefault().users });
+        configModule.get().users.failedLogin.perAddress = 2;
+        User.prototype.authenticateFactor1 = originalFactor1;
+
+        const info = await new Promise((resolve, reject) =>
+            User.generatePasswordDerivedKeyAndSalt('right-pass', (err, i) =>
+                err ? reject(err) : resolve(i)
+            )
+        );
+        const stmt = userDb.prepare(
+            'INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, ?, ?)'
+        );
+        stmt.run(testUserId, 'pw_pbkdf2_salt', info.salt);
+        stmt.run(testUserId, 'pw_pbkdf2_dk', info.dk);
+        stmt.run(testUserId, 'pw_hash_params', JSON.stringify(User.PBKDF2));
+
+        const waits = [];
+        LoginLimiter._reset();
+        LoginLimiter._setTimer((fn, ms) => {
+            waits.push(ms);
+            return setImmediate(fn);
+        });
+        try {
+            const run = async (username, address) => {
+                waits.length = 0;
+                const ctx = makeRoutes({ getClientAddress: () => address });
+                const statuses = [];
+                for (let i = 0; i < 4; ++i) {
+                    statuses.push(
+                        (await ctx.request('login', { username, password: 'wrong' }))
+                            .status
+                    );
+                }
+                const entry = LoginLimiter._state().entries.get(address);
+                //  to the hundredth: the real clock refills a little meanwhile
+                const tokens = entry && Math.round(entry.tokens * 100) / 100;
+                return { statuses, waits: waits.slice(), tokens };
+            };
+            const real = await run('fixture', '203.0.113.60');
+            const unknown = await run('nobody-by-this-name', '203.0.113.61');
+            assert.deepEqual(real.statuses, [401, 401, 401, 401]);
+            assert.deepEqual(real.waits, [1000, 2000]);
+            assert.equal(real.tokens, -2);
+            assert.deepEqual(unknown, real);
+
+            //  and the right password still logs in
+            const ok = await makeRoutes({
+                getClientAddress: () => '203.0.113.62',
+            }).request('login', { username: 'fixture', password: 'right-pass' });
+            assert.equal(ok.status, 200);
+        } finally {
+            LoginLimiter._setTimer(null);
+            LoginLimiter._reset();
+        }
+    });
+
+    //
+    //  A right password for an account with a second factor gets the 401 a
+    //  wrong one gets (REST can not ask for the code), so it must cost the
+    //  same: the token comes back only for a login answered 200 (#1224).
+    //
+    it('gives the token back for a 200 only, not for a 2FA account’s right password', async () => {
+        const LoginLimiter = require('../core/login_limiter');
+        const configDefault = require('../core/config_default');
+        Object.assign(configModule.get(), { users: configDefault().users });
+        configModule.get().users.failedLogin.perAddress = 2;
+        User.prototype.authenticateFactor1 = originalFactor1;
+
+        const info = await new Promise((resolve, reject) =>
+            User.generatePasswordDerivedKeyAndSalt('right-pass', (err, i) =>
+                err ? reject(err) : resolve(i)
+            )
+        );
+        const otpUserId = userDb
+            .prepare("INSERT INTO user (user_name) VALUES ('otpuser')")
+            .run().lastInsertRowid;
+        const stmt = userDb.prepare(
+            'INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, ?, ?)'
+        );
+        for (const id of [testUserId, otpUserId]) {
+            stmt.run(id, 'pw_pbkdf2_salt', info.salt);
+            stmt.run(id, 'pw_pbkdf2_dk', info.dk);
+            stmt.run(id, 'pw_hash_params', JSON.stringify(User.PBKDF2));
+        }
+        stmt.run(otpUserId, 'account_status', '2');
+        stmt.run(otpUserId, 'auth_factor2_otp', 'googleAuth');
+
+        LoginLimiter._reset();
+        try {
+            const attempt = async (username, password, address) => {
+                const resp = await makeRoutes({
+                    getClientAddress: () => address,
+                }).request('login', { username, password });
+                const entry = LoginLimiter._state().entries.get(address);
+                return {
+                    status: resp.status,
+                    tokens: entry ? Math.round(entry.tokens * 100) / 100 : 'full',
+                };
+            };
+            const otpRight = await attempt('otpuser', 'right-pass', '203.0.113.80');
+            const otpWrong = await attempt('otpuser', 'wrong', '203.0.113.81');
+            assert.deepEqual(otpRight, { status: 401, tokens: 1 });
+            assert.deepEqual(otpRight, otpWrong);
+            assert.deepEqual(await attempt('fixture', 'right-pass', '203.0.113.82'), {
+                status: 200,
+                tokens: 'full',
+            });
+        } finally {
+            LoginLimiter._reset();
+        }
+    });
+
     it('refuses a login whose user name or password is not a string', async () => {
         const ctx = makeRoutes();
         let looked = false;
-        User.getUserByUsername = () => (looked = true);
+        User.prototype.authenticateFactor1 = () => (looked = true);
         for (const body of [
             { username: 'fixture', password: { old: 'a', new: 'b' } },
             { username: 'fixture', password: ['fixture'] },

@@ -464,6 +464,8 @@ describe('config schema against config_default.js', () => {
             'users.failedLogin.autoUnlockMinutes',
             'users.failedLogin.disconnect',
             'users.failedLogin.lockAccount',
+            'users.failedLogin.perAddress',
+            'users.failedLogin.perAddressWindowMinutes',
             'users.idleLogoutSeconds',
             'users.newUserNames',
             'users.passwordMax',

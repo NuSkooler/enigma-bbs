@@ -40,11 +40,17 @@ describe('BinkP server', function () {
                         inbound: path.join(tmpDir, 'ftn_in'),
                         secInbound: path.join(tmpDir, 'ftn_secin'),
                     },
+                    //  Port 0: each module listens on a free port of its
+                    //  own, never on one shared with another test run or a
+                    //  BBS on this machine. startModule() reads the port back.
+                    //  tempDir: startup sweeps it for old inbound temps, and
+                    //  received files land there; keep both out of /tmp.
                     binkp: Object.assign(
                         {
+                            tempDir: tmpDir,
                             inbound: {
                                 enabled: true,
-                                port: 0, // ephemeral
+                                port: 0,
                                 address: '127.0.0.1',
                             },
                         },
@@ -65,25 +71,41 @@ describe('BinkP server', function () {
         };
     }
 
+    //  Modules started and not yet stopped. A test that fails or times out
+    //  before its own stop() leaves its module here, and afterEach stops it:
+    //  its listener and its live sessions (and their .bsy locks) must not
+    //  outlast the test. (test/setup.js restores the config it pushed.)
+    const running = new Set();
+    afterEach(async () => {
+        for (const stop of Array.from(running)) {
+            await stop();
+        }
+    });
+
     // Start the BinkP scanner/tosser module; returns { mod, port, stop }.
     async function startModule(binkpOverride = {}) {
         const prev = configModule._pushTestConfig(makeConfig(binkpOverride));
         const { getModule } = require('../core/scanner_tossers/binkp.js');
         const mod = new getModule();
 
+        let stopped = null;
+        const stop = () => {
+            if (!stopped) {
+                stopped = new Promise(res => mod.shutdown(res)).then(() => {
+                    running.delete(stop);
+                    configModule._popTestConfig(prev);
+                });
+            }
+            return stopped;
+        };
+        running.add(stop);
+
         await new Promise((resolve, reject) =>
             mod.startup(err => (err ? reject(err) : resolve()))
         );
 
         const port = mod._server.address().port;
-        return {
-            mod,
-            port,
-            stop: async () => {
-                await new Promise(res => mod.shutdown(res));
-                configModule._popTestConfig(prev);
-            },
-        };
+        return { mod, port, stop };
     }
 
     // Connect an originating BinkpSession to port.
@@ -93,7 +115,7 @@ describe('BinkP server', function () {
             role: 'originating',
             addresses: opts.addresses || ['1:218/701@testnet'],
             getPassword: opts.getPassword || (() => null),
-            tempDir: os.tmpdir(),
+            tempDir: tmpDir,
         });
         return { session, socket };
     }
@@ -274,6 +296,182 @@ describe('BinkP server', function () {
                     await stop();
                 }
             }
+        });
+
+        //  Port 0 used to read as unset and listen on the default 24554.
+        it('inbound.port 0 listens on a free port, not the default', async () => {
+            const { port, stop } = await startModule({
+                inbound: { enabled: true, port: 0, address: '127.0.0.1' },
+            });
+            try {
+                assert.ok(port > 0, 'bound to a real port');
+                assert.notEqual(port, 24554, 'not the default port');
+            } finally {
+                await stop();
+            }
+        });
+
+        //  A listen that fails only emits 'error'; startup used to wait on
+        //  the listen callback, which then never comes.
+        it('startup fails, rather than waiting for good, when the inbound port is taken', async () => {
+            const squatter = net.createServer();
+            await new Promise(resolve => squatter.listen(0, '127.0.0.1', resolve));
+            try {
+                const port = squatter.address().port;
+                await assert.rejects(
+                    startModule({
+                        inbound: { enabled: true, port, address: '127.0.0.1' },
+                    }),
+                    { code: 'EADDRINUSE' }
+                );
+            } finally {
+                await new Promise(resolve => squatter.close(resolve));
+            }
+        });
+
+        //  #1222: listen() throws synchronously for a port it rejects.
+        describe('an invalid inbound port', () => {
+            const { execFileSync } = require('child_process');
+            let tlsFiles = null;
+
+            before(async () => {
+                const certFile = path.join(tmpDir, 'binkp_test_cert.pem');
+                const keyFile = path.join(tmpDir, 'binkp_test_key.pem');
+                try {
+                    execFileSync(
+                        'openssl',
+                        [
+                            'req',
+                            '-x509',
+                            '-newkey',
+                            'rsa:2048',
+                            '-nodes',
+                            '-keyout',
+                            keyFile,
+                            '-out',
+                            certFile,
+                            '-subj',
+                            '/CN=localhost',
+                            '-days',
+                            '1',
+                        ],
+                        { stdio: 'ignore' }
+                    );
+                    tlsFiles = { certFile, keyFile };
+                } catch (e) {
+                    tlsFiles = null; //  no openssl: the TLS cases skip
+                }
+            });
+
+            const bad = ['abc', -1, '-1', 70000, 65536, 1.5, '80abc', true];
+
+            for (const port of bad) {
+                it(`plain: ${JSON.stringify(port)} fails startup cleanly`, async () => {
+                    await assert.rejects(
+                        startModule({
+                            inbound: { enabled: true, port, address: '127.0.0.1' },
+                        }),
+                        /Invalid port/
+                    );
+                });
+
+                it(`TLS: ${JSON.stringify(port)} fails startup cleanly`, async function () {
+                    //  The ports are checked before the certificate is read,
+                    //  so this needs no real certificate.
+                    await assert.rejects(
+                        startModule({
+                            inbound: {
+                                enabled: true,
+                                port: 0,
+                                address: '127.0.0.1',
+                                tls: {
+                                    enabled: true,
+                                    port,
+                                    certFile: 'nope.pem',
+                                    keyFile: 'nope.key',
+                                },
+                            },
+                        }),
+                        /Invalid port/
+                    );
+                });
+            }
+
+            it('a bad plain port with a valid TLS port starts neither listener', async function () {
+                if (!tlsFiles) return this.skip();
+                const mod = new (require('../core/scanner_tossers/binkp.js').getModule)();
+                const prev = configModule._pushTestConfig(
+                    makeConfig({
+                        inbound: {
+                            enabled: true,
+                            port: 'abc',
+                            address: '127.0.0.1',
+                            tls: Object.assign({ enabled: true, port: 0 }, tlsFiles),
+                        },
+                    })
+                );
+                try {
+                    await assert.rejects(
+                        new Promise((res, rej) =>
+                            mod.startup(err => (err ? rej(err) : res()))
+                        ),
+                        /Invalid port/
+                    );
+                    assert.equal(mod._server, null);
+                    assert.ok(!mod._tlsServer, 'no TLS listener left behind');
+                } finally {
+                    await new Promise(res => mod.shutdown(res));
+                    configModule._popTestConfig(prev);
+                }
+            });
+
+            it('TLS port 0 and plain port 0 both listen on free ports', async function () {
+                if (!tlsFiles) return this.skip();
+                const { mod, stop } = await startModule({
+                    inbound: {
+                        enabled: true,
+                        port: 0,
+                        address: '127.0.0.1',
+                        tls: Object.assign({ enabled: true, port: 0 }, tlsFiles),
+                    },
+                });
+                try {
+                    assert.ok(mod._server.address().port > 0);
+                    assert.ok(mod._tlsServer.address().port > 0);
+                } finally {
+                    await stop();
+                }
+            });
+
+            it('a taken plain port closes the TLS listener that was already up', async function () {
+                if (!tlsFiles) return this.skip();
+                const squatter = net.createServer();
+                await new Promise(resolve => squatter.listen(0, '127.0.0.1', resolve));
+                const mod = new (require('../core/scanner_tossers/binkp.js').getModule)();
+                const prev = configModule._pushTestConfig(
+                    makeConfig({
+                        inbound: {
+                            enabled: true,
+                            port: squatter.address().port,
+                            address: '127.0.0.1',
+                            tls: Object.assign({ enabled: true, port: 0 }, tlsFiles),
+                        },
+                    })
+                );
+                try {
+                    await assert.rejects(
+                        new Promise((res, rej) =>
+                            mod.startup(err => (err ? rej(err) : res()))
+                        ),
+                        { code: 'EADDRINUSE' }
+                    );
+                    assert.ok(!mod._tlsServer, 'TLS listener closed');
+                } finally {
+                    await new Promise(res => mod.shutdown(res));
+                    configModule._popTestConfig(prev);
+                    await new Promise(resolve => squatter.close(resolve));
+                }
+            });
         });
 
         it('startup does nothing when inbound.enabled is false', async () => {
@@ -1141,7 +1339,10 @@ describe('BinkP server', function () {
             try {
                 const { session } = connectClient(port);
                 const received = [];
-                session.on('file-received', name => received.push(name));
+                session.on('file-received', (name, size, ts, tmp) => {
+                    received.push(name);
+                    fsp.unlink(tmp).catch(() => {});
+                });
                 const ended = new Promise((resolve, reject) => {
                     session.on('session-end', resolve);
                     session.on('error', reject);
@@ -1492,7 +1693,10 @@ describe('BinkP server', function () {
 
                     const { session } = connectClient(port);
                     const received = [];
-                    session.on('file-received', name => received.push(name));
+                    session.on('file-received', (name, size, ts, tmp) => {
+                        received.push(name);
+                        fsp.unlink(tmp).catch(() => {});
+                    });
 
                     const finish = err => {
                         restore();
