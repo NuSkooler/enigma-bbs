@@ -8,12 +8,16 @@ const iconv = require('iconv-lite');
 const { Parser } = require('binary-parser');
 
 exports.readSAUCE = readSAUCE;
+exports.hasSauceRecord = hasSauceRecord;
+exports.sauceTrailerOffset = sauceTrailerOffset;
 
 const SAUCE_SIZE = 128;
 const SAUCE_ID = Buffer.from([0x53, 0x41, 0x55, 0x43, 0x45]); //  'SAUCE'
 
 //  :TODO read comments
-//const COMNT_ID        = Buffer.from([0x43, 0x4f, 0x4d, 0x4e, 0x54]);  //  'COMNT'
+const COMNT_ID = 'COMNT';
+const COMNT_LINE_SIZE = 64;
+const SAUCE_COMMENTS_OFFSET = 104; //  Comments (line count) within the record
 
 exports.SAUCE_SIZE = SAUCE_SIZE;
 //  :TODO: SAUCE should be a class
@@ -44,6 +48,47 @@ const SAUCEParser = new Parser()
     .int8('flags')
     //  :TODO: does this need to be optional?
     .buffer('tinfos', { length: 22 }); //  SAUCE 00.5
+
+//  Does |data| end in a SAUCE record? Only the 'SAUCE00' signature is checked,
+//  so a record readSAUCE() rejects (an unknown DataType, say) still counts.
+function hasSauceRecord(data) {
+    const at = data.length - SAUCE_SIZE;
+    return at >= 0 && 'SAUCE00' === data.slice(at, at + 7).toString('latin1');
+}
+
+//
+//  Where the SAUCE trailer of |data| starts: the first byte of its COMNT block
+//  when the record counts comment lines and the block is where that count puts
+//  it (5 + lines * 64 bytes before the record), otherwise the first byte of the
+//  record itself. null when |data| does not end in a SAUCE record.
+//
+//  The offset is computed from the record, never found by searching for the
+//  0x1A EOF marker: the record's binary fields (FileSize, TInfo1-4, ...) can
+//  hold a 0x1A as well. Whether a 0x1A sits just before the trailer is left to
+//  the caller.
+//
+function sauceTrailerOffset(data) {
+    if (!hasSauceRecord(data)) {
+        return null;
+    }
+
+    const recordStart = data.length - SAUCE_SIZE;
+    const commentLines = data[recordStart + SAUCE_COMMENTS_OFFSET];
+    if (commentLines > 0) {
+        const commentStart =
+            recordStart - COMNT_ID.length - commentLines * COMNT_LINE_SIZE;
+        if (
+            commentStart >= 0 &&
+            COMNT_ID ===
+                data
+                    .slice(commentStart, commentStart + COMNT_ID.length)
+                    .toString('latin1')
+        ) {
+            return commentStart;
+        }
+    }
+    return recordStart;
+}
 
 function readSAUCE(data, cb) {
     if (data.length < SAUCE_SIZE) {
