@@ -273,6 +273,8 @@ docker exec ENiGMABBS diff -ru /enigma-bbs-pre/www /enigma-bbs/www
 `docker cp ENiGMABBS:/enigma-bbs-pre ./enigma-stock` copies them all out, and
 `docker cp ENiGMABBS:/enigma-bbs/misc ./enigma-stock/misc` the config and menu templates.
 
+To upgrade, see [Upgrading Docker](../admin/upgrading.md#upgrading-docker).
+
 
 ## Building your own image
 
