@@ -107,8 +107,9 @@ describe('Version strings in interop formats', function () {
 
         it('the server sends SSH-2.0-ENiGMA_BBS_<version> on the wire', function (done) {
             const net = require('net');
-            const { Server, utils } = require('ssh2');
-            const hostKey = utils.generateKeyPairSync('ed25519').private;
+            const { Server } = require('ssh2');
+            const { generateKeys } = require('./helpers/ssh_keys.js');
+            const hostKey = generateKeys('ed25519').private;
             const server = new Server({
                 hostKeys: [hostKey],
                 ident: getSSHSoftwareVersion(),

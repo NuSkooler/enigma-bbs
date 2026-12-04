@@ -52,7 +52,7 @@
         "follow-redirects": "^1.16.2",
         "fs-extra": "^11.3.5",
         "glkote-term": "^0.4.4",
-        "glob": "^14.0.2",
+        "glob": "^14.0.7",
         "graceful-fs": "^4.2.11",
         "hashids": "^2.3.0",
         "hjson": "3.2.2",
@@ -86,7 +86,7 @@
         "temptmp": "^1.1.0",
         "v86": "^0.5.319",
         "wcwidth": "^1.0.1",
-        "ws": "^8.21.3",
+        "ws": "^8.23.0",
         "yazl": "3.3.1"
     },
     "devDependencies": {

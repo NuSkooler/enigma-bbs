@@ -29,6 +29,7 @@ const moment = require('moment');
 exports.userLogin = userLogin;
 exports.checkSSHPubKey = checkSSHPubKey;
 exports.recordLogin = recordLogin;
+exports.completeLogin = completeLogin;
 exports.transformLoginError = transformLoginError;
 
 //
@@ -196,21 +197,40 @@ function userLogin(client, username, password, options, cb) {
         //  User's unique session identifier is the same as the connection itself
         user.sessionId = client.session.uniqueId; //  convenience
 
-        Events.emit(Events.getSystemEvents().UserLogin, { user });
-
         setClientTheme(client, user.properties[UserProps.ThemeId]);
 
         postLoginPrep(client, err => {
             if (err) {
-                return cb(err);
+                return cb(
+                    failLogin(
+                        client,
+                        user,
+                        err,
+                        'Login setup failed; the login is not completed'
+                    )
+                );
             }
 
-            if (user.authenticated) {
-                return recordLogin(client, cb);
+            //
+            //  2FA pending: the login is recorded once the second factor
+            //  checks out (see loginFactor2_OTP()), but UserLogin is sent
+            //  now, at the end of the first, as it always has been.
+            //
+            if (!user.authenticated) {
+                Events.emit(Events.getSystemEvents().UserLogin, { user });
+                return cb(null);
             }
 
-            //  recordLogin() must happen after 2FA!
-            return cb(null);
+            return completeLogin(client, err => {
+                if (err) {
+                    return cb(err);
+                }
+
+                //  only once the login is set up and recorded: listeners
+                //  (WFC, the user event log) then see a real login
+                Events.emit(Events.getSystemEvents().UserLogin, { user });
+                return cb(null);
+            });
         });
     });
 }
@@ -281,6 +301,40 @@ function abandonLogin(
         why
     );
     return Errors.General('The connection ended during login', ErrorReasons.ClientEnded);
+}
+
+//
+//  A login whose credentials checked out but that went wrong after (its
+//  setup or recording it failed, a database write, say) is not a login. The
+//  User goes back to nobody, in place, so the client and its ACS stay in
+//  step, and |err| is passed on unchanged (#1182).
+//
+function failLogin(client, user, err, why) {
+    client.log.warn({ error: err.message, username: user.username }, why);
+    user.reset();
+    return err;
+}
+
+//
+//  recordLogin() for a login that is now authenticated (the password, or the
+//  second factor of a 2FA login). If recording it fails, the login is not one
+//  (see failLogin()).
+//
+function completeLogin(client, cb) {
+    const user = client.user;
+    recordLogin(client, err => {
+        if (err) {
+            return cb(
+                failLogin(
+                    client,
+                    user,
+                    err,
+                    'Recording the login failed; the login is not completed'
+                )
+            );
+        }
+        return cb(null);
+    });
 }
 
 function postLoginPrep(client, cb) {
@@ -402,6 +456,12 @@ function recordLogin(client, cb) {
     const now = moment();
     const [newStreakDays, newStreakLastDate] = computeLoginStreak(user, now);
 
+    //
+    //  Every write runs to its end before |cb| is called, a failed one
+    //  included, and the first error is then passed on: a caller that resets
+    //  the User on failure (see completeLogin()) must not do so while writes
+    //  for it are still to run, which would then land on nobody (user 0).
+    //
     async.parallel(
         [
             callback => {
@@ -495,9 +555,10 @@ function recordLogin(client, cb) {
                 StatLog.setNonPersistentSystemStat(SysProps.LastLogin, lastLogin);
                 return callback(null);
             },
-        ],
-        err => {
-            return cb(err);
+        ].map(task => async.reflect(task)),
+        (_err, results) => {
+            const failed = results.find(r => r && r.error);
+            return cb(failed ? failed.error : null);
         }
     );
 }

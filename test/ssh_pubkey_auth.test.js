@@ -16,6 +16,7 @@ const Module = require('module');
 const Database = require('better-sqlite3');
 const _ = require('lodash');
 const ssh2 = require('ssh2');
+const { generateKeys } = require('./helpers/ssh_keys.js');
 
 const configModule = require('../core/config.js');
 const configDefault = require('../core/config_default.js');
@@ -38,27 +39,6 @@ const FreshPaths = [
     '../core/stat_log.js',
 ].map(p => require.resolve(p));
 const UserLoginPath = FreshPaths[2];
-
-//
-//  ssh2's generateKeyPairSync() now and then writes a key it cannot read
-//  back (about 1 ed25519 key in 270 has a 31 byte public key): those are
-//  thrown away for another.
-//
-function generateKeys(type, opts) {
-    for (let tries = 0; tries < 50; ++tries) {
-        const keys = ssh2.utils.generateKeyPairSync(type, opts);
-        const pub = ssh2.utils.parseKey(keys.public);
-        const priv = ssh2.utils.parseKey(keys.private);
-        if (
-            !(pub instanceof Error) &&
-            !(priv instanceof Error) &&
-            pub.getPublicSSH().equals(priv.getPublicSSH())
-        ) {
-            return keys;
-        }
-    }
-    throw new Error(`could not generate a usable ${type} key`);
-}
 
 function makeLog() {
     const entries = [];
@@ -775,6 +755,7 @@ describe('SSH public key authentication', function () {
         const RightPass = 'right-pass';
         let passProps;
         let derives;
+        let standIns;
         let savedDerive;
 
         before(done => {
@@ -793,9 +774,16 @@ describe('SSH public key authentication', function () {
 
         beforeEach(() => {
             derives = 0;
+            standIns = 0;
             savedDerive = User.generatePasswordDerivedKey;
             User.generatePasswordDerivedKey = (...args) => {
-                ++derives;
+                //  apart: the stand-in a password login refused before its
+                //  check derives, so it takes as long (#1179)
+                if (User.unknownUserSalt() === args[1]) {
+                    ++standIns;
+                } else {
+                    ++derives;
+                }
                 return savedDerive.apply(User, args);
             };
         });
@@ -951,6 +939,7 @@ describe('SSH public key authentication', function () {
                     );
                     assert.deepEqual(refusal.prompts, []);
                     assert.equal(derives, 0, 'no password was checked');
+                    assert.equal(standIns, 2, 'one stand-in each');
                     assert.equal(
                         getProp(user.userId, UserProps.FailedLoginAttempts),
                         undefined
@@ -971,6 +960,7 @@ describe('SSH public key authentication', function () {
             assert.ok(wrong.methodsLeft[0].includes('password'));
             assert.equal(wrong.serverClosed, false);
             assert.equal(derives, 1);
+            assert.equal(standIns, 0);
             assert.equal(getProp(user.userId, UserProps.FailedLoginAttempts), '1');
         });
 

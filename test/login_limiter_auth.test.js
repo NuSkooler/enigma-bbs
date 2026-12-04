@@ -244,26 +244,29 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
         assert.equal(failedCount(userId), 1);
     });
 
-    it('an unknown name: one token; every derivation it makes goes through the gate', async () => {
-        const remoteAddress = '203.0.113.14';
-        const { err } = await login('no-such-user', 'wrong-pass', { remoteAddress });
-        assert.ok(err);
-        assert.equal(tokensOf(remoteAddress), 1);
-        //  whatever derivations it makes go through the gate
-        assert.equal(gated, derivations);
+    const lockedProps = () => ({
+        [UserProps.AccountStatus]: String(User.AccountStatus.locked),
+        [UserProps.AccountLockedTs]: new Date().toISOString(),
+        [UserProps.AccountLockedPrevStatus]: String(User.AccountStatus.active),
     });
 
-    it('a locked account: a token, no derivation', async () => {
-        const { username } = addUser({
-            [UserProps.AccountStatus]: String(User.AccountStatus.locked),
-            [UserProps.AccountLockedTs]: new Date().toISOString(),
-            [UserProps.AccountLockedPrevStatus]: String(User.AccountStatus.active),
-        });
+    it('an unknown name: one token, one (stand-in) derivation through the gate (#1179)', async () => {
+        const remoteAddress = '203.0.113.14';
+        const { err } = await login('no-such-user', 'wrong-pass', { remoteAddress });
+        assert.equal(err.code, ErrorCodes.DoesNotExist);
+        assert.equal(tokensOf(remoteAddress), 1);
+        assert.equal(derivations, 1);
+        assert.equal(gated, 1);
+    });
+
+    it('a locked account: a token, one (stand-in) derivation through the gate (#1179)', async () => {
+        const { username } = addUser(lockedProps());
         const remoteAddress = '203.0.113.15';
         const { err } = await login(username, RightPass, { remoteAddress });
         assert.equal(err.reasonCode, ErrorReasons.Locked);
         assert.equal(tokensOf(remoteAddress), 1);
-        assert.equal(derivations, 0);
+        assert.equal(derivations, 1);
+        assert.equal(gated, 1);
     });
 
     it('the right password gives the token back', async () => {
@@ -448,6 +451,79 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
             };
         }
 
+        //  an account hashed with User.LegacyPBKDF2, no PassHashParams
+        async function addLegacyUser() {
+            const salt = crypto.randomBytes(32).toString('hex');
+            const dk = await new Promise((resolve, reject) =>
+                User.generatePasswordDerivedKey(
+                    RightPass,
+                    salt,
+                    User.LegacyPBKDF2,
+                    (e, d) => (e ? reject(e) : resolve(d))
+                )
+            );
+            const user = addUser({
+                [UserProps.PassPbkdf2Salt]: salt,
+                [UserProps.PassPbkdf2Dk]: dk,
+            });
+            db.prepare(
+                'DELETE FROM user_property WHERE user_id = ? AND prop_name = ?'
+            ).run(user.userId, UserProps.PassHashParams);
+            return user;
+        }
+
+        it('a legacy hash, wrong password: its check and the stand-in in one pass of the gate', async () => {
+            const { username, userId } = await addLegacyUser();
+            gated = 0;
+            derivations = 0;
+            const remoteAddress = '203.0.113.50';
+            const { err } = await login(username, 'wrong-pass', { remoteAddress });
+            assert.equal(err.message, Errors.AccessDenied('Invalid password').message);
+            assert.equal(gated, 1, 'one pass of the gate');
+            assert.equal(derivations, 2, 'its own check, then the stand-in');
+            assert.equal(tokensOf(remoteAddress), 1);
+            assert.equal(failedCount(userId), 1);
+            assert.equal(LoginLimiter._state().running, 0);
+        });
+
+        it('a legacy hash, wrong password, queued ahead of others: answered before any of them', async () => {
+            //
+            //  Given back between its check and the stand-in, the slot would
+            //  go to those queued meanwhile, and the stand-in wait behind
+            //  them all: under load a far slower answer than any other
+            //  refusal. One slot: the order the answers come in shows it.
+            //
+            const { username } = await addLegacyUser();
+            LoginLimiter._setSlots(1);
+            const release = hold(1);
+            const settle = async () => {
+                for (let i = 0; i < 5; ++i) {
+                    await new Promise(resolve => setImmediate(resolve));
+                }
+            };
+            const answered = [];
+            const probe = login(username, 'wrong-pass', {
+                remoteAddress: '203.0.113.51',
+            }).then(r => answered.push('probe') && r);
+            await settle();
+            const fillers = [];
+            for (let i = 0; i < 8; ++i) {
+                fillers.push(
+                    login('no-such-user', 'wrong-pass', {
+                        remoteAddress: `203.0.113.${60 + i}`,
+                    }).then(r => answered.push(`filler${i}`) && r)
+                );
+            }
+            await settle();
+            assert.equal(LoginLimiter._state().firstTier.length, 9, 'all queued');
+            release();
+            const { err } = await probe;
+            await Promise.all(fillers);
+            assert.equal(err.message, Errors.AccessDenied('Invalid password').message);
+            assert.equal(answered[0], 'probe');
+            assert.equal(answered.length, 9);
+        });
+
         it('Busy: a normal failure, not counted toward the account lock', async () => {
             LoginLimiter._setSlots(1);
             const remoteAddress = '203.0.113.18';
@@ -488,59 +564,35 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
         });
 
         //
-        //  An unknown name with a stand-in derivation (as #1186 makes one),
-        //  whether it passes the gate's errors on or not: the gate's error
-        //  is the answer either way, so it answers as a real name does.
+        //  A password login refused before its check (an unknown name, a
+        //  locked account) makes a stand-in derivation (#1179), within the
+        //  attempt: when the gate gives up on it, the gate's error is the
+        //  answer and the token comes back, as for a wrong password.
         //
-        const StandInShapes = {
-            'passing gate errors on': (e, err) => (LoginLimiter.isGateError(e) ? e : err),
-            'swallowing them, () => callback(err)': (e, err) => err,
+        const Refusals = {
+            'an unknown name': () => 'no-such-user',
+            'a locked account': () => addUser(lockedProps()).username,
         };
-        Object.entries(StandInShapes).forEach(([shapeName, shape]) =>
-            describe(`with a stand-in derivation for an unknown name, ${shapeName}`, () => {
-                let currentPassword;
-                let stubbedLookup;
-
-                beforeEach(() => {
-                    stubbedLookup = User.getUserIdAndName;
-                    User.getUserIdAndName = (name, cb) =>
-                        stubbedLookup(name, (err, uid, un) => {
-                            if (err) {
-                                return User.generatePasswordDerivedKey(
-                                    currentPassword,
-                                    'unknown-user-salt',
-                                    User.PBKDF2,
-                                    e => cb(shape(e, err))
-                                );
-                            }
-                            return cb(null, uid, un);
-                        });
-                });
-
-                afterEach(() => {
-                    User.getUserIdAndName = stubbedLookup;
-                });
-
-                const attemptAs = (username, extra) => {
-                    currentPassword = 'wrong-pass';
-                    return login(username, currentPassword, extra);
-                };
-
+        Object.entries(Refusals).forEach(([refusalName, refusedName]) =>
+            describe(`${refusalName}, against a wrong password`, () => {
                 it('a full queue answers Busy for both, token back for both', async () => {
                     const { username, userId } = addUser();
+                    const refused = refusedName();
                     LoginLimiter._setSlots(1);
                     const address = '203.0.113.30';
                     const release = await floodFrom(address);
                     const before = tokensOf(address);
-                    const real = await attemptAs(username, { remoteAddress: address });
+                    const real = await login(username, 'wrong-pass', {
+                        remoteAddress: address,
+                    });
                     const afterReal = tokensOf(address);
-                    const unknown = await attemptAs('no-such-user', {
+                    const other = await login(refused, 'wrong-pass', {
                         remoteAddress: address,
                     });
                     assert.equal(real.err.code, Errors.Busy().code);
-                    assert.equal(unknown.err.code, Errors.Busy().code);
+                    assert.equal(other.err.code, Errors.Busy().code);
                     assert.equal(afterReal, before, 'real: token back');
-                    assert.equal(tokensOf(address), before, 'unknown: token back');
+                    assert.equal(tokensOf(address), before, `${refusalName}: token back`);
                     assert.equal(failedCount(userId), 0);
                     release();
                 });
@@ -550,12 +602,12 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
                     const results = [];
                     for (const [name, remoteAddress] of [
                         [username, '203.0.113.32'],
-                        ['no-such-user', '203.0.113.33'],
+                        [refusedName(), '203.0.113.33'],
                     ]) {
                         LoginLimiter._setSlots(1);
                         const release = hold(1);
                         let gone = false;
-                        const pending = attemptAs(name, {
+                        const pending = login(name, 'wrong-pass', {
                             remoteAddress,
                             isCallerGone: () => gone,
                         });
@@ -575,46 +627,28 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
 
                 it('otherwise one derivation each, and the same wait', async () => {
                     const { username } = addUser();
+                    const refused = refusedName();
                     const run = async (name, remoteAddress) => {
                         waits.length = 0;
                         const before = derivations;
+                        const beforeGated = gated;
                         for (let i = 0; i < 4; ++i) {
-                            await attemptAs(name, { remoteAddress });
+                            await login(name, 'wrong-pass', { remoteAddress });
                         }
                         return {
                             waits: waits.slice(),
                             derivations: derivations - before,
+                            gated: gated - beforeGated,
                         };
                     };
                     const real = await run(username, '203.0.113.34');
-                    const unknown = await run('no-such-user', '203.0.113.35');
-                    assert.deepEqual(unknown, real);
+                    const other = await run(refused, '203.0.113.35');
+                    assert.deepEqual(other, real);
                     assert.equal(real.derivations, 4);
+                    assert.equal(real.gated, 4);
                 });
             })
         );
-
-        it('without a stand-in, an unknown name never reaches the gate (#1179)', async () => {
-            const { username } = addUser();
-            LoginLimiter._setSlots(1);
-            const address = '203.0.113.36';
-            const release = await floodFrom(address);
-            const before = tokensOf(address);
-            const real = await login(username, 'wrong-pass', { remoteAddress: address });
-            const afterReal = tokensOf(address);
-            const unknown = await login('no-such-user', 'wrong-pass', {
-                remoteAddress: address,
-            });
-            const afterUnknown = tokensOf(address);
-            release();
-            //  the real name is turned away by the gate, token back; the
-            //  unknown one is answered at once, as before this limiter,
-            //  and its token is spent
-            assert.equal(real.err.code, Errors.Busy().code);
-            assert.equal(afterReal, before);
-            assert.equal(unknown.err.code, ErrorCodes.DoesNotExist);
-            assert.equal(afterUnknown, before - 1);
-        });
 
         it('corrupt stored hash params: an error, and the slot is given back', async () => {
             const { username } = addUser({
