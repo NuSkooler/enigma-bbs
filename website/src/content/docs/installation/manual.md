@@ -43,10 +43,6 @@ git checkout v0.7.0    # the latest release, from https://github.com/NuSkooler/e
 
 Git reports a "detached HEAD" after checking out a tag: that is expected. To run the edge instead, with every change merged since the last release, stay on `master` and skip the `git checkout`. See [Upgrading](../admin/upgrading.md) for moving between versions later.
 
-:::note
-Until the first release is tagged there are no `v` tags to check out: stay on `master`.
-:::
-
 ## Install Node Packages
 ```bash
 npm ci

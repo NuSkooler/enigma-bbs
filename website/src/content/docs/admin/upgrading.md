@@ -6,7 +6,7 @@ sidebar:
 ---
 Keeping your system up to date gets you the latest fixes, features and general improvements.
 
-ENiGMA½ is published as **releases**, tagged `vX.Y.Z` (`v0.7.0`, `v0.7.1`, ...), and as **`master`**, the edge, which carries every change as soon as it is merged. Most boards should run a release. See [Versioning & Releases](https://github.com/NuSkooler/enigma-bbs/blob/master/website/src/content/docs/contributing/versioning.md) for what a version number promises: a patch release (`0.7.0` to `0.7.1`) only fixes things; a minor release (`0.7.0` to `0.8.0`) adds features and is where anything that needs action from you appears.
+ENiGMA½ is published as **releases**, tagged `vX.Y.Z` (`v0.7.0`, `v0.7.1`, ...), and as **`master`**, the edge, which carries every change as soon as it is merged. Most boards should run a release. See [Versioning & Releases](../contributing/versioning.md) for what a version number promises: a patch release (`0.7.0` to `0.7.1`) only fixes things; a minor release (`0.7.0` to `0.8.0`) adds features and is where anything that needs action from you appears.
 
 ## Before You Upgrade
 1. **Back up your system.** See [Backing Up Your System](administration.md#backing-up-your-system).

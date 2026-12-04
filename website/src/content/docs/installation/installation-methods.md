@@ -17,7 +17,7 @@ There are multiple ways of installing ENiGMA BBS, depending on your level of exp
 
 ## Choosing a Version
 
-ENiGMA½ is published as **releases**, tagged `vX.Y.Z` (`v0.7.0`, `v0.7.1`, ...) and listed on [GitHub](https://github.com/NuSkooler/enigma-bbs/releases), and as **`master`**, the edge, which gets every change as soon as it is merged. Run a release unless you want to try new work early. See [Versioning & Releases](https://github.com/NuSkooler/enigma-bbs/blob/master/website/src/content/docs/contributing/versioning.md) for what a version number promises.
+ENiGMA½ is published as **releases**, tagged `vX.Y.Z` (`v0.7.0`, `v0.7.1`, ...) and listed on [GitHub](https://github.com/NuSkooler/enigma-bbs/releases), and as **`master`**, the edge, which gets every change as soon as it is merged. Run a release unless you want to try new work early. See [Versioning & Releases](../contributing/versioning.md) for what a version number promises.
 
 | Method | Release | Edge |
 |--------|---------|------|
