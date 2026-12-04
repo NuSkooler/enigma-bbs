@@ -28,6 +28,8 @@ Archiver entries in `config.hjson` are mostly self explanatory with the exceptio
 * `{fileList}` (compress, extract): List of file(s) to compress or extract
 * `{extractPath}` (decompress, extract): Path to extract *to*
 
+The names in an extract's `{fileList}` come from the archive's own listing. ENiGMA½ will not pass an archiver a name that starts with `-` or `@` (or `/` on Windows), or that holds a line break or NUL: an archiver could read it as a switch or a list file. When a name is refused the rest are still extracted, and the log says which were skipped. If your tool supports it, also put `--` before the archive path or `{fileList}` in your `extract` args, as the default `7Zip`, `Arj`, `Rar` and `TarGz` archivers do, so that it reads no switches after that point.
+
 For `list` commands, the `entryMatch` key must be provided. This key should provide a regular expression that matches two sub groups: One for uncompressed file byte sizes (sub group 1) and the other for file names (sub group 2). An optional `entryGroupOrder` can be supplied to change the default sub group order.
 
 A `list` command that prints JSON in the form `unarc list --json` does sets `outputFormat: 'json'` instead of `entryMatch`. ENiGMA½ reads each entry's `name` and `size`, and skips entries whose `kind` is `directory`. See [unarc](#unarc) below.
@@ -50,7 +52,7 @@ A `list` command that prints JSON in the form `unarc list --json` does sets `out
 	}
 	extract: {
 		cmd: '7za',
-		args: [ 'e', '-y', '-o{extractPath}', '{archivePath}', '{fileList}' ]
+		args: [ 'e', '-y', '-o{extractPath}', '--', '{archivePath}', '{fileList}' ]
 	}
 }
 ```

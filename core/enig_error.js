@@ -129,4 +129,8 @@ exports.ErrorReasons = {
     //  failed and its entry holds the file rather than accepting it
     Infected: 'INFECTED',
     Held: 'HELD',
+
+    //  archive member name(s) an archiver would not see as plain names; see
+    //  isSafeMemberArg() in core/archive_util.js
+    RefusedMemberName: 'EREFUSEDMEMBER',
 };

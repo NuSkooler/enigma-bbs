@@ -969,10 +969,13 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: '7za',
+                        //  '--': no switches past here. A leading '@' is refused by
+                        //  isSafeMemberArg() in archive_util.js, not by this
                         args: [
                             'e',
                             '-y',
                             '-o{extractPath}',
+                            '--',
                             '{archivePath}',
                             '{fileList}',
                         ],
@@ -997,6 +1000,8 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: 'unzip',
+                        //  no '--': unzip takes it for a name (past the archive it
+                        //  reads names, bar -x and -d)
                         args: [
                             '-n',
                             '{archivePath}',
@@ -1026,6 +1031,8 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: 'lha',
+                        //  no '--': lhasa reads options from its first argument only,
+                        //  and would take '--' for a name
                         args: ['-efw={extractPath}', '{archivePath}', '{fileList}'],
                     },
                 },
@@ -1072,7 +1079,8 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: 'arj',
-                        args: ['e', '{archivePath}', '{extractPath}', '{fileList}'],
+                        //  '--': no switches past here
+                        args: ['e', '--', '{archivePath}', '{extractPath}', '{fileList}'],
                     },
                 },
 
@@ -1089,7 +1097,8 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: 'unrar',
-                        args: ['e', '{archivePath}', '{extractPath}', '{fileList}'],
+                        //  '--': no switches past here (a leading '@' is refused by isSafeMemberArg())
+                        args: ['e', '--', '{archivePath}', '{extractPath}', '{fileList}'],
                     },
                 },
 
@@ -1112,11 +1121,13 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: 'tar',
+                        //  '--': no options past here
                         args: [
                             '-xvf',
                             '{archivePath}',
                             '-C',
                             '{extractPath}',
+                            '--',
                             '{fileList}',
                         ],
                     },

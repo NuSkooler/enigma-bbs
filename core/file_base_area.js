@@ -3,7 +3,7 @@
 
 //  ENiGMA½
 const Config = require('./config.js').get;
-const Errors = require('./enig_error.js').Errors;
+const { Errors, ErrorReasons } = require('./enig_error.js');
 const sortAreasOrConfs = require('./conf_area_util.js').sortAreasOrConfs;
 const FileEntry = require('./file_entry.js');
 const FileDb = require('./database.js').dbs.file;
@@ -357,6 +357,7 @@ const maybeLog = (obj, msg, level) => {
 };
 
 const logDebug = (obj, msg) => maybeLog(obj, msg, 'debug');
+const logWarn = (obj, msg) => maybeLog(obj, msg, 'warn');
 const logTrace = (obj, msg) => maybeLog(obj, msg, 'trace');
 const logError = (obj, msg) => maybeLog(obj, msg, 'error');
 
@@ -384,19 +385,49 @@ function cleanupExtractTempSession(temptmp) {
 //  is no patterns at all, never a RegExp of undefined, which matches anything
 const patternList = patterns => (Array.isArray(patterns) ? patterns : []);
 
-//  The first archive entry whose full path matches one of |patterns|
-function findEntryByPatterns(entries, patterns) {
+//  Whether |entry| matches one of |patterns| (by its full path)
+const matchesPatterns = (entry, patterns) =>
     //  :TODO: would be nice if these RegExp's were cached
+    patterns.some(pat => new RegExp(pat, 'i').test(entry.fileName));
+
+//
+//  The first archive entry whose full path matches one of |patterns|. An entry
+//  whose name the archiver could not be given (ArchiveUtil.isSafeMemberArg())
+//  is passed over, so a description file under a plain name can still be
+//  found, and is logged.
+//
+function findEntryByPatterns(entries, patterns) {
     const list = patternList(patterns);
-    return entries.find(e => list.some(pat => new RegExp(pat, 'i').test(e.fileName)));
+    let found;
+    const passedOver = [];
+    entries.forEach(e => {
+        if (found || !matchesPatterns(e, list)) {
+            return;
+        }
+        if (ArchiveUtil.isSafeMemberArg(e.fileName)) {
+            found = e;
+        } else {
+            passedOver.push(e.fileName);
+        }
+    });
+
+    if (passedOver.length > 0) {
+        logWarn(
+            { entries: passedOver },
+            'Not reading description file(s) whose names cannot be passed to an archiver'
+        );
+    }
+    return found;
 }
+
+//  Whether |err| is ArchiveUtil.extractTo() refusing every name it was given
+const isRefusedMemberName = err =>
+    Boolean(err) && ErrorReasons.RefusedMemberName === err.reasonCode;
 
 //  Whether |entry| is one of the description files fileBase.fileNamePatterns name
 function isDescFileEntry(entry) {
     const { desc, descLong } = _.get(Config(), 'fileBase.fileNamePatterns', {});
-    return Boolean(
-        findEntryByPatterns([entry], patternList(desc).concat(patternList(descLong)))
-    );
+    return matchesPatterns(entry, patternList(desc).concat(patternList(descLong)));
 }
 
 function extractAndProcessDescFiles(fileEntry, filePath, archiveEntries, cb) {
@@ -436,6 +467,8 @@ function extractAndProcessDescFiles(fileEntry, filePath, archiveEntries, cb) {
                         fileEntry.meta.archive_type,
                         extractList,
                         err => {
+                            //  findEntryByPatterns() passed over any name
+                            //  extractTo() would refuse
                             if (err) {
                                 return callback(err);
                             }
@@ -577,6 +610,14 @@ function extractAndProcessSingleArchiveEntry(fileEntry, filePath, archiveEntries
                         fileEntry.meta.archive_type,
                         extractList,
                         err => {
+                            if (isRefusedMemberName(err)) {
+                                //  nothing to read; the file name gives the description
+                                logDebug(
+                                    { error: err.message },
+                                    'Archive entry not extracted'
+                                );
+                                return callback(null, null);
+                            }
                             if (err) {
                                 return callback(err);
                             }
@@ -602,11 +643,20 @@ function extractAndProcessSingleArchiveEntry(fileEntry, filePath, archiveEntries
                 });
             },
             function processSingleExtractedFile(extractedFile, callback) {
-                populateFileEntryInfoFromFile(fileEntry, extractedFile, err => {
+                const descFromFileName = () => {
                     if (!fileEntry.desc) {
                         fileEntry.desc = getDescFromFileName(filePath);
                         fileEntry.descSrc = 'fileName';
                     }
+                };
+
+                if (!extractedFile) {
+                    descFromFileName();
+                    return callback(null);
+                }
+
+                populateFileEntryInfoFromFile(fileEntry, extractedFile, err => {
+                    descFromFileName();
                     return callback(err);
                 });
             },

@@ -6,7 +6,8 @@ const configModule = require('./config.js');
 //  read per call: a module-load capture pins whichever config was installed first
 const Config = () => configModule.get();
 const stringFormat = require('./string_format.js');
-const Errors = require('./enig_error.js').Errors;
+const { Errors, ErrorReasons } = require('./enig_error.js');
+const logger = require('./logger.js');
 const { resolveMimeType, findFileTypeByExtension } = require('./mime_util.js');
 const Events = require('./events.js');
 
@@ -136,6 +137,51 @@ function probeGzip(archivePath, wantSize, cb) {
         return finish(null);
     });
     input.pipe(gunzip);
+}
+
+//
+//  Whether |name|, an archive member name, can be handed to an archiver as a
+//  plain argument: the {fileList} of an extract.
+//
+//  Member names nearly always come from the archive's own listing, so they
+//  are whatever the archive's author chose. Refused are member names that an
+//  archiver could read as options or list files: a leading "-" or "@", and on
+//  Windows also "/" or a Unicode dash. A NUL cannot be passed at all, and a
+//  line break has no place in a file name. Such a name is refused rather than
+//  rewritten (e.g. to "./-name"): whether a rewritten name still matches the
+//  member is up to each archiver.
+//
+//  The default archivers also end option parsing with "--" before the names
+//  where the tool supports it, but an archiver from config.hjson may not, so
+//  this is checked here whatever the archiver.
+//
+//  Leading characters Windows may take for "-", "@", "/" or "+" (Unicode
+//  dashes, a soft hyphen, and the fullwidth forms)
+const WindowsDashRe = /^[\u00ad\u2010-\u2015\u2212\ufe58\ufe63\uff0b\uff0d\uff0f\uff20]/;
+
+function isSafeMemberArg(name, platform = process.platform) {
+    if (!_.isString(name) || 0 === name.length) {
+        return false;
+    }
+
+    const first = name.charAt(0);
+    if ('-' === first || '@' === first) {
+        return false;
+    }
+    if ('win32' === platform && ('/' === first || WindowsDashRe.test(name))) {
+        return false;
+    }
+
+    return !/[\0\r\n]/.test(name);
+}
+
+//  { safe: [ names ], refused: [ names ] } for |names|
+function partitionMemberArgs(names) {
+    const result = { safe: [], refused: [] };
+    names.forEach(name => {
+        (isSafeMemberArg(name) ? result.safe : result.refused).push(name);
+    });
+    return result;
 }
 
 class Archiver {
@@ -342,6 +388,11 @@ module.exports = class ArchiveUtil {
         );
     }
 
+    //  Whether |name| can be given to an archiver; see isSafeMemberArg() above
+    static isSafeMemberArg(name, platform) {
+        return isSafeMemberArg(name, platform);
+    }
+
     //
     //  Finds the file an extraction wrote for archive entry |entryName| in |dir|.
     //
@@ -479,6 +530,33 @@ module.exports = class ArchiveUtil {
                 extractPath: extractPath,
             };
 
+            //  see isSafeMemberArg(): checked for every archiver, as one from
+            //  config.hjson may splice names in where its tool reads switches
+            let memberArgs = fileList;
+            if (haveFileList && fileList.length > 0) {
+                const { safe, refused } = partitionMemberArgs(fileList);
+                if (refused.length > 0) {
+                    if (0 === safe.length) {
+                        return cb(
+                            Errors.Invalid(
+                                `Refusing to extract archive member name(s) ${JSON.stringify(
+                                    refused
+                                )} from "${archivePath}"`,
+                                ErrorReasons.RefusedMemberName
+                            )
+                        );
+                    }
+
+                    if (logger.log) {
+                        logger.log.warn(
+                            { archivePath, refused, extracting: safe },
+                            'Refusing to extract archive member names an archiver may read as options'
+                        );
+                    }
+                }
+                memberArgs = safe;
+            }
+
             let action = haveFileList ? 'extract' : 'decompress';
             if ('extract' === action && !_.isObject(archiver[action])) {
                 //  we're forced to do a full decompress
@@ -494,7 +572,7 @@ module.exports = class ArchiveUtil {
             const fileListPos = args.indexOf('{fileList}');
             if (fileListPos > -1) {
                 //  replace {fileList} with 0:n sep file list arguments
-                args.splice.apply(args, [fileListPos, 1].concat(fileList));
+                args.splice.apply(args, [fileListPos, 1].concat(memberArgs));
             }
 
             let proc;

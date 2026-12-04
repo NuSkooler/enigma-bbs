@@ -16,6 +16,7 @@ const FileEntry = require('./file_entry.js');
 const {
     moveFileWithCollisionHandling,
     clampImplausibleFileTime,
+    checkRecvFileName,
 } = require('./file_util.js');
 const Log = require('./logger.js').log;
 const Events = require('./events.js');
@@ -125,8 +126,23 @@ exports.getModule = class TransferFileModule extends MenuModule {
 
         this.direction = pick('direction');
         this.sendQueue = pick('sendQueue');
-        this.recvFileName = pick('recvFileName');
         this.recvDirectory = pick('recvDirectory');
+
+        //
+        //  A non-batch upload's file name, typed by the caller: the upload menu
+        //  has checked it already, and it is checked again here, as it is
+        //  passed to the protocol program. One that cannot be used fails the
+        //  transfer (see prepAndBuildRecvArgs()) rather than make it a batch.
+        //
+        const recvFileName = pick('recvFileName');
+        if (!_.isNil(recvFileName) && '' !== recvFileName) {
+            const check = checkRecvFileName(recvFileName, this.recvDirectory);
+            if (check.error) {
+                this.recvFileNameError = check.error;
+            } else {
+                this.recvFileName = check.fileName;
+            }
+        }
 
         this.protocolConfig =
             this.protocolConfig || config.fileTransferProtocols.zmodem8kSz; //  try for *something*
@@ -559,6 +575,10 @@ exports.getModule = class TransferFileModule extends MenuModule {
     }
 
     prepAndBuildRecvArgs(cb) {
+        if (this.recvFileNameError) {
+            return cb(this.recvFileNameError);
+        }
+
         const argsKey = this.recvFileName ? 'recvArgsNonBatch' : 'recvArgs';
         const externalArgs = this.protocolConfig.external[argsKey];
         const args = externalArgs.map(arg =>

@@ -157,7 +157,8 @@ function extractAreaListFromPack(archivePath, wantedName, cb) {
     }
 
     const isSafeMemberName = name => {
-        if (!_.isString(name) || 0 === name.length) {
+        //  one an archiver will take as a name; extractTo() refuses others too
+        if (!ArchiveUtil.isSafeMemberArg(name)) {
             return false;
         }
         //  basename only: no paths from the archive are ever honoured

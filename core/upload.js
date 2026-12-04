@@ -16,6 +16,7 @@ const moveFileWithCollisionHandling =
     require('./file_util.js').moveFileWithCollisionHandling;
 const pathWithTerminatingSeparator =
     require('./file_util.js').pathWithTerminatingSeparator;
+const { safeRecvFileName, checkRecvFileName } = require('./file_util.js');
 const Log = require('./logger.js').log;
 const { Errors, ErrorCodes } = require('./enig_error.js');
 const FileEntry = require('./file_entry.js');
@@ -29,7 +30,6 @@ const { maskHiddenDupes } = require('./file_base_visibility.js');
 const async = require('async');
 const _ = require('lodash');
 const paths = require('path');
-const sanatizeFilename = require('sanitize-filename');
 
 exports.moduleInfo = {
     name: 'Upload',
@@ -121,14 +121,9 @@ exports.getModule = class UploadModule extends MenuModule {
                     return cb(new Error('Filename cannot be empty'));
                 }
 
-                fileName = sanatizeFilename(fileName); //  remove unsafe chars, path info, etc.
-                if (0 === fileName.length) {
-                    //  sanatize nuked everything?
-                    return cb(new Error('Invalid filename'));
-                }
-
-                //  At least SEXYZ doesn't like non-blind names that start with a number - it becomes confused ;-(
-                if (/^[0-9].*$/.test(fileName)) {
+                //  what is checked is what is used: see safeRecvFileName(). The
+                //  receive directory is checked again once it exists.
+                if (checkRecvFileName(fileName).error) {
                     return cb(new Error('Invalid filename'));
                 }
 
@@ -257,6 +252,21 @@ exports.getModule = class UploadModule extends MenuModule {
     }
 
     performUpload(cb) {
+        //  the name as validated (validateNonBlindFileName), not as typed; one
+        //  that cannot be used stops here rather than become a batch upload
+        let recvFileName;
+        if (!this.isBlindUpload()) {
+            const check = checkRecvFileName(
+                this.viewControllers.options
+                    .getView(MciViewIds.options.fileName)
+                    .getData()
+            );
+            if (check.error) {
+                return cb(check.error);
+            }
+            recvFileName = check.fileName;
+        }
+
         //  see upload_temp_dir.js for who removes it, and when
         UploadTempDir.create(this.client, (err, tempRecvDirectory) => {
             if (err) {
@@ -281,11 +291,8 @@ exports.getModule = class UploadModule extends MenuModule {
                 },
             };
 
-            if (!this.isBlindUpload()) {
-                //  data has been sanatized at this point
-                modOpts.extraArgs.recvFileName = this.viewControllers.options
-                    .getView(MciViewIds.options.fileName)
-                    .getData();
+            if (recvFileName) {
+                modOpts.extraArgs.recvFileName = recvFileName;
             }
 
             //
@@ -1088,7 +1095,7 @@ exports.getModule = class UploadModule extends MenuModule {
                     self.viewControllers.options.on('leave', prevView => {
                         if (prevView.id === MciViewIds.options.fileName) {
                             fileNameView.setText(
-                                sanatizeFilename(fileNameView.getData())
+                                safeRecvFileName(fileNameView.getData())
                             );
                         }
                     });

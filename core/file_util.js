@@ -11,6 +11,7 @@ const fs = require('graceful-fs');
 const fse = require('fs-extra');
 const paths = require('path');
 const async = require('async');
+const sanitizeFilename = require('sanitize-filename');
 
 exports.moveFileWithCollisionHandling = moveFileWithCollisionHandling;
 exports.copyFileWithCollisionHandling = copyFileWithCollisionHandling;
@@ -21,6 +22,73 @@ exports.endWriteStream = endWriteStream;
 exports.isWindowsDeviceName = isWindowsDeviceName;
 exports.isPlausibleFileTime = isPlausibleFileTime;
 exports.clampImplausibleFileTime = clampImplausibleFileTime;
+exports.safeRecvFileName = safeRecvFileName;
+exports.checkRecvFileName = checkRecvFileName;
+
+//
+//  The file name a caller typed for a non-batch upload, as it is used: the
+//  upload menu validates this, and the transfer passes this to the protocol
+//  program (as {fileName}) and looks for it in the receive directory.
+//
+//  It is made a plain file name, with no directory part, and loses leading
+//  space and "-", "+" or "@", which a program could read as starting an
+//  option or a list file. Empty if nothing is left.
+//
+//  Repeated until nothing changes, so that the result is already what it
+//  would make of itself: stripping can uncover a name sanitize-filename
+//  would empty ("-CON").
+//
+function safeRecvFileName(name) {
+    if ('string' !== typeof name) {
+        return '';
+    }
+
+    let fileName = name;
+    let previous;
+    do {
+        previous = fileName;
+        fileName = sanitizeFilename(fileName).replace(/^[\s\-+@]+/, '');
+    } while (fileName !== previous);
+    return fileName;
+}
+
+//
+//  Checks the name a caller typed for a non-batch upload into |recvDirectory|.
+//  Returns { fileName } (see safeRecvFileName()), or { error } saying why it
+//  cannot be used.
+//
+//  On Windows a name must be ASCII: a program given a non-ASCII argument
+//  there may see a best-fit ASCII stand-in for it, which can be anything.
+//
+function checkRecvFileName(name, recvDirectory, platform = process.platform) {
+    const fileName = safeRecvFileName(name);
+    if (0 === fileName.length || isWindowsDeviceName(fileName)) {
+        return { error: Errors.Invalid('Invalid filename') };
+    }
+
+    if ('win32' === platform && /[^\x20-\x7e]/.test(fileName)) {
+        return { error: Errors.Invalid('Invalid filename') };
+    }
+
+    //  At least SEXYZ doesn't like non-blind names that start with a number - it becomes confused ;-(
+    if (/^[0-9]/.test(fileName)) {
+        return { error: Errors.Invalid('Invalid filename') };
+    }
+
+    //  it has no directory part, so this cannot fail; but it is the protocol
+    //  program that writes it, so make sure
+    if (recvDirectory) {
+        const dir = paths.resolve(recvDirectory);
+        const full = paths.resolve(dir, fileName);
+        if (paths.dirname(full) !== dir) {
+            return {
+                error: Errors.Invalid(`"${fileName}" is not in the receive directory`),
+            };
+        }
+    }
+
+    return { fileName };
+}
 
 //
 //  Is |fileName| one of the names Windows reserves for a device -- CON, PRN,
