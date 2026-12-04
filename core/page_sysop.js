@@ -3,7 +3,9 @@
 
 //  ENiGMA½
 const { MenuModule } = require('./menu_module.js');
-const Config = require('./config.js').get;
+//  read on each use rather than captured, so tests can swap the config
+const configModule = require('./config.js');
+const Config = () => configModule.get();
 const Events = require('./events.js');
 const { getActiveConnections, AllConnections } = require('./client_connections.js');
 const stringFormat = require('./string_format.js');
@@ -14,11 +16,17 @@ const SysopChat = require('./sysop_chat.js');
 const Message = require('./message.js');
 const User = require('./user.js');
 const { InterruptType } = require('./user_interrupt_queue.js');
+const {
+    parseCommandTemplate,
+    substituteArgv,
+    sanitizeTokenValue,
+    capCodePoints,
+} = require('./command_template.js');
 
 //  deps
 const _ = require('lodash');
 const async = require('async');
-const { exec } = require('child_process');
+const { execFile } = require('child_process');
 const moment = require('moment');
 
 exports.moduleInfo = {
@@ -30,6 +38,179 @@ exports.moduleInfo = {
 
 //  Per-user cooldown tracking (resets on process restart — intentional)
 const pageCooldowns = new Map(); // userId -> timestamp (ms)
+
+//  A page message is at most this many code points, whatever the theme's
+//  maxLength allows to be typed.
+const MaxPageMessageLength = 256;
+const MaxPageUserNameLength = 128;
+const MaxPageSessionIdLength = 128;
+
+const PageAlertCommandTimeoutMs = 30 * 1000;
+const PageAlertCommandMaxBuffer = 64 * 1024;
+const MaxCachedPageAlertTemplates = 16;
+
+//  sysopChat.pageAlertCommand state: templates parsed so far (and whether a
+//  refused one has been logged), and whether a command is still running.
+const pageAlertCommandState = {
+    templates: new Map(), //  template -> { parsed, logged }
+    running: null, //  the run in progress, if any
+};
+
+function getPageAlertTemplate(template) {
+    let entry = pageAlertCommandState.templates.get(template);
+    if (!entry) {
+        if (pageAlertCommandState.templates.size >= MaxCachedPageAlertTemplates) {
+            pageAlertCommandState.templates.clear();
+        }
+        entry = { parsed: parseCommandTemplate(template), logged: false };
+        pageAlertCommandState.templates.set(template, entry);
+    }
+    return entry;
+}
+
+//
+//  Run sysopChat.pageAlertCommand for a page. |page| is
+//  { userName, nodeId, message, sessionId }. Never throws; |cb|, if given, is
+//  called once with (err, result) when the command has finished, was refused
+//  or was skipped -- tests use it.
+//
+//  The command never goes through a shell: the template is split into argv
+//  first and each argument gets the tokens substituted on its own. The page's
+//  details are also in ENIG_PAGE_USERNAME, ENIG_PAGE_MESSAGE, ENIG_PAGE_NODE
+//  and ENIG_PAGE_SESSION, which is what a script should read.
+//
+function runPageAlertCommand(template, page, log, cb) {
+    let called = false;
+    const done = (err, result) => {
+        if (cb && !called) {
+            called = true;
+            cb(err, result);
+        }
+    };
+
+    //  the outcome when nothing is run; reported outside the try below
+    let outcome;
+    try {
+        const entry = getPageAlertTemplate(template);
+        if (!entry.parsed.argv) {
+            if (!entry.logged) {
+                entry.logged = true;
+                const advice = entry.parsed.shellSyntax
+                    ? ': point it at a script that reads ENIG_PAGE_USERNAME, ENIG_PAGE_MESSAGE, ENIG_PAGE_NODE and ENIG_PAGE_SESSION'
+                    : '';
+                log.error(
+                    { pageAlertCommand: template, reason: entry.parsed.reason },
+                    `sysopChat.pageAlertCommand will not be run: ${entry.parsed.reason}${advice}`
+                );
+            }
+            outcome = { refused: entry.parsed.reason };
+        } else if (pageAlertCommandState.running) {
+            log.debug(
+                { pageAlertCommand: template },
+                'Previous sysop page alert command is still running; skipping'
+            );
+            outcome = { skipped: true };
+        } else {
+            startPageAlertCommand(template, entry.parsed.argv, page, log, done);
+        }
+    } catch (e) {
+        //  the error's text can quote the arguments, and so the message
+        log.warn(
+            { pageAlertCommand: template, code: e.code, name: e.name },
+            'Sysop page alert command could not be started'
+        );
+        log.debug({ error: e.message }, 'Sysop page alert command start error');
+        outcome = { error: e };
+    }
+
+    if (outcome) {
+        return outcome.error ? done(outcome.error) : done(null, outcome);
+    }
+}
+
+function startPageAlertCommand(template, templateArgv, page, log, done) {
+    const values = {
+        userName: sanitizeTokenValue(page.userName, MaxPageUserNameLength),
+        nodeId: sanitizeTokenValue(page.nodeId, 16),
+        message: sanitizeTokenValue(page.message, MaxPageMessageLength),
+        sessionId: sanitizeTokenValue(page.sessionId, MaxPageSessionIdLength),
+    };
+
+    const argv = substituteArgv(templateArgv, {
+        userName: values.userName,
+        //  a number still takes number format specs, e.g. {nodeId:03}
+        nodeId: Number.isFinite(page.nodeId) ? page.nodeId : values.nodeId,
+        message: values.message,
+    });
+
+    const env = Object.assign({}, process.env, {
+        ENIG_PAGE_USERNAME: values.userName,
+        ENIG_PAGE_MESSAGE: values.message,
+        ENIG_PAGE_NODE: values.nodeId,
+        ENIG_PAGE_SESSION: values.sessionId,
+    });
+
+    //  The guard is released when the program exits, not when execFile's
+    //  callback runs: that waits for stdout/stderr to close, which a
+    //  background process the program left behind can hold open.
+    const run = {};
+    const release = () => {
+        if (pageAlertCommandState.running === run) {
+            pageAlertCommandState.running = null;
+        }
+    };
+    pageAlertCommandState.running = run;
+    let child;
+    try {
+        child = execFile(
+            argv[0],
+            argv.slice(1),
+            {
+                env,
+                windowsHide: true,
+                timeout: PageAlertCommandTimeoutMs,
+                killSignal: 'SIGKILL',
+                maxBuffer: PageAlertCommandMaxBuffer,
+            },
+            (err, stdout, stderr) => {
+                release(); //  also covers a program that never started
+                if (err) {
+                    //  the template is the sysop's; the arguments and
+                    //  output may carry the user's message: debug only
+                    log.warn(
+                        {
+                            pageAlertCommand: template,
+                            code: err.code,
+                            signal: err.signal,
+                            killed: err.killed,
+                        },
+                        'Sysop page alert command failed'
+                    );
+                    log.debug(
+                        { stderr: String(stderr || '').slice(0, 512) },
+                        'Sysop page alert command output'
+                    );
+                }
+                return done(err || null, { argv });
+            }
+        );
+    } catch (e) {
+        release();
+        throw e;
+    }
+
+    child.once('exit', release);
+
+    //  nothing is ever written to it: a program reading stdin gets EOF
+    //  rather than waiting until the timeout
+    if (child.stdin) {
+        child.stdin.on('error', () => {});
+        child.stdin.end();
+    }
+}
+
+exports.runPageAlertCommand = runPageAlertCommand;
+exports.MaxPageMessageLength = MaxPageMessageLength;
 
 const FormIds = {
     main: 0,
@@ -157,7 +338,10 @@ exports.getModule = class PageSysopModule extends MenuModule {
     }
 
     sendPage(formData, cb) {
-        const message = _.get(formData, 'value.message', '').trim();
+        const message = capCodePoints(
+            String(_.get(formData, 'value.message', '') || '').trim(),
+            MaxPageMessageLength
+        );
 
         if (!this._isSysopAvailable()) {
             //  Sysop not available — stash the typed message and offer to send as mail
@@ -300,19 +484,21 @@ exports.getModule = class PageSysopModule extends MenuModule {
         });
 
         const pageAlert = _.get(Config(), 'sysopChat.pageAlert', 'bel');
-        const alertTokens = { userName: user.username, nodeId, message: message || '' };
 
         if (pageAlert === 'command') {
             const alertCmd = _.get(Config(), 'sysopChat.pageAlertCommand', '');
             if (alertCmd) {
-                exec(stringFormat(alertCmd, alertTokens), err => {
-                    if (err) {
-                        require('./logger.js').log.warn(
-                            { err, alertCmd },
-                            'sysop page alert command failed'
-                        );
-                    }
-                });
+                //  never throws: the sysop notifications below always go out
+                runPageAlertCommand(
+                    alertCmd,
+                    {
+                        userName: user.username,
+                        nodeId,
+                        message: message || '',
+                        sessionId,
+                    },
+                    require('./logger.js').log
+                );
             }
         }
 

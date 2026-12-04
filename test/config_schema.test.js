@@ -450,6 +450,8 @@ describe('config schema against config_default.js', () => {
             'scannerTossers.ftn_bso.tic.secureInOnly',
             'scannerTossers.ftn_bso.tic.uploadBy',
             'statLog.systemEvents.loginHistoryMax',
+            'sysopChat.pageAlert',
+            'sysopChat.pageAlertCommand',
             'term.checkAnsiHomePosition',
             'term.checkUtf8Encoding',
             'term.cp437TermList',

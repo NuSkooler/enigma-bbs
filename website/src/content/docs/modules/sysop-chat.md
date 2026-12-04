@@ -76,7 +76,62 @@ Messages from either party appear in the **sender's panel** on both screens.
 |-----|---------|-------------|
 | `pageCooldownMinutes` | `5` | Minimum minutes a user must wait between pages. |
 | `pageAlert` | `bel` | Alert mode on page arrival: `bel` (sends `\x07` to sysop terminals), `none` (silent), or `command` (runs `pageAlertCommand`). |
-| `pageAlertCommand` | `''` | Shell command run when `pageAlert` is `command`. Tokens: `{userName}`, `{nodeId}`, `{message}`. Example: `'notify-send "Page from {userName}" "{message}"'` |
+| `pageAlertCommand` | `''` | Program (and arguments) run when `pageAlert` is `command`. Not run through a shell. See [Page Alert Command](#page-alert-command). |
+
+### Page Alert Command
+
+With `pageAlert: command`, each page runs `pageAlertCommand` on the BBS machine. **There is no shell.** The value is split into a program and its arguments, and the program is run directly:
+
+* Blanks separate arguments. `'...'` is literal; `"..."` groups, with `\"` and `\\` as its only escapes. Outside quotes a backslash escapes the next character, except on Windows, where it is an ordinary path separator.
+* Shell syntax is **refused**: an unquoted `|`, `&`, `;`, `<`, `>`, `(`, `)`, `~`, `*`, `?` or `[`, a `` ` `` or `$` anywhere outside single quotes, a leading `VAR=value`, or a line break. The command is then not run, and an error naming `sysopChat.pageAlertCommand` is logged once.
+
+The page's details are passed to the program in environment variables:
+
+| Variable | Value |
+|----------|-------|
+| `ENIG_PAGE_USERNAME` | The paging user's name |
+| `ENIG_PAGE_MESSAGE` | The page message (may be empty) |
+| `ENIG_PAGE_NODE` | The paging user's node number |
+| `ENIG_PAGE_SESSION` | The chat session ID the page created |
+
+The recommended form is a small script that reads them:
+
+```hjson
+sysopChat: {
+    pageAlert: command
+    pageAlertCommand: '/path/to/page-alert.sh'
+}
+```
+
+```sh
+#!/bin/sh
+#  page-alert.sh: keep the variables in double quotes; never eval them
+notify-send -- "Page from $ENIG_PAGE_USERNAME (node $ENIG_PAGE_NODE)" "$ENIG_PAGE_MESSAGE"
+```
+
+Make the script executable (`chmod +x`) and name it directly, rather than as an argument to `sh`, `python` and the like.
+
+Tokens can also be put in arguments: `{userName}`, `{nodeId}` and `{message}`. Each is substituted into its own argument, after splitting, so a value can never add or split arguments:
+
+```hjson
+pageAlertCommand: 'notify-send -- "Page from {userName}" "{message}"'
+```
+
+A few rules apply to tokens:
+
+* A token cannot be the program.
+* Never put tokens inside `sh -c '...'` (or `bash -c`, `python -c`, ...): that shell would parse the user's text as code. A command containing tokens is refused when the program, or any other argument without a token, names a shell, interpreter or wrapper (`sh`, `bash`, `env`, `sudo`, `script`, `watch`, `python`, `perl`, `node`, `tmux`, `screen`, `powershell`, `cmd` and others), so `taskset -c 0 sh -c "..."` is refused too. Use the environment variables instead.
+* When an argument *starts* with a token, leading `-` are removed from the value (on Windows leading `/` too), so a message cannot turn into an option. `--` before the arguments, as above, is still a good habit.
+* Line breaks and other control characters in the values become spaces, and the message is at most 256 characters.
+* For free text this is best effort: a program can still give an argument a special meaning of its own, such as curl's `-d @file`, or the formats `tmux` and `screen` expand in their messages (tmux runs `#(...)` as a command). Prefer the script form.
+
+:::caution
+Notification daemons may render markup (HTML-like tags, links) in the message they are given. The message is whatever the user typed.
+:::
+
+On **Windows**, use an `.exe`, or a PowerShell script reading `$env:ENIG_PAGE_MESSAGE` and friends, for example `pageAlertCommand: 'powershell -NoProfile -File C:\\enigma\\page-alert.ps1'` (the `\\` is HJSON string escaping inside quotes). `.bat` and `.cmd` files are refused: they cannot be run without `cmd.exe`, whose parsing is unsafe for user text. Non-ASCII characters in token values are passed as `?` there; the environment variables keep them.
+
+Only one alert command runs at a time: a page arriving while the previous command is still running does not start another. A command is stopped after 30 seconds, and its standard input is closed. If the command starts something in the background, redirect that process's output (e.g. `>/dev/null 2>&1`) rather than leave it holding the command's standard output or error.
 
 ---
 

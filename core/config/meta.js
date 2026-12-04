@@ -947,6 +947,19 @@ module.exports = {
     'chatServers.mrc.infoTelnet': { type: 'string' },
     'chatServers.mrc.infoWeb': { type: 'string' },
 
+    //  ── Sysop chat ───────────────────────────────────────────────────────
+    'sysopChat.pageAlert': {
+        type: 'string',
+        enum: ['bel', 'none', 'command'],
+        description:
+            "What a page does on the sysop's side: BEL to sysop terminals, nothing, or run pageAlertCommand.",
+    },
+    'sysopChat.pageAlertCommand': {
+        type: 'string',
+        description:
+            'Program and arguments run, without a shell, when pageAlert is command. Shell syntax is refused; a script reading the ENIG_PAGE_* environment variables is recommended.',
+    },
+
     //  ── Miscellaneous open maps ──────────────────────────────────────────
     fileTypes: { openMap: true }, //  keyed by MIME type
     'archives.archivers': { openMap: true },

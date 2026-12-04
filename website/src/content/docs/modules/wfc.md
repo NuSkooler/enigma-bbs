@@ -406,7 +406,7 @@ The WFC supports receiving pages from users and initiating chat with any connect
 
 ### Receiving a Page
 When a user pages the sysop:
-1. An alert is sent according to `sysopChat.pageAlert` in `config.hjson` — `bel` (default, sends `\x07` to sysop terminals), `none` (silent), or `command` (runs a shell command).
+1. An alert is sent according to `sysopChat.pageAlert` in `config.hjson` — `bel` (default, sends `\x07` to sysop terminals), `none` (silent), or `command` (runs `pageAlertCommand`, without a shell; see [Page Alert Command](sysop-chat.md#page-alert-command)).
 2. Sysops **not** at the WFC receive an interrupt notification with the user's name, node, and message.
 3. Sysops **at** the WFC see the page reflected immediately via `pendingPageCount`, `pendingPageUser`, `pendingPageNode`, and `pendingPageMessage` custom tokens, plus a `pageIndicator` on the paging node's row in `VM1`. No duplicate interrupt is queued for them.
 
@@ -419,4 +419,4 @@ With a node selected in `VM1`, press `B` to break into chat. If the selected nod
 |-----|---------|-------------|
 | `pageCooldownMinutes` | `5` | Minimum minutes a user must wait between pages. |
 | `pageAlert` | `bel` | Alert mode on page arrival: `bel` (sends `\x07` to sysop terminals), `none` (silent), or `command` (runs `pageAlertCommand`). |
-| `pageAlertCommand` | `''` | Shell command run when `pageAlert` is `command`. Tokens: `{userName}`, `{nodeId}`, `{message}`. Example: `'notify-send "Page from {userName}" "{message}"'` |
+| `pageAlertCommand` | `''` | Program (and arguments) run when `pageAlert` is `command`. Not run through a shell: shell syntax is refused. Recommended: `'/path/to/page-alert.sh'`, a script reading `ENIG_PAGE_USERNAME`, `ENIG_PAGE_MESSAGE`, `ENIG_PAGE_NODE` and `ENIG_PAGE_SESSION`. Tokens `{userName}`, `{nodeId}`, `{message}` may be used in arguments, e.g. `'notify-send -- "Page from {userName}" "{message}"'`. See [Page Alert Command](sysop-chat.md#page-alert-command). |

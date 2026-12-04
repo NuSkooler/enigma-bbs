@@ -629,9 +629,17 @@ module.exports = () => {
             //  'command' — run pageAlertCommand (see below) instead of BEL
             pageAlert: 'bel',
 
-            //  Shell command run when pageAlert is 'command'.
-            //  Available tokens: {userName}, {nodeId}, {message}
-            //  Example: 'notify-send "Page from {userName}" "{message}"'
+            //  Command run when pageAlert is 'command'. It is NOT run through a
+            //  shell: the line is split into a program and its arguments
+            //  (blanks separate them; '...' and "..." quote), and shell syntax
+            //  -- pipes, redirects, $VAR, `...` -- is refused with a logged
+            //  error. Tokens {userName}, {nodeId} and {message} may be used in
+            //  arguments (never as the program). The page's details are also
+            //  in the environment as ENIG_PAGE_USERNAME, ENIG_PAGE_MESSAGE,
+            //  ENIG_PAGE_NODE and ENIG_PAGE_SESSION; a script reading those is
+            //  the recommended form.
+            //  Example: '/path/to/page-alert.sh'
+            //  Example: 'notify-send -- "Page from {userName}" "{message}"'
             pageAlertCommand: '',
         },
 
