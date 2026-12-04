@@ -451,8 +451,8 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
             };
         }
 
-        it('a legacy hash: its stand-in turned away answers Busy, token back once, counted once', async () => {
-            //  an account hashed with User.LegacyPBKDF2, no PassHashParams
+        //  an account hashed with User.LegacyPBKDF2, no PassHashParams
+        async function addLegacyUser() {
             const salt = crypto.randomBytes(32).toString('hex');
             const dk = await new Promise((resolve, reject) =>
                 User.generatePasswordDerivedKey(
@@ -462,67 +462,66 @@ describe('login limiter in authenticateFactor1() (#1224)', function () {
                     (e, d) => (e ? reject(e) : resolve(d))
                 )
             );
-            const { username, userId } = addUser({
+            const user = addUser({
                 [UserProps.PassPbkdf2Salt]: salt,
                 [UserProps.PassPbkdf2Dk]: dk,
             });
             db.prepare(
                 'DELETE FROM user_property WHERE user_id = ? AND prop_name = ?'
-            ).run(userId, UserProps.PassHashParams);
+            ).run(user.userId, UserProps.PassHashParams);
+            return user;
+        }
 
-            const stillAt = performance.now();
-            LoginLimiter._setClock(() => stillAt);
-            LoginLimiter._setSlots(1);
+        it('a legacy hash, wrong password: its check and the stand-in in one pass of the gate', async () => {
+            const { username, userId } = await addLegacyUser();
+            gated = 0;
+            derivations = 0;
             const remoteAddress = '203.0.113.50';
-
-            //  a plain wrong password first: one token spent, one failure
-            const first = await login(username, 'wrong-pass', { remoteAddress });
-            assert.equal(
-                first.err.message,
-                Errors.AccessDenied('Invalid password').message
-            );
+            const { err } = await login(username, 'wrong-pass', { remoteAddress });
+            assert.equal(err.message, Errors.AccessDenied('Invalid password').message);
+            assert.equal(gated, 1, 'one pass of the gate');
+            assert.equal(derivations, 2, 'its own check, then the stand-in');
             assert.equal(tokensOf(remoteAddress), 1);
             assert.equal(failedCount(userId), 1);
-
-            //  then fill the gate just as the stand-in comes to it, from the
-            //  attempt itself: its own check has passed, the stand-in is
-            //  the one turned away
-            const releases = [];
-            const realDerive = User.generatePasswordDerivedKey;
-            let standIns = 0;
-            User.generatePasswordDerivedKey = (password, s, options, cb) => {
-                if (User.unknownUserSalt() === s) {
-                    standIns += 1;
-                    for (let i = 0; i < 1 + LoginLimiter.MaxQueued; ++i) {
-                        realWithHashSlot(
-                            done => releases.push(done),
-                            () => {}
-                        );
-                    }
-                }
-                return realDerive(password, s, options, cb);
-            };
-            let second;
-            const before = derivations;
-            try {
-                second = await login(username, 'wrong-pass', { remoteAddress });
-            } finally {
-                User.generatePasswordDerivedKey = realDerive;
-            }
-            assert.equal(standIns, 1);
-            assert.equal(
-                derivations - before,
-                1,
-                'its own check only: the stand-in ran none'
-            );
-            assert.equal(second.err.code, Errors.Busy().code);
-            assert.equal(tokensOf(remoteAddress), 1, 'its token back, once');
-            assert.equal(failedCount(userId), 1, 'not counted');
-
-            for (let i = 0; i < releases.length; ++i) {
-                releases[i](null, Buffer.alloc(1));
-            }
             assert.equal(LoginLimiter._state().running, 0);
+        });
+
+        it('a legacy hash, wrong password, queued ahead of others: answered before any of them', async () => {
+            //
+            //  Given back between its check and the stand-in, the slot would
+            //  go to those queued meanwhile, and the stand-in wait behind
+            //  them all: under load a far slower answer than any other
+            //  refusal. One slot: the order the answers come in shows it.
+            //
+            const { username } = await addLegacyUser();
+            LoginLimiter._setSlots(1);
+            const release = hold(1);
+            const settle = async () => {
+                for (let i = 0; i < 5; ++i) {
+                    await new Promise(resolve => setImmediate(resolve));
+                }
+            };
+            const answered = [];
+            const probe = login(username, 'wrong-pass', {
+                remoteAddress: '203.0.113.51',
+            }).then(r => answered.push('probe') && r);
+            await settle();
+            const fillers = [];
+            for (let i = 0; i < 8; ++i) {
+                fillers.push(
+                    login('no-such-user', 'wrong-pass', {
+                        remoteAddress: `203.0.113.${60 + i}`,
+                    }).then(r => answered.push(`filler${i}`) && r)
+                );
+            }
+            await settle();
+            assert.equal(LoginLimiter._state().firstTier.length, 9, 'all queued');
+            release();
+            const { err } = await probe;
+            await Promise.all(fillers);
+            assert.equal(err.message, Errors.AccessDenied('Invalid password').message);
+            assert.equal(answered[0], 'probe');
+            assert.equal(answered.length, 9);
         });
 
         it('Busy: a normal failure, not counted toward the account lock', async () => {

@@ -29,6 +29,32 @@ const fse = require('fs-extra');
 //  see User.unknownUserSalt()
 let unknownUserSalt;
 
+//
+//  PBKDF2 as passwords are hashed here (the password hex encoded first),
+//  asynchronously on the libuv pool: cb(err, dk as hex). Not within the hash
+//  gate by itself: callers hold a slot (see User.generatePasswordDerivedKey()).
+//  Bad input throws, before anything is started.
+//
+function derivePasswordKeyHex(password, salt, options, cb) {
+    crypto.pbkdf2(
+        Buffer.from(password).toString('hex'),
+        salt,
+        options.iterations,
+        options.keyLen,
+        options.digest,
+        (err, dk) => (err ? cb(err) : cb(null, dk.toString('hex')))
+    );
+}
+
+//  Whether |dk| (hex) is |storedDk| (hex), in constant time
+function derivedKeyMatches(dk, storedDk) {
+    const dkBuf = Buffer.from(dk, 'hex');
+    const storedBuf = Buffer.from(storedDk, 'hex');
+    //  timingSafeEqual requires equal-length buffers; length mismatch
+    //  means stored params don't match what we derived — treat as failure.
+    return dkBuf.length === storedBuf.length && crypto.timingSafeEqual(dkBuf, storedBuf);
+}
+
 //  what decides whether an account is locked, and whether a lock runs out
 const LockPropertyNames = [
     UserProps.AccountStatus,
@@ -691,11 +717,11 @@ module.exports = class User {
         //
         //  For a password login refused without a derivation at the current
         //  parameters (a name that does not exist; an account locked,
-        //  disabled or waiting for activation; a wrong password against a
-        //  legacy hash, or with nothing to check it against, see
-        //  validatePassword()): derive a key from the password all the same,
-        //  with the current parameters and a fixed dummy salt (see
-        //  unknownUserSalt()), then answer with |err|. The refusal then takes
+        //  disabled or waiting for activation; a password with nothing to
+        //  check it against, see validatePassword(), which makes its own for
+        //  a wrong one against a legacy hash): derive a key from the password
+        //  all the same, with the current parameters and a fixed dummy salt
+        //  (see unknownUserSalt()), then answer with |err|. The refusal takes
         //  as long as a wrong password for an account that exists; otherwise
         //  the time it takes tells whether an account exists, even where
         //  every refusal has the same answer (REST). The derivation goes
@@ -734,55 +760,76 @@ module.exports = class User {
             }
 
             const hashParams = User.getHashParams(props);
-            User.generatePasswordDerivedKey(
-                authInfo.password,
-                props[UserProps.PassPbkdf2Salt],
-                hashParams,
-                (err, dk) => {
-                    if (err) {
-                        //  given up on without hashing (the caller went, or
-                        //  too much was waiting): no attempt at the password
-                        if (LoginLimiter.isGateError(err)) {
-                            tempAuthInfo.notCounted = true;
-                        }
-                        return callback(err);
+            const storedDk = props[UserProps.PassPbkdf2Dk];
+
+            const checked = (err, matches) => {
+                if (err) {
+                    //  given up on without hashing (the caller went, or
+                    //  too much was waiting): no attempt at the password
+                    if (LoginLimiter.isGateError(err)) {
+                        tempAuthInfo.notCounted = true;
                     }
-
-                    const passDkBuf = Buffer.from(dk, 'hex');
-                    const propsDkBuf = Buffer.from(props[UserProps.PassPbkdf2Dk], 'hex');
-
-                    //  timingSafeEqual requires equal-length buffers; length mismatch
-                    //  means stored params don't match what we derived — treat as failure.
-                    if (
-                        passDkBuf.length !== propsDkBuf.length ||
-                        !crypto.timingSafeEqual(passDkBuf, propsDkBuf)
-                    ) {
-                        const wrongErr = Errors.AccessDenied('Invalid password');
-                        //
-                        //  A hash at other parameters than the current ones
-                        //  (a legacy one is far cheaper) would answer a wrong
-                        //  password in another time than every other refusal,
-                        //  and so mark the account. A stand-in at the current
-                        //  parameters first, within the same attempt: should
-                        //  the gate give up on it, the gate's answer wins and
-                        //  the token comes back (once), as for any derivation.
-                        //  A right password is upgraded instead (below).
-                        //
-                        if (User.needsRehash(props)) {
-                            return standInDerivation(wrongErr, callback);
-                        }
-                        return callback(wrongErr);
-                    }
-
-                    tempAuthInfo.passwordOk = true;
-
-                    //  a legacy hash is upgraded once the login is accepted
-                    //  (see upgradePasswordHash()), never for a refused one
-                    tempAuthInfo.needsRehash = User.needsRehash(props);
-
-                    return callback(null);
+                    return callback(err);
                 }
-            );
+
+                if (!matches) {
+                    return callback(Errors.AccessDenied('Invalid password'));
+                }
+
+                tempAuthInfo.passwordOk = true;
+
+                //  a legacy hash is upgraded once the login is accepted
+                //  (see upgradePasswordHash()), never for a refused one
+                tempAuthInfo.needsRehash = User.needsRehash(props);
+
+                return callback(null);
+            };
+
+            if (!User.needsRehash(props)) {
+                return User.generatePasswordDerivedKey(
+                    authInfo.password,
+                    props[UserProps.PassPbkdf2Salt],
+                    hashParams,
+                    (err, dk) =>
+                        err
+                            ? checked(err)
+                            : checked(null, derivedKeyMatches(dk, storedDk))
+                );
+            }
+
+            //
+            //  A hash at other parameters than the current ones (a legacy
+            //  one is far cheaper) would answer a wrong password in another
+            //  time than every other refusal, and so mark the account. So a
+            //  wrong one is followed by a stand-in at the current parameters
+            //  (as standInDerivation() makes), in the same slot of the gate:
+            //  given back between the two, the stand-in would queue again,
+            //  behind whatever came meanwhile, and under load take far
+            //  longer than any other refusal. A right password is upgraded
+            //  instead (see upgradePasswordHash()).
+            //
+            return LoginLimiter.withHashSlot(done => {
+                derivePasswordKeyHex(
+                    authInfo.password,
+                    props[UserProps.PassPbkdf2Salt],
+                    hashParams,
+                    (err, dk) => {
+                        if (err) {
+                            return done(err);
+                        }
+                        if (derivedKeyMatches(dk, storedDk)) {
+                            return done(null, true);
+                        }
+                        //  the stand-in's own outcome does not matter
+                        return derivePasswordKeyHex(
+                            authInfo.password,
+                            User.unknownUserSalt(),
+                            User.PBKDF2,
+                            () => done(null, false)
+                        );
+                    }
+                );
+            }, checked);
         };
 
         //
@@ -1858,9 +1905,10 @@ module.exports = class User {
 
     //
     //  The salt authenticateFactor1() derives a stand-in key with, for a
-    //  password login refused before its password is checked: a user name
-    //  that does not exist, or an account refused by its status (see
-    //  standInDerivation there). Made once, at first use, and never stored:
+    //  password login refused without a derivation at the current
+    //  parameters: a user name that does not exist, an account refused by its
+    //  status, a wrong password against a legacy hash (see standInDerivation
+    //  and validatePassword there). Made once, at first use, and never stored:
     //  no password ever matches against it.
     //
     static unknownUserSalt() {
@@ -1891,23 +1939,8 @@ module.exports = class User {
         //  which gives the slot back and calls back with the error.
         //
         LoginLimiter.withHashSlot(
-            done => {
-                crypto.pbkdf2(
-                    Buffer.from(password).toString('hex'),
-                    salt,
-                    options.iterations,
-                    options.keyLen,
-                    options.digest,
-                    done
-                );
-            },
-            (err, dk) => {
-                if (err) {
-                    return cb(err);
-                }
-
-                return cb(null, dk.toString('hex'));
-            }
+            done => derivePasswordKeyHex(password, salt, options, done),
+            cb
         );
     }
 };

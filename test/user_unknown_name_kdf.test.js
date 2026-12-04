@@ -334,27 +334,59 @@ describe('a password login refused before its check (#1179)', function () {
                 });
             });
 
-        it('a wrong password: its own check, then one derivation at the current parameters', async () => {
+        //
+        //  Its check and the stand-in run in one slot of the gate, below
+        //  User.generatePasswordDerivedKey(): what PBKDF2 itself is asked
+        //  for (the password decoded, and the parameters)
+        //
+        let pbkdf2Calls;
+        let realPbkdf2;
+        const params = o => _.pick(o, ['iterations', 'keyLen', 'digest']);
+
+        beforeEach(() => {
+            pbkdf2Calls = [];
+            realPbkdf2 = crypto.pbkdf2;
+            crypto.pbkdf2 = (password, salt, iterations, keyLen, digest, cb) => {
+                pbkdf2Calls.push({
+                    password: Buffer.from(password, 'hex').toString(),
+                    salt,
+                    iterations,
+                    keyLen,
+                    digest,
+                });
+                return realPbkdf2(password, salt, iterations, keyLen, digest, cb);
+            };
+        });
+
+        afterEach(() => {
+            crypto.pbkdf2 = realPbkdf2;
+        });
+
+        it('a wrong password: its own check, then one derivation at the current parameters, in one pass of the gate', async () => {
             const { username } = await addLegacyUser();
-            derived = [];
+            pbkdf2Calls = [];
             gated = 0;
             const err = await login({ username, password: 'wrong-pass' });
             assert.equal(err.code, ErrorCodes.AccessDenied);
             assert.equal(err.message, InvalidPassword);
-            assert.equal(derived.length, 2);
-            assert.deepEqual(derived[0].options, User.LegacyPBKDF2, 'its own check');
-            const current = derived.filter(d => _.isEqual(d.options, User.PBKDF2));
-            assert.equal(current.length, 1, 'one at the current parameters');
-            assert.equal(current[0].salt, User.unknownUserSalt());
-            assert.equal(current[0].password, 'wrong-pass');
-            assert.equal(gated, 2, 'both through the gate');
+            assert.equal(pbkdf2Calls.length, 2);
+            assert.deepEqual(
+                params(pbkdf2Calls[0]),
+                params(User.LegacyPBKDF2),
+                'its own check'
+            );
+            assert.deepEqual(params(pbkdf2Calls[1]), params(User.PBKDF2), 'the stand-in');
+            assert.equal(pbkdf2Calls[1].salt, User.unknownUserSalt());
+            assert.equal(pbkdf2Calls[1].password, 'wrong-pass');
+            assert.equal(gated, 1, 'one pass of the gate');
             //  counted once
             assert.equal(getProps(username)[UserProps.FailedLoginAttempts], '1');
         });
 
         it('the right password logs in as before, with no stand-in, and is rehashed', async () => {
             const { username, dk } = await addLegacyUser();
-            derived = [];
+            pbkdf2Calls = [];
+            gated = 0;
             const user = new User();
             const err = await new Promise(resolve =>
                 user.authenticateFactor1(
@@ -368,8 +400,9 @@ describe('a password login refused before its check (#1179)', function () {
             );
             assert.ifError(err);
             assert.equal(user.authenticated, true);
-            assert.equal(derived.length, 1);
-            assert.deepEqual(derived[0].options, User.LegacyPBKDF2);
+            assert.equal(pbkdf2Calls.length, 1);
+            assert.deepEqual(params(pbkdf2Calls[0]), params(User.LegacyPBKDF2));
+            assert.equal(gated, 1);
 
             //  the upgrade runs in the background
             for (let i = 0; i < 100; ++i) {
@@ -381,15 +414,15 @@ describe('a password login refused before its check (#1179)', function () {
             const props = getProps(username);
             assert.deepEqual(JSON.parse(props[UserProps.PassHashParams]), User.PBKDF2);
             assert.notEqual(props[UserProps.PassPbkdf2Dk], dk);
-            assert.equal(derived.length, 2, 'the rehash');
-            assert.deepEqual(derived[1].options, User.PBKDF2);
-            assert.notEqual(derived[1].salt, User.unknownUserSalt());
+            assert.equal(pbkdf2Calls.length, 2, 'the rehash');
+            assert.deepEqual(params(pbkdf2Calls[1]), params(User.PBKDF2));
+            assert.notEqual(pbkdf2Calls[1].salt, User.unknownUserSalt());
 
             //  and the right password still works, against the new hash
-            derived = [];
+            pbkdf2Calls = [];
             assert.ifError(await login({ username, password: 'right-pass' }));
-            assert.equal(derived.length, 1);
-            assert.deepEqual(derived[0].options, User.PBKDF2);
+            assert.equal(pbkdf2Calls.length, 1);
+            assert.deepEqual(params(pbkdf2Calls[0]), params(User.PBKDF2));
         });
     });
 
