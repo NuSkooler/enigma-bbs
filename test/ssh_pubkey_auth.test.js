@@ -16,6 +16,7 @@ const Module = require('module');
 const Database = require('better-sqlite3');
 const _ = require('lodash');
 const ssh2 = require('ssh2');
+const { generateKeys } = require('./helpers/ssh_keys.js');
 
 const configModule = require('../core/config.js');
 const configDefault = require('../core/config_default.js');
@@ -38,27 +39,6 @@ const FreshPaths = [
     '../core/stat_log.js',
 ].map(p => require.resolve(p));
 const UserLoginPath = FreshPaths[2];
-
-//
-//  ssh2's generateKeyPairSync() now and then writes a key it cannot read
-//  back (about 1 ed25519 key in 270 has a 31 byte public key): those are
-//  thrown away for another.
-//
-function generateKeys(type, opts) {
-    for (let tries = 0; tries < 50; ++tries) {
-        const keys = ssh2.utils.generateKeyPairSync(type, opts);
-        const pub = ssh2.utils.parseKey(keys.public);
-        const priv = ssh2.utils.parseKey(keys.private);
-        if (
-            !(pub instanceof Error) &&
-            !(priv instanceof Error) &&
-            pub.getPublicSSH().equals(priv.getPublicSSH())
-        ) {
-            return keys;
-        }
-    }
-    throw new Error(`could not generate a usable ${type} key`);
-}
 
 function makeLog() {
     const entries = [];
