@@ -339,12 +339,20 @@ describe('account lockout (users.failedLogin)', function () {
         });
     });
 
-    //  counts the password checks made while it is in place
+    //
+    //  Counts the password checks made while it is in place (|calls|), and
+    //  apart from them the stand-in derivations a password login refused
+    //  before its check makes, so it takes as long (|standIns|, #1179)
+    //
     function countDerives() {
         const derive = User.generatePasswordDerivedKey;
-        const counter = { calls: 0 };
+        const counter = { calls: 0, standIns: 0 };
         User.generatePasswordDerivedKey = function (...args) {
-            ++counter.calls;
+            if (User.unknownUserSalt() === args[1]) {
+                ++counter.standIns;
+            } else {
+                ++counter.calls;
+            }
             return derive.apply(User, args);
         };
         counter.restore = () => (User.generatePasswordDerivedKey = derive);
@@ -375,6 +383,7 @@ describe('account lockout (users.failedLogin)', function () {
                 assert.equal(right.err.message, wrong.err.message);
                 assert.equal(right.user.isAuthenticated(), false);
                 assert.equal(derives.calls, 0, 'no password was checked');
+                assert.equal(derives.standIns, 2, 'one stand-in each');
                 //  nothing counted
                 assert.equal(getProp(userId, UserProps.FailedLoginAttempts), '1');
             });
@@ -394,6 +403,7 @@ describe('account lockout (users.failedLogin)', function () {
             assert.match(right.err.message, /Account is not active/);
             assert.equal(right.err.message, wrong.err.message);
             assert.equal(derives.calls, 0);
+            assert.equal(derives.standIns, 2);
         });
 
         it('a lock that ran out over a disabled account: the right and a wrong password both get Disabled', async () => {

@@ -794,6 +794,31 @@ module.exports = class User {
             return callback(null);
         };
 
+        //
+        //  For a password login refused before its password is checked (a
+        //  name that does not exist, an account locked, disabled or waiting
+        //  for activation): derive a key from the password all the same,
+        //  with the current parameters and a fixed dummy salt (see
+        //  unknownUserSalt()), then answer with |err|. The refusal then takes
+        //  as long as a wrong password for an account that exists; otherwise
+        //  the time it takes tells whether an account exists, even where
+        //  every refusal has the same answer (REST). The derivation goes
+        //  through the hash gate within the attempt, as a real one does; if
+        //  the gate gives up on it, the answer is the gate's (see the end).
+        //  An SSH key login derives no key for a real account either.
+        //
+        const standInDerivation = (err, callback) => {
+            if (User.AuthFactor1Types.SSHPubKey === authInfo.type) {
+                return callback(err);
+            }
+            return User.generatePasswordDerivedKey(
+                authInfo.password || '',
+                User.unknownUserSalt(),
+                User.PBKDF2,
+                () => callback(err)
+            );
+        };
+
         async.waterfall(
             [
                 function checkAddressBudget(callback) {
@@ -818,34 +843,13 @@ module.exports = class User {
                     );
                 },
                 function fetchUserId(callback) {
-                    //
-                    //  Should a stand-in derivation for a name that does not
-                    //  exist be added here (#1179, PR #1186), it runs inside
-                    //  the attempt; if the gate gives up on it, the answer is
-                    //  the gate's (see the end), whatever it passes on.
-                    //
                     User.getUserIdAndName(username, (err, uid, un) => {
                         tempAuthInfo.userId = uid;
                         tempAuthInfo.username = un;
 
-                        if (
-                            err &&
-                            ErrorCodes.DoesNotExist === err.code &&
-                            User.AuthFactor1Types.SSHPubKey !== authInfo.type
-                        ) {
-                            //
-                            //  No such user: derive a key from the password all
-                            //  the same, with the current parameters and a fixed
-                            //  dummy salt, so the answer takes as long as a wrong
-                            //  password for a user that exists. Otherwise the time
-                            //  it takes tells whether an account exists.
-                            //
-                            return User.generatePasswordDerivedKey(
-                                authInfo.password || '',
-                                User.unknownUserSalt(),
-                                User.PBKDF2,
-                                () => callback(err)
-                            );
+                        //  no such user: a stand-in derivation (#1179)
+                        if (err && ErrorCodes.DoesNotExist === err.code) {
+                            return standInDerivation(err, callback);
                         }
 
                         return callback(err);
@@ -865,15 +869,18 @@ module.exports = class User {
                     //  A lock in force refuses before the password or key is
                     //  looked at: the answer is the same either way, so it
                     //  tells nothing about them, and the attempt is not
-                    //  counted.
+                    //  counted. A password login still pays for a stand-in
+                    //  derivation, so the refusal takes as long as a wrong
+                    //  password (#1179).
                     //
                     if (
                         User.LockState.InForce ===
                         User.getLockState(tempAuthInfo.properties)
                     ) {
                         tempAuthInfo.notCounted = true;
-                        return callback(
-                            Errors.AccessDenied('Account is locked', ErrorReasons.Locked)
+                        return standInDerivation(
+                            Errors.AccessDenied('Account is locked', ErrorReasons.Locked),
+                            callback
                         );
                     }
                     return callback(null);
@@ -891,7 +898,7 @@ module.exports = class User {
                     const statusErr = User.accountStatusError(tempAuthInfo.properties);
                     if (statusErr) {
                         tempAuthInfo.notCounted = true;
-                        return callback(statusErr);
+                        return standInDerivation(statusErr, callback);
                     }
                     return callback(null);
                 },
@@ -979,8 +986,9 @@ module.exports = class User {
                 //  A derivation the gate gave up on (too busy, or the caller
                 //  went) answers with the gate's error, real name or not,
                 //  and counts toward nothing: the same answer and effects
-                //  for a name that does not exist (with a stand-in derivation,
-                //  should one be added) as for one that does.
+                //  for a name that does not exist, or an account refused by
+                //  its status (their stand-in derivations), as for a wrong
+                //  password.
                 //
                 if (attempt && attempt.gateError) {
                     attempt.finish();
@@ -1816,9 +1824,11 @@ module.exports = class User {
     }
 
     //
-    //  The salt authenticateFactor1() derives a key with for a user name that
-    //  does not exist (see fetchUserId there). Made once, at first use, and
-    //  never stored: no password ever matches against it.
+    //  The salt authenticateFactor1() derives a stand-in key with, for a
+    //  password login refused before its password is checked: a user name
+    //  that does not exist, or an account refused by its status (see
+    //  standInDerivation there). Made once, at first use, and never stored:
+    //  no password ever matches against it.
     //
     static unknownUserSalt() {
         if (!unknownUserSalt) {

@@ -775,6 +775,7 @@ describe('SSH public key authentication', function () {
         const RightPass = 'right-pass';
         let passProps;
         let derives;
+        let standIns;
         let savedDerive;
 
         before(done => {
@@ -793,9 +794,16 @@ describe('SSH public key authentication', function () {
 
         beforeEach(() => {
             derives = 0;
+            standIns = 0;
             savedDerive = User.generatePasswordDerivedKey;
             User.generatePasswordDerivedKey = (...args) => {
-                ++derives;
+                //  apart: the stand-in a password login refused before its
+                //  check derives, so it takes as long (#1179)
+                if (User.unknownUserSalt() === args[1]) {
+                    ++standIns;
+                } else {
+                    ++derives;
+                }
                 return savedDerive.apply(User, args);
             };
         });
@@ -951,6 +959,7 @@ describe('SSH public key authentication', function () {
                     );
                     assert.deepEqual(refusal.prompts, []);
                     assert.equal(derives, 0, 'no password was checked');
+                    assert.equal(standIns, 2, 'one stand-in each');
                     assert.equal(
                         getProp(user.userId, UserProps.FailedLoginAttempts),
                         undefined
@@ -971,6 +980,7 @@ describe('SSH public key authentication', function () {
             assert.ok(wrong.methodsLeft[0].includes('password'));
             assert.equal(wrong.serverClosed, false);
             assert.equal(derives, 1);
+            assert.equal(standIns, 0);
             assert.equal(getProp(user.userId, UserProps.FailedLoginAttempts), '1');
         });
 
