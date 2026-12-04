@@ -23,7 +23,7 @@ Refer to [Upgrading](https://enigma-bbs.github.io/admin/upgrading/) for the step
 
 _Notes for changes merged since the last release. They apply when you upgrade to the next release, or now if you track `master`._
 
-* **The default `users.usernamePattern` rejects a leading dash.** It is now `^(?!-)[A-Za-z0-9~!@#$%^&*()\\-\\_+ .]+$`, so a new user name cannot start with `-`. Existing accounts are unaffected and keep working, including any that already start with a dash. A board that sets its own `users.usernamePattern` keeps it; add `(?!-)` after the `^` if you want the same rule.
+* **The default `users.usernamePattern` rejects a leading dash.** It is now (as a quoted string in `config.hjson`) `^(?!-)[A-Za-z0-9~!@#$%^&*()\\-\\_+ .]+$`, so a new user name cannot start with `-`. Existing accounts are unaffected and keep working, including any that already start with a dash. A board that sets its own `users.usernamePattern` keeps it; add `(?!-)` after the `^` if you want the same rule.
 
 ## 0.6.3-beta to 0.7.0 (2026-12-04)
 
