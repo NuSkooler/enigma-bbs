@@ -25,6 +25,7 @@ const {
 } = require('../core/active_users');
 const UserProps = require('../core/user_property');
 const SysProps = require('../core/system_property');
+const { getShortVersion } = require('../core/version');
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 10, 15, 12, 0, 0);
@@ -314,6 +315,7 @@ describe('NodeInfo active users', function () {
             const doc = nodeInfo2Doc(handler);
             const validate = validate10();
             assert.ok(validate(doc), JSON.stringify(validate.errors));
+            assert.equal(doc.server.version, getShortVersion());
             assert.deepEqual(doc.usage, {
                 users: { total: 5, activeHalfyear: 4, activeMonth: 3, activeWeek: 2 },
                 localPosts: 11,
@@ -330,6 +332,9 @@ describe('NodeInfo active users', function () {
                 const validate = newValidator(`nodeinfo-${version}.schema.json`);
                 assert.ok(validate(doc), JSON.stringify(validate.errors));
                 assert.equal(doc.version, version);
+                //  X.Y.Z only, as callers are shown: no pre-release or commit
+                assert.equal(doc.software.version, getShortVersion());
+                assert.match(doc.software.version, /^\d+\.\d+\.\d+$/);
                 assert.deepEqual(doc.usage, {
                     users: { total: 5, activeHalfyear: 4, activeMonth: 3 },
                     localPosts: 11,

@@ -62,6 +62,31 @@ const INBOUND_TEMP_PATTERN = /^binkp_in_.*\.dt$/i;
 //  core/bso_lock.js.
 const SHUTDOWN_SESSIONS_MAX_MS = 4000;
 
+//  Only an unset port takes the default. A port of 0 is kept, and as with any
+//  listen(0) the OS picks a free port (mostly useful for tests); the
+//  "listening" log line reports the port actually bound.
+//
+//  Anything else must be a whole number from 0 to 65535 (a number, or a string
+//  of digits). Otherwise this throws: listen() throws synchronously on a bad
+//  port instead of emitting 'error', so a bad one is caught here, before
+//  anything is started.
+function listenPort(configured, defaultPort) {
+    if (undefined === configured || null === configured || '' === configured) {
+        return defaultPort;
+    }
+    const port =
+        'string' === typeof configured && /^\s*\d+\s*$/.test(configured)
+            ? parseInt(configured, 10)
+            : configured;
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+        throw new Error(
+            `Invalid port ${JSON.stringify(configured)}; ` +
+                'it must be a whole number from 0 to 65535'
+        );
+    }
+    return port;
+}
+
 exports.moduleInfo = {
     name: 'BinkP',
     desc: 'BinkP FidoNet Mail Exchange',
@@ -293,20 +318,72 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
             Log.error({ error: err.message }, '[BinkP] Server error');
         });
 
-        const plainPort = parseInt(inbound.port || 24554);
+        //  Both ports are checked before anything starts, so a bad one never
+        //  leaves the other listener running.
+        const tlsCfg = inbound.tls;
+        const tlsEnabled = tlsCfg && tlsCfg.enabled;
+        let plainPort;
+        let tlsPort;
+        try {
+            plainPort = listenPort(inbound.port, 24554);
+            tlsPort = tlsEnabled ? listenPort(tlsCfg.port, 24555) : undefined;
+        } catch (err) {
+            Log.error(
+                { error: err.message },
+                '[BinkP] Could not start the inbound server; BinkP inbound is off'
+            );
+            this._server = null;
+            return cb(err);
+        }
 
-        const startPlain = done => {
-            this._server.listen(plainPort, bindAddress, () => {
-                Log.info(
-                    { port: this._server.address().port, address: bindAddress },
-                    '[BinkP] Inbound server listening'
+        //  A listen that fails (the port is in use, say) only emits 'error',
+        //  and the callback given to listen() is then never called: startup
+        //  must fail rather than wait for it forever. Whatever did start is
+        //  closed, since a module whose startup failed is never shut down.
+        const listen = (server, port, onListening, done) => {
+            const failed = err => {
+                server.removeListener('listening', listening);
+                Log.error(
+                    { port, address: bindAddress, error: err.message },
+                    '[BinkP] Could not start the inbound server'
                 );
-                done(null);
-            });
+                [this._server, this._tlsServer]
+                    .filter(s => s && s.listening)
+                    .forEach(s => s.close());
+                this._server = null;
+                this._tlsServer = null;
+                return done(err);
+            };
+            const listening = () => {
+                server.removeListener('error', failed);
+                onListening();
+            };
+            server.once('error', failed);
+            try {
+                server.listen(port, bindAddress, listening);
+            } catch (err) {
+                //  listen() throws, rather than emitting 'error', for an
+                //  argument it rejects.
+                failed(err);
+            }
         };
 
-        const tlsCfg = inbound.tls;
-        if (!tlsCfg || !tlsCfg.enabled) {
+        const startPlain = done => {
+            listen(
+                this._server,
+                plainPort,
+                () => {
+                    Log.info(
+                        { port: this._server.address().port, address: bindAddress },
+                        '[BinkP] Inbound server listening'
+                    );
+                    done(null);
+                },
+                done
+            );
+        };
+
+        if (!tlsEnabled) {
             return startPlain(cb);
         }
 
@@ -326,14 +403,21 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
                     Log.error({ error: err.message }, '[BinkP] TLS server error');
                 });
 
-                const tlsPort = parseInt(tlsCfg.port || 24555);
-                this._tlsServer.listen(tlsPort, bindAddress, () => {
-                    Log.info(
-                        { port: tlsPort, address: bindAddress },
-                        '[BinkP] Inbound TLS server listening'
-                    );
-                    startPlain(cb);
-                });
+                listen(
+                    this._tlsServer,
+                    tlsPort,
+                    () => {
+                        Log.info(
+                            {
+                                port: this._tlsServer.address().port,
+                                address: bindAddress,
+                            },
+                            '[BinkP] Inbound TLS server listening'
+                        );
+                        startPlain(cb);
+                    },
+                    cb
+                );
             })
             .catch(err => {
                 Log.error(

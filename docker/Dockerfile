@@ -193,6 +193,17 @@ ARG UNARC_VERSION
 #  config.hjson replaces that. Rar stays on unrar, which the image has.
 ENV ENIGMA_UNARC_ARCHIVERS=Atr,Lzx
 
+#  The version ENiGMA reports (--version, the WFC, NodeInfo). The image has
+#  no .git to ask, so docker.yml works it out from the checkout -- e.g.
+#  0.7.0, or 0.7.0-14-gabc1234 between releases -- and passes it in; see
+#  core/version.js (#1194). Left empty, as by a plain `docker build`, the
+#  package.json version is used. For a local build:
+#    --build-arg ENIGMA_VERSION_STRING="$(node -p "require('./core/version.js').getVersion()")"
+#  Declared after the source copy, which changes on every commit anyway, so
+#  it costs no cached layer.
+ARG ENIGMA_VERSION_STRING=
+ENV ENIGMA_VERSION_STRING=${ENIGMA_VERSION_STRING}
+
 #  Post source copy steps that have to happen every time. The entrypoint may
 #  arrive with CRLF line endings from a Windows checkout; sed strips them
 #  rather than installing dos2unix for one file.
@@ -219,17 +230,33 @@ RUN sed -i 's/\r$//' /enigma-bbs/docker/bin/docker-entrypoint.sh \
     && mkdir -p /enigma-bbs-pre/art \
     && mkdir /enigma-bbs-pre/mods \
     && mkdir /enigma-bbs-pre/config \
+    && mkdir /enigma-bbs-pre/www \
     && cp -rp art/* ../enigma-bbs-pre/art/ \
     && cp -rp mods/* ../enigma-bbs-pre/mods/ \
-    && cp -rp config/* ../enigma-bbs-pre/config/
+    && cp -rp config/* ../enigma-bbs-pre/config/ \
+    && cp -rp www/* ../enigma-bbs-pre/www/
 
-# enigma storage mounts
+#  enigma storage mounts. /enigma-bbs-pre above is the image's own copy of
+#  the stock files in art, config, mods and www: a mounted directory hides
+#  the image's, so the entrypoint seeds a new (empty) mount from it, and
+#  reports, or copies in, stock files a mount lacks (#1221).
+#
+#  userdata (avatars) is a volume from 0.7.0 on (#1221). www is not: it holds
+#  stock templates that should arrive with each new image, and an anonymous
+#  volume (which compose keeps across a recreate) would pin the old ones; a
+#  sysop with custom web content mounts it. drop is not either: door drop
+#  files are written for each session.
+#
+#  The file base's default areaStoragePrefix is file_base/, not filebase/,
+#  and the default mail paths are under mail/, not /mail; the entrypoint
+#  links each to its volume (#1217, #1227).
 VOLUME /enigma-bbs/art
 VOLUME /enigma-bbs/config
 VOLUME /enigma-bbs/db
 VOLUME /enigma-bbs/filebase
 VOLUME /enigma-bbs/logs
 VOLUME /enigma-bbs/mods
+VOLUME /enigma-bbs/userdata
 VOLUME /mail
 
 # Enigma default port

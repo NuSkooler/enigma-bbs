@@ -67,6 +67,9 @@ exports.Errors = {
     //  also carries |verdict|.
     FileRejected: (reason, reasonCode) =>
         new EnigError('File rejected', -32019, reason, reasonCode),
+    //  too much already waiting (password checks, see core/login_limiter.js);
+    //  says nothing about who asked: try again later
+    Busy: (reason, reasonCode) => new EnigError('Busy', -32020, reason, reasonCode),
 };
 
 exports.ErrorCodes = {
@@ -91,6 +94,7 @@ exports.ErrorCodes = {
     Duplicate: -32017,
     ValidationFailed: -32018,
     FileRejected: -32019,
+    Busy: -32020,
 };
 
 exports.ErrorReasons = {
