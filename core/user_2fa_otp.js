@@ -5,7 +5,7 @@
 const UserProps = require('./user_property.js');
 const { Errors, ErrorReasons } = require('./enig_error.js');
 const User = require('./user.js');
-const { recordLogin, transformLoginError } = require('./user_login.js');
+const { completeLogin, transformLoginError } = require('./user_login.js');
 const Config = require('./config.js').get;
 
 //  deps
@@ -209,7 +209,9 @@ function loginFactor2_OTP(client, token, cb) {
             }
             user.authFactor = User.AuthFactors.Factor2;
             user.authenticated = true;
-            return recordLogin(client, cb);
+            //  UserLogin went out at the end of factor 1 (see userLogin());
+            //  if recording the login fails, the User is reset (#1182)
+            return completeLogin(client, cb);
         });
     };
 
