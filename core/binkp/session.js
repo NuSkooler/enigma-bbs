@@ -568,7 +568,10 @@ class BinkpSession extends EventEmitter {
     _onTransferCommand(cmd, arg) {
         switch (cmd) {
             case Commands.M_NUL:
-                return; // informational only in transfer phase
+                //  Mostly informational here, but a late "OPT ..." still
+                //  counts: clrghouz confirms its options after M_OK. See
+                //  _applyRemoteOpts().
+                return this._onNul(arg);
             case Commands.M_FILE:
                 return this._onFile(arg);
             case Commands.M_GOT:
@@ -623,6 +626,11 @@ class BinkpSession extends EventEmitter {
             } else {
                 this._remoteOpts.add(token);
             }
+        }
+
+        //  Options confirmed after M_OK (see _applyRemoteOpts)
+        if (this._opts.role === 'originating' && 'P_NULL' !== this._authState) {
+            this._applyRemoteOpts();
         }
     }
 
@@ -779,6 +787,22 @@ class BinkpSession extends EventEmitter {
         }
 
         // Answering side confirms opts in M_NUL before M_OK; pick up what they confirmed
+        this._applyRemoteOpts();
+
+        this.emit('authenticated', isSecure, this._authAddresses.slice());
+        this._enterTransfer();
+    }
+
+    //
+    //  Apply the options the answering side has confirmed so far. binkd sends
+    //  its M_NUL OPT before M_OK, but not every mailer does: clrghouz sends
+    //  "OPT NR MB EXTCMD ... GZ" *after* M_OK. Options confirmed before M_OK
+    //  are applied from _onOk(); any confirmed afterwards are applied from
+    //  _onNul() as they arrive, so a GZ token on the M_FILE that follows is
+    //  honoured. Without that the compressed stream was taken for the plain
+    //  file and the session waited for bytes that never came, until timeout.
+    //
+    _applyRemoteOpts() {
         if (this._remoteOpts.has(Opts.NR)) {
             this._useNR = true;
         }
@@ -791,9 +815,6 @@ class BinkpSession extends EventEmitter {
                 this._useGZ = true;
             }
         }
-
-        this.emit('authenticated', isSecure, this._authAddresses.slice());
-        this._enterTransfer();
     }
 
     _onRemoteErr(arg) {

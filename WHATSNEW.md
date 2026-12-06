@@ -5,6 +5,8 @@ This document attempts to track **major** changes and additions in ENiGMA½. For
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **BinkP honours options the answering side confirms after M_OK.** binkd confirms its options (`M_NUL "OPT ..."`) before `M_OK`; clrghouz, the mailer the fsxNet hubs run, confirms them after it. As the originating side, ENiGMA½ applied the remote's options only at `M_OK` and dropped every `M_NUL` of the transfer phase, so a late `OPT` was recorded and never applied: the `GZ` token on the `M_FILE` that followed was ignored, the compressed stream was taken for the plain file, and the session waited for bytes that never came until the five-minute timeout, with nothing in the log to say why. Options confirmed after `M_OK` are now applied as they arrive, so a compressed file (and `NR` mode) offered after a late `OPT` is taken. A workaround was `gz: false` on the node; it is no longer needed.
+
 * **New user names can no longer start with a dash.** The default `users.usernamePattern` now rejects a name that begins with `-` (for example `-x`), at sign-up and in `oputil user rename`. Names starting with other symbols (`$tarman`, `_Phantom_`, `~Kludge~`) and names with a dash elsewhere (`Bob-Smith`) are still allowed.
 
 ## 0.7.0 (2026-12-04)
