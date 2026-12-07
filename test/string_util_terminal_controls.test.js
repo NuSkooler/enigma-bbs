@@ -875,6 +875,12 @@ describe('stripTerminalControls()', () => {
             //  terminated, or cut by another escape: removed as before
             assert.strictEqual(strip(`a${ESC}]0;t${BEL}b`, S), 'ab');
             assert.strictEqual(strip(`a${ESC}]0;t${CSI}31mb`, S), `a${CSI}31mb`);
+            //  several introducers: each unterminated one goes alone; after
+            //  a line break a string can be terminated again
+            assert.strictEqual(strip('\x9da\x9db\x90c', S), 'abc');
+            assert.strictEqual(strip('\x9da\r\n\x9db', S), 'ab');
+            assert.strictEqual(strip(`\x9da\n\x9db${BEL}c`, S), 'ac');
+            assert.strictEqual(strip(`\x9da\x9db${BEL}c`, S), 'c');
             //  multi-line mode: to the end of the line, as before
             assert.strictEqual(strip(`a${ESC}]0;t\r\nb`), 'a\r\nb');
         });
@@ -1071,6 +1077,14 @@ describe('stripTerminalControls()', () => {
                 'long SGR': `${CSI}${'1;'.repeat(MB / 2)}m`,
                 'SGR and text': `${CSI}1;31mab`.repeat(MB / 9),
                 'C1 CSI run': ch(0x9b).repeat(MB),
+                //  unterminated strings: single-line mode removes only the
+                //  introducer and reads on, so each is met again and again
+                'C1 OSC run': ch(0x9d).repeat(MB),
+                'C1 OSC and text': `${ch(0x9d)}abc `.repeat(MB / 5),
+                'C1 DCS, SOS, PM, APC run':
+                    `${ch(0x90)}${ch(0x98)}${ch(0x9e)}${ch(0x9f)}`.repeat(MB / 4),
+                'ESC ] run': `${ESC}]`.repeat(MB / 2),
+                'ESC P and text': `${ESC}Pabc `.repeat(MB / 6),
                 'parameters after intermediates': `${CSI} 1`.repeat(MB / 4),
                 'line breaks inside one CSI': `${CSI}1` + '\r\n'.repeat(MB / 2) + 'm',
                 'CSI split by line breaks': `${CSI}1;3\n1m`.repeat(MB / 8),
@@ -1090,7 +1104,13 @@ describe('stripTerminalControls()', () => {
                 'mixed controls': `ab${FF}${BEL}cd\r\n`.repeat(MB / 8),
             };
             for (const [name, input] of Object.entries(inputs)) {
-                for (const opts of [{}, CANVAS, { hyperlinks: true }]) {
+                for (const opts of [
+                    {},
+                    CANVAS,
+                    { hyperlinks: true },
+                    { singleLine: true },
+                    { singleLine: true, hyperlinks: true },
+                ]) {
                     const start = process.hrtime.bigint();
                     strip(input, opts);
                     const ms = Number(process.hrtime.bigint() - start) / 1e6;

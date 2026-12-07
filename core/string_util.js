@@ -57,6 +57,7 @@ exports.stripAnsiControlCodes = stripAnsiControlCodes;
 exports.stripAllControlCodes = stripAllControlCodes;
 exports.stripTerminalControls = stripTerminalControls;
 exports.stripRowControls = stripRowControls;
+exports.stripRowFields = stripRowFields;
 exports.renderCut = renderCut;
 exports.stripEditControls = stripEditControls;
 exports.isAnsi = isAnsi;
@@ -1105,9 +1106,20 @@ function stripTerminalControls(input, options = {}) {
     //  Unterminated (a line break or the end of the input before its end):
     //  removed to the end of the line, as a terminal swallows it; in
     //  singleLine mode, where the line is a view's row and what follows may
-    //  be the board's own columns, only the introducer is removed
+    //  be the board's own columns, only the introducer is removed.
+    //
+    //  In singleLine mode GROUND then reads on from just after the
+    //  introducer, and may meet another one before the place the scan
+    //  stopped. A scan from there would cross the same characters, none of
+    //  them an end, so it is unterminated too: |unterminatedTo| (where the
+    //  last unterminated scan stopped) answers that at once, and each part
+    //  of the input is scanned once however many introducers it holds.
+    let unterminatedTo = -1;
     const controlString = j => {
         const start = j;
+        if (j <= unterminatedTo) {
+            return start; //  singleLine only: unterminatedTo is set there
+        }
         for (; j < n; ++j) {
             const c = s.charCodeAt(j);
             if (0x07 === c || 0x9c === c) {
@@ -1123,10 +1135,18 @@ function stripTerminalControls(input, options = {}) {
                 return j + 1;
             }
             if (0x0a === c || 0x0d === c) {
-                return singleLine ? start : j; //  unterminated
+                if (singleLine) {
+                    unterminatedTo = j;
+                    return start; //  unterminated
+                }
+                return j;
             }
         }
-        return singleLine ? start : n;
+        if (singleLine) {
+            unterminatedTo = n;
+            return start;
+        }
+        return n;
     };
 
     //  ESC: |j| is the index of the ESC. Returns where GROUND goes on.
@@ -1294,6 +1314,40 @@ function stripRowControls(s, client) {
         s,
         clientDrawsLinks(client) ? TC_ROW_OPTIONS_LINKS : TC_ROW_OPTIONS
     );
+}
+
+//
+//  The fields a row format (a menu's itemFormat, a table's column format)
+//  is filled from, each cleaned as stripRowControls() cleans the row, TAB
+//  and line breaks first becoming spaces as they do in a row. Cleaning the
+//  row only after it is formatted lets a sequence begun in one field run on
+//  to an end in a later one and take the board's text in between with it
+//  (" by {from} "). Only |obj|'s own string fields are cleaned (a dotted
+//  path's value is left to the row); |obj| itself is never changed: a copy
+//  is returned when a field needs cleaning, with the same prototype.
+//
+// eslint-disable-next-line no-control-regex
+const TC_ROW_LINE = /[\t\r\n]/g;
+
+function stripRowFields(obj, client) {
+    if (!obj || 'object' !== typeof obj) {
+        return obj;
+    }
+    let out = null;
+    for (const key of Object.keys(obj)) {
+        const value = obj[key];
+        if ('string' !== typeof value) {
+            continue;
+        }
+        const clean = stripRowControls(value.replace(TC_ROW_LINE, ' '), client);
+        if (clean !== value) {
+            if (null === out) {
+                out = Object.assign(Object.create(Object.getPrototypeOf(obj)), obj);
+            }
+            out[key] = clean;
+        }
+    }
+    return out || obj;
 }
 
 //
