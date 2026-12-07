@@ -4,12 +4,26 @@
 //  ENiGMA½
 const ANSIEscapeParser = require('./ansi_escape_parser.js').ANSIEscapeParser;
 const ANSI = require('./ansi_term.js');
-const { splitTextAtTerms, renderStringLength } = require('./string_util.js');
+const {
+    splitTextAtTerms,
+    renderStringLength,
+    stripTerminalControls,
+} = require('./string_util.js');
 
 //
 //  Renders |input| (ANSI) to lines of text. |cb| is called once: with the
 //  text, or with the error if anything in the rendering throws. Whatever
 //  |cb| itself throws is not ours, and is not caught.
+//
+//  The input is often text from elsewhere (message bodies, file
+//  descriptions), so by default control sequences the canvas cannot replay
+//  are removed before it is drawn (they would otherwise land in the canvas
+//  as characters and reach the terminal as they are), and the lines it
+//  produces are checked again: they hold only text, SGR and SyncTERM font
+//  selection. |options.stripControls| false leaves the input as it is.
+//
+//  With rows: 'auto', the canvas grows with the art, but never to more rows
+//  than the input has characters plus one screen (see autoRowLimit()).
 //
 module.exports = function ansiPrep(input, options, cb) {
     let called = false;
@@ -32,9 +46,31 @@ module.exports = function ansiPrep(input, options, cb) {
     }
 };
 
+const EMPTY_CELL = Object.freeze({});
+
+//  The parser's ceiling: 0x3FFF rows, as before. Below it, no more rows than
+//  the input has characters, plus one screen. Nothing shows on a row unless
+//  an input character put it there, and a line feed, the cheapest way to
+//  start a row, is one character; so real art and text never need more,
+//  and a cursor jump past it (ESC[99999;1H) is held at it just as a jump
+//  past the terminal's last row is held there on screen.
+const AUTO_ROWS_MAX = 0x3fff;
+
+function autoRowLimit(input, termHeight) {
+    return Math.min(AUTO_ROWS_MAX, input.length + termHeight);
+}
+
 function prep(input, options, cb) {
     if (!input) {
         return cb(null, '');
+    }
+
+    const stripControls = false !== options.stripControls;
+    if (stripControls) {
+        input = stripTerminalControls(input, { mode: 'canvas' });
+        if (!input) {
+            return cb(null, '');
+        }
     }
 
     options.termWidth = options.termWidth || 80;
@@ -46,17 +82,23 @@ function prep(input, options, cb) {
     options.fillLines = options.fillLines ?? true;
     options.indent = options.indent || 0;
 
-    //  in auto we start out at 25 rows, but can always expand for more
+    //  in auto we start out at 25 rows, but can always expand for more.
+    //  A row is an array of cells, made when something is written to them:
+    //  rows the cursor only passes through cost next to nothing.
     const canvas = Array.from(
         { length: 'auto' === options.rows ? 25 : options.rows },
-        () => Array.from({ length: options.cols }, () => ({}))
+        () => []
     );
     //  When rows='auto' the canvas expands dynamically, so give the parser a
-    //  very large termHeight to prevent it from capping/clamping the cursor row
-    //  at the real terminal height.  All art past row termHeight would otherwise
-    //  be collapsed onto the last visible row, producing a scrambled "mash" at
-    //  the bottom of any art taller than the connected terminal window.
-    const parserTermHeight = 'auto' === options.rows ? 0x3fff : options.termHeight;
+    //  termHeight well past the real terminal height to prevent it from
+    //  capping/clamping the cursor row there.  All art past row termHeight
+    //  would otherwise be collapsed onto the last visible row, producing a
+    //  scrambled "mash" at the bottom of any art taller than the connected
+    //  terminal window.
+    const parserTermHeight =
+        'auto' === options.rows
+            ? autoRowLimit(input, options.termHeight)
+            : options.termHeight;
 
     const parser = new ANSIEscapeParser({
         termHeight: parserTermHeight,
@@ -79,8 +121,14 @@ function prep(input, options, cb) {
             return;
         }
         for (let r = canvas.length; r <= row; r++) {
-            canvas[r] = Array.from({ length: options.cols }, () => ({}));
+            canvas[r] = [];
         }
+    }
+
+    //  the cell at |row|, |col| (which exists), made if need be
+    function cellAt(row, col) {
+        const cells = canvas[row];
+        return cells[col] || (cells[col] = {});
     }
 
     parser.on('position update', (row, col) => {
@@ -96,7 +144,10 @@ function prep(input, options, cb) {
             state.initialSgr = state.lastSgr;
             //  Write initialSgr directly onto the canvas cell so it is captured
             //  even when no character is written at col 0 (B2: color bleed fix).
-            canvas[state.row][0].initialSgr = state.initialSgr;
+            //  A cell not made yet has none, so it is only made for one.
+            if (canvas[state.row][0] || state.initialSgr) {
+                cellAt(state.row, 0).initialSgr = state.initialSgr;
+            }
         }
 
         lastRow = Math.max(state.row, lastRow);
@@ -115,11 +166,12 @@ function prep(input, options, cb) {
             ) {
                 ensureRow(state.row);
 
-                canvas[state.row][state.col].char = c;
+                const cell = cellAt(state.row, state.col);
+                cell.char = c;
 
                 if (state.sgr) {
-                    canvas[state.row][state.col].sgr = { ...state.sgr };
-                    state.lastSgr = canvas[state.row][state.col].sgr;
+                    cell.sgr = { ...state.sgr };
+                    state.lastSgr = cell.sgr;
                     state.sgr = null;
                 }
             }
@@ -147,7 +199,7 @@ function prep(input, options, cb) {
         ensureRow(state.row);
 
         if (state.col < options.cols) {
-            canvas[state.row][state.col].sgr = sgrSnap;
+            cellAt(state.row, state.col).sgr = sgrSnap;
             state.lastSgr = sgrSnap;
         } else {
             state.sgr = sgrSnap;
@@ -158,7 +210,8 @@ function prep(input, options, cb) {
     function getLastPopulatedColumn(row) {
         let col = row.length;
         while (--col >= 0) {
-            if (row[col].char || row[col].sgr) {
+            const cell = row[col];
+            if (cell && (cell.char || cell.sgr)) {
                 return col;
             }
         }
@@ -180,7 +233,7 @@ function prep(input, options, cb) {
                 : '';
 
             for (i = 0; i < lastCol; ++i) {
-                const col = row[i];
+                const col = row[i] || EMPTY_CELL;
 
                 sgr =
                     !options.asciiMode && 0 === i
@@ -199,9 +252,9 @@ function prep(input, options, cb) {
             //  Only emit blackBG + fill when fillLines is active.  Emitting
             //  blackBG unconditionally (even with fillLines=false) would change
             //  terminal state after every row and bleed into the next row's SGR.
-            if (i < row.length && options.fillLines) {
+            if (i < options.cols && options.fillLines) {
                 line += options.asciiMode ? '' : ANSI.blackBG();
-                line += ' '.repeat(row.length - i);
+                line += ' '.repeat(options.cols - i);
             }
 
             if (options.startCol + i < options.termWidth || options.forceLineTerm) {
@@ -211,7 +264,16 @@ function prep(input, options, cb) {
             lines.push(line);
         });
 
-        const output = lines.join('');
+        let output = lines.join('');
+
+        //  The canvas emits only text, its own SGR and CRLF, and characters
+        //  it was given; this makes that the contract rather than a property
+        //  of the parser, and closes a font selection the canvas edge cut in
+        //  two (whose remains would read the next row as parameters).
+        //  Before export mode adds its own cursor movement.
+        if (stripControls) {
+            output = stripTerminalControls(output, { fontSelect: true });
+        }
 
         if (options.exportMode) {
             //
