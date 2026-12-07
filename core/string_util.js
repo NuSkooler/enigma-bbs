@@ -1317,37 +1317,86 @@ function stripRowControls(s, client) {
 }
 
 //
-//  The fields a row format (a menu's itemFormat, a table's column format)
-//  is filled from, each cleaned as stripRowControls() cleans the row, TAB
-//  and line breaks first becoming spaces as they do in a row. Cleaning the
-//  row only after it is formatted lets a sequence begun in one field run on
-//  to an end in a later one and take the board's text in between with it
-//  (" by {from} "). Only |obj|'s own string fields are cleaned (a dotted
-//  path's value is left to the row); |obj| itself is never changed: a copy
-//  is returned when a field needs cleaning, with the same prototype.
+//  The fields a row format (a menu's itemFormat, a table's column format, a
+//  custom view's info format) is filled from, each cleaned as
+//  stripRowControls() cleans the row. Cleaning the row only after it is
+//  formatted lets a sequence begun in one field run on to an end in a
+//  later one and take the board's text in between with it (" by {from} ").
+//
+//  Only |obj|'s own string fields are cleaned (a dotted path's value is
+//  left to the row). |obj| itself is never changed: when a field needs
+//  cleaning a copy is returned, built from |obj|'s own property
+//  descriptors (same prototype; an array stays an array), so nothing is
+//  assigned through a setter. An own getter is not called here: the copy's
+//  getter calls it when the format reads it, once, and cleans what it
+//  returns.
+//
+//  |options.lineSpaces| (true): TAB and line breaks become spaces first, as
+//  in a menu or table row; false: left to stripRowControls(), which removes
+//  line breaks, as a TextView does.
 //
 // eslint-disable-next-line no-control-regex
 const TC_ROW_LINE = /[\t\r\n]/g;
 
-function stripRowFields(obj, client) {
+function stripRowFields(obj, client, options) {
     if (!obj || 'object' !== typeof obj) {
         return obj;
     }
-    let out = null;
-    for (const key of Object.keys(obj)) {
-        const value = obj[key];
+    const lineSpaces = !(options && false === options.lineSpaces);
+    const clean = value => {
         if ('string' !== typeof value) {
-            continue;
+            return value;
         }
-        const clean = stripRowControls(value.replace(TC_ROW_LINE, ' '), client);
-        if (clean !== value) {
-            if (null === out) {
-                out = Object.assign(Object.create(Object.getPrototypeOf(obj)), obj);
+        return stripRowControls(
+            lineSpaces ? value.replace(TC_ROW_LINE, ' ') : value,
+            client
+        );
+    };
+
+    const descriptors = Object.getOwnPropertyDescriptors(obj);
+    let changed = false;
+    for (const key of Object.keys(descriptors)) {
+        const d = descriptors[key];
+        if ('function' === typeof d.get) {
+            const get = d.get;
+            let read = false;
+            let value;
+            descriptors[key] = {
+                get: () => {
+                    if (!read) {
+                        value = clean(get.call(obj)); //  throws as |obj| would
+                        read = true;
+                    }
+                    return value;
+                },
+                enumerable: d.enumerable,
+                configurable: true,
+            };
+            changed = true;
+        } else if ('string' === typeof d.value) {
+            const value = clean(d.value);
+            if (value !== d.value) {
+                descriptors[key] = {
+                    value,
+                    writable: true,
+                    enumerable: d.enumerable,
+                    configurable: true,
+                };
+                changed = true;
             }
-            out[key] = clean;
         }
     }
-    return out || obj;
+    if (!changed) {
+        return obj;
+    }
+    if (Array.isArray(obj)) {
+        const out = Object.defineProperties([], descriptors);
+        if (Object.getPrototypeOf(obj) !== Array.prototype) {
+            Object.setPrototypeOf(out, Object.getPrototypeOf(obj));
+        }
+        return out;
+    }
+    return Object.create(Object.getPrototypeOf(obj), descriptors);
 }
 
 //

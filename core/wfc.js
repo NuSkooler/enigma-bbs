@@ -23,7 +23,7 @@ const Config = require('./config.js').get;
 const { Errors } = require('./enig_error');
 const { pipeToAnsi } = require('./color_codes');
 const PipeCodes = require('./pipe_codes');
-const { stripTerminalControls } = require('./string_util');
+const { stripTerminalControls, stripRowFields } = require('./string_util');
 const MultiLineEditTextView =
     require('./multi_line_edit_text_view').MultiLineEditTextView;
 const WfcInbox = require('./wfc_inbox');
@@ -987,7 +987,15 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
                 if (!format) {
                     return; //  not configured: not shown
                 }
-                this._pushTicker(stringFormat(format, this._tickerFormatObj(event)));
+                //  a user's fields cleaned before they are filled in
+                this._pushTicker(
+                    stringFormat(
+                        format,
+                        stripRowFields(this._tickerFormatObj(event), this.client, {
+                            lineSpaces: false,
+                        })
+                    )
+                );
             }
         );
     }
@@ -1794,7 +1802,11 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
             .all()
             .map((item, i) =>
                 Object.assign({}, this._messageFormatObj(item, i), {
-                    text: stringFormat(fmt, this._messageFormatObj(item, i)),
+                    //  a list row: the fields cleaned before they are filled in
+                    text: stringFormat(
+                        fmt,
+                        stripRowFields(this._messageFormatObj(item, i), this.client)
+                    ),
                 })
             );
 

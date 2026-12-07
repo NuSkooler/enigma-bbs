@@ -409,6 +409,138 @@ describe('Views: text from elsewhere (#1248)', function () {
         });
     });
 
+    describe('custom info views (MenuModule)', function () {
+        let MenuModule;
+        let MultiLineEditTextView;
+        before(() => {
+            ({ MenuModule } = require('../core/menu_module.js'));
+            ({ MultiLineEditTextView } = require('../core/multi_line_edit_text_view.js'));
+        });
+
+        it('a sequence begun in one field takes none of the info format', function () {
+            const client = makeClient();
+            const view = new TextView({
+                client,
+                id: 10,
+                position: { row: 1, col: 1 },
+                dimens: { width: 60 },
+            });
+            view.infoFormat = '{subject} posted by {from} in {area}';
+            const mod = Object.create(MenuModule.prototype);
+            mod.client = client;
+            mod.getCustomViewsWithFilter = () => [view];
+            const fmtObj = {
+                subject: `Hi${ESC}]`,
+                from: `mallory${BEL}`,
+                area: 'General',
+            };
+            mod.updateCustomViewTextsWithFilter('main', 10, fmtObj);
+            assert.equal(view.getData(), 'Hi posted by mallory in General');
+            assert.equal(fmtObj.subject, `Hi${ESC}]`, 'the fields are left as they are');
+        });
+
+        it('a multi-line view gets the fields as they are', function () {
+            const mod = Object.create(MenuModule.prototype);
+            const view = Object.create(MultiLineEditTextView.prototype);
+            let got;
+            view.infoFormat = '{subject}';
+            view.setText = text => {
+                got = text;
+            };
+            view.redraw = () => {};
+            view.getData = () => '';
+            mod.client = makeClient();
+            mod.repositionCursorToFocusedView = () => {};
+            mod.getCustomViewsWithFilter = () => [view];
+            mod.updateCustomViewTextsWithFilter('main', 10, { subject: `a\r\nb` });
+            assert.equal(got, 'a\r\nb');
+        });
+    });
+
+    describe('stripRowFields()', function () {
+        const { stripRowFields } = require('../core/string_util.js');
+
+        it('returns the object itself when nothing needs cleaning', function () {
+            const obj = { a: 'x', n: 1, d: new Date(0) };
+            assert.equal(stripRowFields(obj), obj);
+        });
+
+        it('cleans own string fields into a copy, same prototype, the object unchanged', function () {
+            class Item {
+                constructor() {
+                    this.subject = `a${CSI}2Jb\r\nc`;
+                    this.n = 5;
+                }
+                m() {
+                    return 'm';
+                }
+            }
+            const item = new Item();
+            const out = stripRowFields(item);
+            assert.ok(out instanceof Item);
+            assert.equal(out.subject, 'ab  c');
+            assert.equal(out.n, 5);
+            assert.equal(out.m(), 'm');
+            assert.equal(item.subject, `a${CSI}2Jb\r\nc`);
+            assert.equal(
+                stripRowFields(item, null, { lineSpaces: false }).subject,
+                'abc'
+            );
+        });
+
+        it('an own key over a getter-only prototype accessor', function () {
+            class P {
+                get text() {
+                    return 'proto';
+                }
+            }
+            const obj = Object.create(P.prototype);
+            Object.defineProperty(obj, 'text', { value: `own${BEL}`, enumerable: true });
+            assert.equal(stripRowFields(obj).text, 'own');
+        });
+
+        it('an own getter: not called until read, then once, its value cleaned', function () {
+            let calls = 0;
+            const obj = {
+                get subject() {
+                    ++calls;
+                    return `s${BEL}`;
+                },
+                b: 'x',
+            };
+            const out = stripRowFields(obj);
+            assert.equal(calls, 0);
+            assert.equal(out.subject, 's');
+            assert.equal(out.subject, 's');
+            assert.equal(calls, 1);
+        });
+
+        it('a throwing getter: nothing thrown until it is read, as with the object', function () {
+            const obj = {
+                text: `ok${BEL}`,
+                get bad() {
+                    throw new Error('boom');
+                },
+            };
+            const out = stripRowFields(obj);
+            assert.equal(out.text, 'ok');
+            assert.throws(() => out.bad, /boom/);
+        });
+
+        it('an array stays an array; frozen and null-prototype objects are copied', function () {
+            const arr = stripRowFields([`a${BEL}`, 'b']);
+            assert.ok(Array.isArray(arr));
+            assert.deepEqual(arr, ['a', 'b']);
+            assert.equal(arr.length, 2);
+            assert.equal(stripRowFields(Object.freeze({ a: `${BEL}a` })).a, 'a');
+            const bare = Object.create(null);
+            bare.a = `${BEL}z`;
+            const out = stripRowFields(bare);
+            assert.equal(out.a, 'z');
+            assert.equal(Object.getPrototypeOf(out), null);
+        });
+    });
+
     describe('StatusBarView', function () {
         it('text and panels draw only text and colour', function () {
             const client = makeClient();

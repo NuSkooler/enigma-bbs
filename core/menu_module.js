@@ -17,7 +17,7 @@ const ScreenCover = require('./screen_cover.js');
 const { Errors, ErrorReasons } = require('../core/enig_error.js');
 const { getPredefinedMCIValue } = require('../core/predefined_mci.js');
 const EnigAssert = require('./enigma_assert');
-const { stripTerminalControls } = require('./string_util.js');
+const { stripTerminalControls, stripRowFields } = require('./string_util.js');
 
 //  deps
 const async = require('async');
@@ -1461,10 +1461,25 @@ exports.MenuModule = class MenuModule extends PluginModule {
         const views = this.getCustomViewsWithFilter(formName, startId, options);
         let drawn = 0;
 
+        //  A one-row view cleans its text, but only once it is formatted: the
+        //  fields (subjects, names) are cleaned first, so a sequence begun
+        //  in one cannot take the format's own text up to the next with it.
+        //  A multi-line view gets them as they are and cleans them itself.
+        let rowFields;
+        const fieldsFor = view => {
+            if (view instanceof MultiLineEditTextView) {
+                return fmtObj;
+            }
+            if (undefined === rowFields) {
+                rowFields = stripRowFields(fmtObj, this.client, { lineSpaces: false });
+            }
+            return rowFields;
+        };
+
         views.forEach(view => {
             const format = view.infoFormat;
             //  measured with the client the view renders it with
-            const text = stringFormat(format, fmtObj, { client: this.client });
+            const text = stringFormat(format, fieldsFor(view), { client: this.client });
 
             if (options.skipUnchanged && MenuModule.canSkipUnchangedText(view)) {
                 //  getData() is the text as setText() leaves it -- predefined
