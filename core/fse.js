@@ -384,6 +384,59 @@ exports.FullScreenEditorModule =
             return cb(err, null);
         }
 
+        //  Check the header fields before a message is saved, with the same
+        //  validators (and the same error message) as leaving a field. Escape
+        //  from the header goes to the body without validating, so an empty
+        //  To or subject could otherwise be posted (#1265). On the first field
+        //  that fails the save is refused: the footer is back to the editor,
+        //  the field has the keys, and cb gets the error.
+        validateHeaderForSave(cb) {
+            const header = this.viewControllers.header;
+            const ids = [MciViewIds.header.to, MciViewIds.header.subject];
+
+            const next = () => {
+                const id = ids.shift();
+                if (undefined === id) {
+                    return cb(null);
+                }
+                const view = header.getView(id);
+                return header.validateView(view, err => {
+                    if (!err) {
+                        return next();
+                    }
+                    return this._focusInvalidHeaderField(view, () => cb(err));
+                });
+            };
+
+            return next();
+        }
+
+        _focusInvalidHeaderField(view, cb) {
+            const finish = () => {
+                //  Escape or Enter then return to the body, as for a subject
+                //  change, rather than leaving the editor
+                this._changingSubject = true;
+                FormLifecycle.deactivate(this.viewControllers.body);
+                const header = this.viewControllers.header;
+                if (header.focusedView !== view) {
+                    const old = header.focusedView;
+                    if (old && old.hasFocus) {
+                        header.setViewFocusWithEvents(old, false);
+                    }
+                    header.focusedView = view; //  activate() focuses it
+                }
+                FormLifecycle.activate(header);
+                return cb();
+            };
+
+            if ('editor' === this.footerMode) {
+                return finish();
+            }
+
+            this.footerMode = 'editor';
+            return this.switchFooter(() => finish());
+        }
+
         //  Toggle between the inline editor footer and the ESC command menu.
         //  Clears any stale error text, switches footer mode, then transfers
         //  keyboard focus to the appropriate ViewController.

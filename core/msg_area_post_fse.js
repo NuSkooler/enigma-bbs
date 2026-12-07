@@ -28,6 +28,9 @@ exports.getModule = class AreaPostFSEModule extends FullScreenEditorModule {
             var msg;
             async.series(
                 [
+                    function validateHeader(callback) {
+                        return self.validateHeaderForSave(callback);
+                    },
                     function getMessageObject(callback) {
                         self.getMessage(function gotMsg(err, msgObj) {
                             msg = msgObj;
@@ -42,6 +45,12 @@ exports.getModule = class AreaPostFSEModule extends FullScreenEditorModule {
                     },
                 ],
                 function complete(err) {
+                    if (err && err.view) {
+                        //  header field refused: the editor stays open and the
+                        //  field shows the message
+                        return cb(null);
+                    }
+
                     if (err) {
                         const errMsgView = self.viewControllers.header.getView(
                             MciViewIds.header.errorMsg

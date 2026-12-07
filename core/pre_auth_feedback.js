@@ -46,6 +46,7 @@ exports.getModule = class PreAuthFeedbackFSEModule extends FullScreenEditorModul
             let msg;
             async.series(
                 [
+                    callback => self.validateHeaderForSave(callback),
                     function getMsg(callback) {
                         self.getMessage((err, msgObj) => {
                             msg = msgObj;
@@ -57,6 +58,11 @@ exports.getModule = class PreAuthFeedbackFSEModule extends FullScreenEditorModul
                     },
                 ],
                 err => {
+                    if (err && err.view) {
+                        //  header field refused: the editor stays open
+                        return cb(null);
+                    }
+
                     if (err) {
                         const errView = self.viewControllers.header.getView(
                             MciViewIds.header.errorMsg
