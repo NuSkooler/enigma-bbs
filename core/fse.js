@@ -439,7 +439,6 @@ exports.FullScreenEditorModule =
             return err;
         }
 
-        //  TODO: can share the header focus helper once one exists.
         _focusInvalidHeaderField(view, cb) {
             const finish = () => {
                 if (this.hasLeftMenu()) {
@@ -449,15 +448,7 @@ exports.FullScreenEditorModule =
                 //  change, rather than leaving the editor
                 this._changingSubject = true;
                 FormLifecycle.deactivate(this.viewControllers.body);
-                const header = this.viewControllers.header;
-                if (header.focusedView !== view) {
-                    const old = header.focusedView;
-                    if (old && old.hasFocus) {
-                        header.setViewFocusWithEvents(old, false);
-                    }
-                    header.focusedView = view; //  activate() focuses it
-                }
-                FormLifecycle.activate(header);
+                this._activateHeaderAt(view.id, { keepError: true });
                 return cb();
             };
 
@@ -2201,9 +2192,13 @@ exports.FullScreenEditorModule =
         //  nothing took them: a subject or To emptied, Escape back to the
         //  body, then Ctrl-A (#1151). Leaving a header field (Enter, Tab)
         //  still validates it, as before.
-        _activateHeaderAt(viewId) {
+        //  keepError leaves the error line as is: a save refused for an
+        //  empty field has just written why there.
+        _activateHeaderAt(viewId, { keepError = false } = {}) {
             const header = this.viewControllers.header;
-            const errMsgView = header.getView(MciViewIds.header.errorMsg);
+            const errMsgView = keepError
+                ? null
+                : header.getView(MciViewIds.header.errorMsg);
             if (errMsgView) {
                 errMsgView.clearText();
             }
