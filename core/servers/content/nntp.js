@@ -22,6 +22,7 @@ const FTNAddress = require('../../ftn_address.js');
 const {
     isAnsi,
     stripAllControlCodes,
+    stripTerminalControls,
     splitTextAtTerms,
 } = require('../../string_util.js');
 const AnsiPrep = require('../../ansi_prep.js');
@@ -983,8 +984,11 @@ class NNTPServer extends NNTPServerBase {
                     fillLines: false,
                 },
                 (err, prepped) => {
+                    //  '' is a result; if rendering failed, the text as it
+                    //  is, its control sequences (OSC and the like included)
+                    //  removed first
                     message.preparedBody = stripAllControlCodes(
-                        prepped || message.message
+                        err ? stripTerminalControls(message.message) : prepped
                     );
                     return cb(null);
                 }

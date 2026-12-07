@@ -158,6 +158,43 @@ describe('terminal emulation', () => {
             );
             assert.equal(emulation.supports('no_such_thing', term('cterm')), false);
         });
+
+        it("supports('pablodraw_24bit') only for the clients known to draw it", () => {
+            const term = (termClient, caps = {}, nix = false) => ({
+                termClient,
+                termCapabilities: caps,
+                isNixTerm: () => nix,
+            });
+            for (const client of ['cterm', 'icy_term', 'enig_term']) {
+                assert.equal(
+                    emulation.supports('pablodraw_24bit', term(client)),
+                    true,
+                    client
+                );
+            }
+            for (const client of ['vtx', 'arctel', 'unknown']) {
+                assert.equal(
+                    emulation.supports('pablodraw_24bit', term(client)),
+                    false,
+                    client
+                );
+            }
+            //  xterm-class, whatever else it can do
+            assert.equal(
+                emulation.supports(
+                    'pablodraw_24bit',
+                    term('unknown', { osc8: true }, true)
+                ),
+                false
+            );
+            for (const name of ['petscii', 'atascii']) {
+                assert.equal(
+                    Term.createEmulation(name).supports('pablodraw_24bit', term('cterm')),
+                    false,
+                    name
+                );
+            }
+        });
     });
 
     describe('layers', () => {

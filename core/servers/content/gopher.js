@@ -10,6 +10,7 @@ const {
     splitTextAtTerms,
     isAnsi,
     stripAllControlCodes,
+    stripTerminalControls,
     wildcardMatch,
 } = require('../../string_util.js');
 const {
@@ -327,7 +328,11 @@ exports.getModule = class GopherModule extends ServerModule {
                     //  AnsiPrep() renders ANSI, but knows nothing of pipe
                     //  codes -- without this an ANSI message carrying a "|07"
                     //  handed it straight to the Gopher client.
-                    return cb(stripAllControlCodes(prepped || body));
+                    //  '' is a result; if rendering failed, the text as it
+                    //  is, its control sequences removed first
+                    return cb(
+                        stripAllControlCodes(err ? stripTerminalControls(body) : prepped)
+                    );
                 }
             );
         } else {

@@ -21,6 +21,8 @@ describe('exportFileList() descriptions', function () {
     let tmp;
     let template;
     let saved;
+    const DEFAULT_DESC = '\x1b[1mplain \x1b[0m\x1b[1mbold\x1b[0m text\r\nsecond line';
+    let desc = DEFAULT_DESC;
 
     before(function () {
         //  late bound: these capture config at load
@@ -42,7 +44,7 @@ describe('exportFileList() descriptions', function () {
         FileEntry.prototype.load = function (id, cb) {
             this.fileName = 'A.ZIP';
             this.areaTag = 'x';
-            this.desc = '\x1b[1mplain \x1b[0m\x1b[1mbold\x1b[0m text\r\nsecond line';
+            this.desc = desc;
             this.meta = { byte_size: 1 };
             this.hashTags = new Set();
             this.uploadTimestamp = new Date(0);
@@ -56,6 +58,10 @@ describe('exportFileList() descriptions', function () {
         FileEntry.prototype.load = saved.load;
         FileArea.getFileAreaByTag = saved.getFileAreaByTag;
         fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    afterEach(function () {
+        desc = DEFAULT_DESC;
     });
 
     const run = () =>
@@ -82,5 +88,28 @@ describe('exportFileList() descriptions', function () {
         assert.ok(body.includes('plain bold text'), body);
         assert.ok(body.includes('second line'), body);
         assert.ok(!body.includes('\x1b'), body);
+    });
+
+    //  #1248
+    it('lists a description of nothing but control sequences as empty, not as it is', async function () {
+        desc = '\x1b[1;5r'.repeat(4) + '\x1b]0;title\x07';
+        const body = await run();
+        assert.ok(!body.includes('title'), body);
+        assert.ok(!body.includes('\x07') && !body.includes('\x1b'), body);
+    });
+
+    it('lists a description that could not be rendered without its other controls', async function () {
+        desc =
+            '\x1b[1mplain \x1b[0m\x1b[1mbold\x1b[0m\x1b]0;title\x07 text\x0c\r\nsecond line';
+        const restore = parserThrowsOn(ANSIEscapeParser, 'm');
+        let body;
+        try {
+            body = await run();
+        } finally {
+            restore();
+        }
+        assert.ok(body.includes('plain bold text'), body);
+        assert.ok(!body.includes('title') && !body.includes('\x07'), body);
+        assert.ok(!body.includes('\x0c') && !body.includes('\x1b'), body);
     });
 });

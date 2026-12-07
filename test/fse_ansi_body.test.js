@@ -428,6 +428,33 @@ describe('FSE: an ANSI body, on a new post or a reply (#1084)', () => {
         });
     });
 
+    it('quoting a line with control sequences in it saves the reply without them (#1248)', done => {
+        const FF = String.fromCharCode(0x0c);
+        const original = new Message({
+            areaTag: 'general',
+            toUserName: 'caller',
+            fromUserName: 'Someone',
+            subject: 'Hello',
+            message: `first line\r\nsecond${FF} line${ESC}[5S${ESC}]0;t${String.fromCharCode(7)}\r\n`,
+            messageId: 9,
+        });
+        openEditor({ replyToMessage: original }, (editor, client) => {
+            quote(editor, client, { lines: 1 }, err => {
+                assert.ifError(err);
+                built(editor, msg => {
+                    assert.ok(
+                        msg.message.includes('second line'),
+                        JSON.stringify(msg.message)
+                    );
+                    assert.ok(!msg.message.includes(FF));
+                    assert.ok(!msg.message.includes(`${ESC}[5S`));
+                    assert.ok(!msg.message.includes(`${ESC}]`));
+                    done();
+                });
+            });
+        });
+    });
+
     it('a subject already at the field length: saved as ANSI, left untagged', done => {
         const subject = 'S'.repeat(72);
         const upload = uploadFile(ART_BODY);

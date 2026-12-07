@@ -1922,11 +1922,31 @@ class MultiLineEditTextView extends View {
         this.moveClientCursorToCursorPos();
     }
 
+    //  stripTerminalControls() options for this client's terminal: PabloDraw
+    //  24-bit colour only where it is drawn
+    _terminalControlOptions(options = {}) {
+        const client = this.client;
+        const pablodraw24bit = Boolean(
+            client &&
+            'function' === typeof client.terminalSupports &&
+            client.terminalSupports('pablodraw_24bit')
+        );
+        return Object.assign({}, options, { pablodraw24bit });
+    }
+
+    //
+    //  Text set or added here (and through setAnsi()) is often from
+    //  elsewhere -- message bodies, file descriptions, chat -- and every row
+    //  is written to the terminal as it is. Only text and colour survive:
+    //  see stripTerminalControls(). Typed input does not come this way.
+    //
     setText(text, options = { scrollMode: 'default' }) {
         //  Normalize line endings and load into a fresh buffer
         this._findState = null; //  new content — clear any active search
         this.buffer = new LineBuffer({ width: this.dimens.width });
-        const normalized = (text || '').replace(/\r\n|\r/g, '\n');
+        const normalized = strUtil
+            .stripTerminalControls(text || '', this._terminalControlOptions())
+            .replace(/\r\n|\r/g, '\n');
         this.buffer.setText(normalized);
 
         switch (options.scrollMode || 'default') {
@@ -2002,7 +2022,9 @@ class MultiLineEditTextView extends View {
     //  again. Either way it goes out as one write.
     //
     addText(text, options = { scrollMode: 'default' }) {
-        const normalized = (text || '').replace(/\r\n|\r/g, '\n');
+        const normalized = strUtil
+            .stripTerminalControls(text || '', this._terminalControlOptions())
+            .replace(/\r\n|\r/g, '\n');
 
         const isEmpty =
             this.buffer.lines.length === 1 && this.buffer.lines[0].chars === '';
@@ -2083,8 +2105,16 @@ class MultiLineEditTextView extends View {
     }
 
     setAnsiWithOptions(ansiText, options, cb) {
+        //  |text| is ansiPrep()'s output, text given as prepped, or (if
+        //  ansiPrep() failed) the input as it is: whichever, only text,
+        //  colour and SyncTERM font selection go on
         const setLines = text => {
-            const splitLines = strUtil.splitTextAtTerms(text);
+            const splitLines = strUtil.splitTextAtTerms(
+                strUtil.stripTerminalControls(
+                    text,
+                    this._terminalControlOptions({ fontSelect: true })
+                )
+            );
             this.buffer.lines = splitLines.map(line => ({
                 chars: line,
                 attrs: new Uint32Array(line.length),
