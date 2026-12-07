@@ -902,11 +902,11 @@ function stripTerminalControls(input, options = {}) {
     //      final byte included, is shown as text. A terminal would read
     //      the first character after the break as the end of a sequence it
     //      then ignores; a letter lost from the text is worse.
-    //  Read on at most TC_MAX_SPLIT past the first C0 control (further than
-    //  that, it is not kept), so GROUND reads no part of the input more
-    //  than twice. Cut short (ESC, a character >= 0x80, CAN, SUB, the end
-    //  of the input), the CR, LF and TAB met are written out and the rest
-    //  is dropped.
+    //  Cut short (ESC, a character >= 0x80, CAN, SUB, the end of the
+    //  input) after a C0 control, it is not kept either: GROUND goes on
+    //  from that control, and the text after the break shows. Read on at
+    //  most TC_MAX_SPLIT past the first C0 control (further than that, it
+    //  is not kept), so GROUND reads no part of the input more than twice.
     const csi = (j, escIntroduced) => {
         const start = j;
         let firstExec = -1; //  index of the first C0 control met
@@ -993,7 +993,9 @@ function stripTerminalControls(input, options = {}) {
             } else if (TC_DEL === c) {
                 collectFrom(j); //  ignored inside a sequence, as terminals do
             } else if (TC_CAN === c || TC_SUB === c) {
-                out += executed();
+                if (firstExec >= 0) {
+                    return firstExec;
+                }
                 cancel(c);
                 return j + 1;
             } else if (c < 0x20 && TC_ESC !== c) {
@@ -1014,12 +1016,10 @@ function stripTerminalControls(input, options = {}) {
             } else {
                 //  ESC, or a character >= 0x80: the sequence is cut short, and
                 //  that character is looked at again on its own
-                out += executed();
-                return j;
+                return firstExec >= 0 ? firstExec : j;
             }
         }
-        out += executed();
-        return n;
+        return firstExec >= 0 ? firstExec : n;
     };
 
     //  Whether a sequence split by a C0 control is read whole (when

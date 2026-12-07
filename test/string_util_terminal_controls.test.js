@@ -481,7 +481,8 @@ describe('stripTerminalControls()', () => {
             assert.strictEqual(strip(`a${CSI}1;3${LF}${CSI}32mb`), `a${LF}${CSI}32mb`);
             assert.strictEqual(strip(`a${CSI}1;3${LF}éb`), `a${LF}éb`);
             assert.strictEqual(strip(`a${CSI}1;3${LF}`), `a${LF}`);
-            assert.strictEqual(strip(`a${CSI}1;3${LF}${CAN}b`), `a${LF}b`);
+            //  CAN is a glyph position again once the sequence is given up
+            assert.strictEqual(strip(`a${CSI}1;3${LF}${CAN}b`), `a${LF}${CAN}b`);
         });
 
         it('drops the other C0 controls inside a sequence and carries on', () => {
@@ -607,18 +608,40 @@ describe('stripTerminalControls()', () => {
             assert.strictEqual(strip(`a${CSI}1;3${ch(0x10)}Sy`), `a${ch(0x10)}Sy`);
         });
 
-        it('leaves a fragment cut short by ESC as it was', () => {
+        it('shows the text after the break when the sequence is cut short (#1248 round 5)', () => {
             for (const opts of [{}, CANVAS]) {
+                //  a character >= 0x80
+                assert.strictEqual(
+                    strip(`${CSI}0${LF}2024-12-06 été`, opts),
+                    `${LF}2024-12-06 été`
+                );
+                //  the end of the input
+                assert.strictEqual(strip(`${CSI}0${LF}12 34 56`, opts), `${LF}12 34 56`);
+                //  ESC
+                assert.strictEqual(
+                    strip(`a${CSI}1;3${LF}4;5${CSI}0mb`, opts),
+                    `a${LF}4;5${CSI}0mb`
+                );
                 assert.strictEqual(
                     strip(`a${CSI}1;3${LF}${CSI}32mb`, opts),
                     `a${LF}${CSI}32mb`
                 );
+                //  CAN
                 assert.strictEqual(
-                    strip(`a${CSI}1;3${LF}4;5${CSI}0mb`, opts),
-                    `a${LF}${CSI}0mb`
+                    strip(`a${CSI}0${LF}12${CAN}b`, opts),
+                    `a${LF}12${CAN}b`
                 );
             }
+            //  SUB: dropped; in canvas mode the input ends there, after the text
+            assert.strictEqual(strip(`a${CSI}0${LF}12${SUB}b`), `a${LF}12b`);
+            assert.strictEqual(strip(`a${CSI}0${LF}12${SUB}b`, CANVAS), `a${LF}12`);
+            //  singleLine
+            assert.strictEqual(strip(`${CSI}0${LF}12 34 56`, SINGLE), '12 34 56');
             assert.strictEqual(strip(`a${CSI}1;3${LF}${CSI}32mb`, SINGLE), `a${CSI}32mb`);
+            //  without a break, a cut-short fragment is dropped as before
+            assert.strictEqual(strip(`a${CSI}12${CSI}1mb`), `a${CSI}1mb`);
+            assert.strictEqual(strip(`a${CSI}12éb`), 'aéb');
+            assert.strictEqual(strip(`a${CSI}12`), 'a');
         });
 
         it('sgr mode: a cursor forward split by a break is not read whole', () => {
