@@ -717,6 +717,10 @@ function stripAllControlCodes(input, options) {
 //                  that each one is a single space.
 //    fontSelect    keep SyncTERM font selection (ESC [ n ; n SP D). Default:
 //                  on in canvas mode, off in sgr mode.
+//    pablodraw24bit (false) sgr mode: keep PabloDraw's 24-bit colour,
+//                  ESC [ 0|1 ; r ; g ; b t. Only for a terminal that draws
+//                  it (client.terminalSupports('pablodraw_24bit')): to
+//                  others it is a window operation.
 //
 //  One forward pass, linear in the input. Nothing of a removed sequence is
 //  left behind. Input with nothing to remove is returned as it is.
@@ -852,6 +856,7 @@ function stripTerminalControls(input, options = {}) {
     const hyperlinks = true === options.hyperlinks;
     const fontSelect =
         undefined === options.fontSelect ? canvas : true === options.fontSelect;
+    const pablodraw24bit = true === options.pablodraw24bit;
     const maxCufSpaces =
         Number.isInteger(options.maxCufSpaces) && options.maxCufSpaces >= 0
             ? options.maxCufSpaces
@@ -1019,7 +1024,7 @@ function stripTerminalControls(input, options = {}) {
 
     //  Whether a sequence split by a C0 control is read whole (when
     //  csiFinal() also keeps it): colour (SGR, and PabloDraw's 24-bit
-    //  colour) and font selection, in both modes. Not cursor
+    //  colour where allowed) and font selection, in both modes. Not cursor
     //  sequences, even those the canvas keeps: their finals are capital
     //  letters, as the first letter of a line so often is, and in real
     //  messages a split one is text after a colour cut short (ESC [ 0, LF,
@@ -1054,7 +1059,7 @@ function stripTerminalControls(input, options = {}) {
                 }
                 return ' '.repeat(spaces);
             }
-            if ('t' === final && !canvas && tcPabloDrawColour(params)) {
+            if ('t' === final && pablodraw24bit && !canvas && tcPabloDrawColour(params)) {
                 return `\x1b[${params}t`;
             }
             const code = final.charCodeAt(0);

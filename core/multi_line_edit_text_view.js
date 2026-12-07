@@ -1922,6 +1922,18 @@ class MultiLineEditTextView extends View {
         this.moveClientCursorToCursorPos();
     }
 
+    //  stripTerminalControls() options for this client's terminal: PabloDraw
+    //  24-bit colour only where it is drawn
+    _terminalControlOptions(options = {}) {
+        const client = this.client;
+        const pablodraw24bit = Boolean(
+            client &&
+            'function' === typeof client.terminalSupports &&
+            client.terminalSupports('pablodraw_24bit')
+        );
+        return Object.assign({}, options, { pablodraw24bit });
+    }
+
     //
     //  Text set or added here (and through setAnsi()) is often from
     //  elsewhere -- message bodies, file descriptions, chat -- and every row
@@ -1933,7 +1945,7 @@ class MultiLineEditTextView extends View {
         this._findState = null; //  new content — clear any active search
         this.buffer = new LineBuffer({ width: this.dimens.width });
         const normalized = strUtil
-            .stripTerminalControls(text || '')
+            .stripTerminalControls(text || '', this._terminalControlOptions())
             .replace(/\r\n|\r/g, '\n');
         this.buffer.setText(normalized);
 
@@ -2011,7 +2023,7 @@ class MultiLineEditTextView extends View {
     //
     addText(text, options = { scrollMode: 'default' }) {
         const normalized = strUtil
-            .stripTerminalControls(text || '')
+            .stripTerminalControls(text || '', this._terminalControlOptions())
             .replace(/\r\n|\r/g, '\n');
 
         const isEmpty =
@@ -2098,7 +2110,10 @@ class MultiLineEditTextView extends View {
         //  colour and SyncTERM font selection go on
         const setLines = text => {
             const splitLines = strUtil.splitTextAtTerms(
-                strUtil.stripTerminalControls(text, { fontSelect: true })
+                strUtil.stripTerminalControls(
+                    text,
+                    this._terminalControlOptions({ fontSelect: true })
+                )
             );
             this.buffer.lines = splitLines.map(line => ({
                 chars: line,

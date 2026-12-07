@@ -17,7 +17,7 @@ const CSI = `${ESC}[`;
 const BEL = ch(0x07);
 const FF = ch(0x0c);
 
-function makeClient() {
+function makeClient(supports = () => false) {
     const writes = [];
     const log = { trace() {}, debug() {}, info() {}, warn() {}, error() {} };
     return {
@@ -30,12 +30,12 @@ function makeClient() {
             write: s => writes.push(String(s)),
             rawWrite: s => writes.push(String(s)),
         },
-        terminalSupports: () => false,
+        terminalSupports: supports,
     };
 }
 
-function makeView(mode = 'preview', { width = 70, height = 20 } = {}) {
-    const client = makeClient();
+function makeView(mode = 'preview', { width = 70, height = 20, supports } = {}) {
+    const client = makeClient(supports);
     const view = new MultiLineEditTextView({
         client,
         mode,
@@ -173,6 +173,45 @@ describe('MultiLineEditTextView: text from elsewhere (#1248)', () => {
         view.setAnsi(`${CSI}0;40 Dart`, { prepped: false }, () => {
             assert.ok(view.getData().includes(`${CSI}0;40 D`));
             done();
+        });
+    });
+
+    describe("PabloDraw 24-bit colour follows the client's terminal", () => {
+        const PD = `${CSI}1;255;128;0t`;
+        const pd = q => 'pablodraw_24bit' === q;
+
+        it('setText() and addText() keep it for a terminal that draws it', () => {
+            const { view } = makeView('preview', { supports: pd });
+            view.setText(`a${PD}b`);
+            assert.equal(view.getData(), `a${PD}b`);
+            view.addText(`c${PD}d`);
+            assert.ok(view.getData().endsWith(`c${PD}d`), JSON.stringify(view.getData()));
+        });
+
+        it('setText() and addText() drop it for any other terminal', () => {
+            const { view } = makeView();
+            view.setText(`a${PD}b`);
+            assert.equal(view.getData(), 'ab');
+            view.addText(`c${PD}d`);
+            assert.ok(view.getData().endsWith('cd'), JSON.stringify(view.getData()));
+        });
+
+        it('setAnsi() with prepped text follows the terminal too', done => {
+            const { view } = makeView('preview', { supports: pd });
+            view.setAnsi(`a${PD}b`, { prepped: true }, () => {
+                assert.equal(view.getData(), `a${PD}b`);
+                const { view: other } = makeView();
+                other.setAnsi(`a${PD}b`, { prepped: true }, () => {
+                    assert.equal(other.getData(), 'ab');
+                    done();
+                });
+            });
+        });
+
+        it('a malformed form is dropped whatever the terminal', () => {
+            const { view } = makeView('preview', { supports: pd });
+            view.setText(`a${CSI}1;256;0;0tb${CSI}8;25;80tc`);
+            assert.equal(view.getData(), 'abc');
         });
     });
 

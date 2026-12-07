@@ -54,6 +54,21 @@ function supports(query, term) {
             if ('vtx' === termClient) return true;
             return term.isNixTerm();
 
+        case 'pablodraw_24bit':
+            //  PabloDraw's 24-bit colour, CSI 0|1 ; r ; g ; b t. Anywhere
+            //  else that is a window operation (xterm: CSI 8 ; h ; w t
+            //  resizes), so only for the clients known to draw it:
+            //  cterm/SyncTERM: CT24BC in cterm.txt (rev 1.79)
+            //  IcyTerm, enig-term (icy_engine): icy_parser_core's CSI t
+            //    with four parameters, 0 background, 1 foreground
+            //  Not VTX (24-bit colour is SGR 38;2 / 48;2 there) or an
+            //  xterm-class or unknown terminal
+            return (
+                'cterm' === termClient ||
+                'icy_term' === termClient ||
+                'enig_term' === termClient
+            );
+
         default:
             return false;
     }

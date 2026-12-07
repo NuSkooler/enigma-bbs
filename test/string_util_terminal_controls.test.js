@@ -83,13 +83,15 @@ function assertInvariant(out, opts = {}, input = '') {
     if (canvas) {
         rest = rest.replace(CANVAS_RE, '');
     }
-    rest = rest.replace(PABLODRAW_RE, (m, r, g, b) => {
-        assert.ok(
-            [r, g, b].every(v => Number(v) <= 255),
-            `24-bit ${JSON.stringify(m)}`
-        );
-        return '';
-    });
+    if (opts.pablodraw24bit && !canvas) {
+        rest = rest.replace(PABLODRAW_RE, (m, r, g, b) => {
+            assert.ok(
+                [r, g, b].every(v => Number(v) <= 255),
+                `24-bit ${JSON.stringify(m)}`
+            );
+            return '';
+        });
+    }
     rest = rest.replace(SGR_RE, (m, params) => {
         assert.ok(
             sgrParamsAllowed(params),
@@ -568,6 +570,11 @@ describe('stripTerminalControls()', () => {
                     `a${CR}${final}he`,
                     final
                 );
+                assert.strictEqual(
+                    strip(`a${CSI}0${CR}${final}he`, { pablodraw24bit: true }),
+                    `a${CR}${final}he`,
+                    final
+                );
             }
             assert.strictEqual(strip(`a${CSI}0${CR}the`, CANVAS), `a${CR}the`);
         });
@@ -686,13 +693,40 @@ describe('stripTerminalControls()', () => {
     });
 
     describe('PabloDraw 24-bit colour (ESC [ 0|1 ; r ; g ; b t)', () => {
-        it('is kept when well formed', () => {
+        const PD = { pablodraw24bit: true };
+
+        it('is kept when well formed, for a terminal that draws it', () => {
             for (const p of ['0;0;0;0', '1;255;255;255', '1;10;128;3', '0;01;002;255']) {
-                assert.strictEqual(strip(`a${CSI}${p}tb`), `a${CSI}${p}tb`, p);
+                assert.strictEqual(strip(`a${CSI}${p}tb`, PD), `a${CSI}${p}tb`, p);
+                assert.strictEqual(
+                    strip(`a${CSI}${p}tb`, { ...PD, singleLine: true }),
+                    `a${CSI}${p}tb`,
+                    p
+                );
             }
         });
 
-        it('is dropped when malformed', () => {
+        it('is dropped by default (a terminal not known to draw it)', () => {
+            for (const p of ['0;0;0;0', '1;255;255;255', '1;10;128;3']) {
+                assert.strictEqual(strip(`a${CSI}${p}tb`), 'ab', p);
+                assert.strictEqual(
+                    strip(`a${CSI}${p}tb`, { pablodraw24bit: false }),
+                    'ab'
+                );
+            }
+        });
+
+        it('is rejoined across a line break only when it is kept', () => {
+            assert.strictEqual(
+                strip(`a${CSI}1;255;0;\r\n0tb`, PD),
+                `a\r\n${CSI}1;255;0;0tb`
+            );
+            assert.strictEqual(strip(`a${CSI}1;255;0;\r\n0tb`), 'a\r\n0tb');
+            //  the census shape: ESC[0, a break, then text starting with 't'
+            assert.strictEqual(strip(`a${CSI}0\rthe`, PD), 'a\rthe');
+        });
+
+        it('is dropped when malformed, whatever the terminal', () => {
             for (const p of [
                 '2;1;2;3',
                 '1;256;0;0',
@@ -702,14 +736,14 @@ describe('stripTerminalControls()', () => {
                 '1;1000;0;0',
                 '?1;1;1;1',
             ]) {
-                assert.strictEqual(strip(`a${CSI}${p}tb`), 'ab', p);
+                assert.strictEqual(strip(`a${CSI}${p}tb`, PD), 'ab', p);
             }
-            assert.strictEqual(strip(`a${CSI}1;1;1 1tb`), 'ab');
+            assert.strictEqual(strip(`a${CSI}1;1;1 1tb`, PD), 'ab');
         });
 
         it('does not keep window operations', () => {
             for (const p of ['8;1;1', '8;25;80', '14', '18', '21', '22;0', '9;1', '']) {
-                assert.strictEqual(strip(`a${CSI}${p}tb`), 'ab', p);
+                assert.strictEqual(strip(`a${CSI}${p}tb`, PD), 'ab', p);
             }
         });
 
@@ -957,6 +991,7 @@ describe('stripTerminalControls()', () => {
             { singleLine: true },
             { hyperlinks: true },
             { fontSelect: true },
+            { pablodraw24bit: true },
             { mode: 'canvas', hyperlinks: true, singleLine: true },
         ];
 
