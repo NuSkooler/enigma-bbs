@@ -45,7 +45,7 @@ exports.getModule = class AreaPostFSEModule extends FullScreenEditorModule {
                     },
                 ],
                 function complete(err) {
-                    if (err && err.view) {
+                    if (err && err.headerRefused) {
                         //  header field refused: the editor stays open and the
                         //  field shows the message
                         return cb(null);

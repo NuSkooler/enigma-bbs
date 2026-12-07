@@ -58,7 +58,7 @@ exports.getModule = class PreAuthFeedbackFSEModule extends FullScreenEditorModul
                     },
                 ],
                 err => {
-                    if (err && err.view) {
+                    if (err && err.headerRefused) {
                         //  header field refused: the editor stays open
                         return cb(null);
                     }

@@ -395,24 +395,48 @@ exports.FullScreenEditorModule =
             const ids = [MciViewIds.header.to, MciViewIds.header.subject];
 
             const next = () => {
+                if (this.hasLeftMenu()) {
+                    return cb(null);
+                }
                 const id = ids.shift();
                 if (undefined === id) {
                     return cb(null);
                 }
                 const view = header.getView(id);
-                return header.validateView(view, err => {
+
+                const done = err => {
                     if (!err) {
                         return next();
                     }
+                    //  marked here, so callers need not infer a refusal from
+                    //  what the validation listener added to the error
+                    err.headerRefused = true;
                     return this._focusInvalidHeaderField(view, () => cb(err));
-                });
+                };
+
+                //  The recipient is already resolved (toUserId, as the fixed
+                //  sysop address): the To text is not looked up on save, so it
+                //  is only checked for being empty.
+                if (id === MciViewIds.header.to && this.toUserId > 0) {
+                    if (view && !view.getData()) {
+                        return header.validateView(view, done);
+                    }
+                    return next();
+                }
+
+                return header.validateView(view, done);
             };
 
             return next();
         }
 
+        //  (PR #1264 adds _activateHeaderAt(), which does the focus handover
+        //  below; this can use it once it lands, if it can keep the error text.)
         _focusInvalidHeaderField(view, cb) {
             const finish = () => {
+                if (this.hasLeftMenu()) {
+                    return cb();
+                }
                 //  Escape or Enter then return to the body, as for a subject
                 //  change, rather than leaving the editor
                 this._changingSubject = true;
@@ -434,7 +458,16 @@ exports.FullScreenEditorModule =
             }
 
             this.footerMode = 'editor';
-            return this.switchFooter(() => finish());
+            return this.switchFooter(err => {
+                if (err) {
+                    //  switchFooter() gave the keys back to the footer it had
+                    //  covered; leave it so: one form takes keys, and the
+                    //  message is shown. The save is still refused.
+                    this.footerMode = 'editorMenu';
+                    return cb();
+                }
+                return finish();
+            });
         }
 
         //  Toggle between the inline editor footer and the ESC command menu.

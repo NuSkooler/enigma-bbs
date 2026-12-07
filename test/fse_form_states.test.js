@@ -1127,6 +1127,63 @@ describe('FSE form states (F3b)', () => {
             assert.equal(v.to.hasFocus, true);
         });
 
+        it('the refusal does not depend on the validation listener', () => {
+            const { inst, v } = toBody(startCompose(compose()));
+            fill(v, 'All', '');
+            delete inst.menuMethods.viewValidationListener;
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            let result;
+            inst.menuMethods.editModeMenuSave({}, {}, (...a) => (result = a));
+            assert.equal(calls.length, 0);
+            assert.deepEqual(result, [null]);
+            assert.equal(v.subject.hasFocus, true);
+        });
+
+        it('no editor footer to show: the save is refused and one form takes the keys', () => {
+            const { client, inst, v, vcs } = toBody(startCompose(compose()));
+            fill(v, 'All', '');
+            key(client, undefined, ESC);
+            inst.prepViewControllerWithArt = (name, formId, opts, cb) =>
+                cb(new Error('no art'));
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            let result;
+            inst.menuMethods.editModeMenuSave({}, {}, (...a) => (result = a));
+            assert.equal(calls.length, 0);
+            assert.deepEqual(result, [null]);
+            assert.equal(attachedForms(vcs).length, 1, attachedForms(vcs).join());
+            assert.equal(inst.footerMode, 'editorMenu');
+        });
+
+        it('a recipient already resolved (toUserId): the To text is not looked up on save', () => {
+            const { inst, v } = toBody(startCompose(compose()));
+            inst.toUserId = 7;
+            //  as a lookup of a renamed or deleted user would
+            v.to.validate = (data, cb) =>
+                cb(Errors.ValidationFailed('No such user', ErrorReasons.ValueInvalid));
+            fill(v, 'Gone', 'A subject');
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            inst.menuMethods.editModeMenuSave({}, {}, () => {});
+            assert.equal(calls.length, 1, 'goes on to build the message');
+
+            //  an emptied To is still refused
+            v.to.setText('');
+            inst.menuMethods.editModeMenuSave({}, {}, () => {});
+            assert.equal(calls.length, 1);
+            assert.equal(v.to.hasFocus, true);
+        });
+
         it('a filled header: the save goes on to build the message', () => {
             const { inst, v } = toBody(startCompose(compose()));
             fill(v, 'All', 'A subject');
