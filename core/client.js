@@ -89,7 +89,7 @@ function Client(/*input, output*/) {
     //  Client.prototype.endTerminalDetection
     this.terminalDetectionOpen = true;
     this.takenDeviceAttributes = new Set(); //  kinds of reply taken
-    this.terminalDetectionEnded = 0; //  Date.now() when it ended
+    this.terminalDetectionEnded = null; //  process.hrtime.bigint() when it ended
     this.ignoredDeviceAttributes = new Set(); //  what was logged as ignored
 
     Object.defineProperty(this, 'currentTheme', {
@@ -419,33 +419,44 @@ Client.prototype.restoreIdleLogoutSeconds = function () {
 //  slow terminal's reply still comes in time. For one that answers later
 //  still, the first reply of each kind in the DEVICE_ATTRIBUTES_LATE_MS
 //  after detection is taken if none came during it (one that names no
-//  terminal we know counts as having come). Any other one after detection
+//  terminal we know counts as having come, then too). The window is timed
+//  on the monotonic clock, so a change to the system time does not move
+//  it. Any other one after detection
 //  (typed or pasted by the caller, or a terminal answering a query that
 //  reached it in text) is ignored, so the terminal type and its
 //  capabilities are settled once for the session. Each kind ignored is
 //  logged once, at debug level.
 //
 const DEVICE_ATTRIBUTES_LATE_MS = 10 * 1000;
+const DEVICE_ATTRIBUTES_LATE_NS = BigInt(DEVICE_ATTRIBUTES_LATE_MS) * 1000000n;
 
 Client.prototype.endTerminalDetection = function () {
     if (this.terminalDetectionOpen) {
         this.terminalDetectionOpen = false;
-        this.terminalDetectionEnded = Date.now();
+        this.terminalDetectionEnded = process.hrtime.bigint();
     }
 };
 
-//  A reply of |kind| came: during detection, that kind has had its say
+//  Detection is over, but a first reply of a kind is still taken
+Client.prototype.inLateDeviceAttributesWindow = function () {
+    return (
+        !this.terminalDetectionOpen &&
+        null !== this.terminalDetectionEnded &&
+        process.hrtime.bigint() - this.terminalDetectionEnded <= DEVICE_ATTRIBUTES_LATE_NS
+    );
+};
+
+//  A reply of |kind| came, one naming no terminal we know: while a reply of
+//  that kind would be taken, it has had its say
 Client.prototype.noteDeviceAttributes = function (kind) {
-    if (this.terminalDetectionOpen) {
+    if (this.terminalDetectionOpen || this.inLateDeviceAttributesWindow()) {
         this.takenDeviceAttributes.add(kind);
     }
 };
 
 Client.prototype.takesDeviceAttributes = function (kind, reply) {
     const late =
-        !this.terminalDetectionOpen &&
-        !this.takenDeviceAttributes.has(kind) &&
-        Date.now() - this.terminalDetectionEnded <= DEVICE_ATTRIBUTES_LATE_MS;
+        !this.takenDeviceAttributes.has(kind) && this.inLateDeviceAttributesWindow();
     if (this.terminalDetectionOpen || late) {
         if (late && this.log) {
             this.log.debug(

@@ -126,32 +126,64 @@ describe('Device attributes window (#1248)', function () {
         assert.deepEqual(k, []);
     });
 
-    it('takes a late first reply only shortly after detection', function () {
-        const realNow = Date.now;
+    //  the late window is timed on process.hrtime.bigint(): |fn| gets
+    //  advance(ms) to move that clock on
+    function withClock(fn) {
+        const realHrtime = process.hrtime.bigint;
+        let now = realHrtime();
+        process.hrtime.bigint = () => now;
         try {
-            let now = realNow();
-            Date.now = () => now;
+            fn(ms => {
+                now += BigInt(ms) * 1000000n;
+            });
+        } finally {
+            process.hrtime.bigint = realHrtime;
+        }
+    }
+
+    it('takes a late first reply only shortly after detection', function () {
+        withClock(advance => {
             client.endTerminalDetection();
-            now += 10 * 1000 + 1;
+            advance(10 * 1000 + 1);
             send(CTERM_DA);
             send('\x1b[<0;1;2;3c');
             assert.notEqual(client.term.termClient, 'cterm');
             assert.equal(client.term.termCapabilities.ctda, undefined);
-        } finally {
-            Date.now = realNow;
-        }
+        });
     });
 
     it('ending detection again does not reopen the late window', function () {
-        const realNow = Date.now;
-        try {
-            let now = realNow();
-            Date.now = () => now;
+        withClock(advance => {
             client.endTerminalDetection();
-            now += 10 * 1000 + 1;
+            advance(10 * 1000 + 1);
             client.endTerminalDetection();
             send(CTERM_DA);
             assert.notEqual(client.term.termClient, 'cterm');
+        });
+    });
+
+    it('a late reply naming no terminal we know closes the late window for DA', function () {
+        withClock(advance => {
+            const termClient = client.term.termClient;
+            client.endTerminalDetection();
+            advance(100);
+            send('\x1b[?64;1;2c'); //  an xterm's, late
+            advance(100);
+            send(CTERM_DA);
+            assert.equal(client.term.termClient, termClient);
+        });
+    });
+
+    it('the late window does not follow the system clock', function () {
+        const realNow = Date.now;
+        try {
+            withClock(advance => {
+                client.endTerminalDetection();
+                advance(100);
+                Date.now = () => realNow() + 60 * 60 * 1000; //  set an hour on
+                send(CTERM_DA);
+                assert.equal(client.term.termClient, 'cterm');
+            });
         } finally {
             Date.now = realNow;
         }
