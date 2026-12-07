@@ -1,0 +1,639 @@
+'use strict';
+
+const { strict: assert } = require('assert');
+
+const { stripTerminalControls: strip } = require('../core/string_util.js');
+
+//  Control characters are built here, never written raw into the file
+const ch = code => String.fromCharCode(code);
+const ESC = ch(0x1b);
+const CSI = `${ESC}[`;
+const BEL = ch(0x07);
+const BS = ch(0x08);
+const VT = ch(0x0b);
+const FF = ch(0x0c);
+const NUL = ch(0x00);
+const CAN = ch(0x18);
+const SUB = ch(0x1a);
+const DEL = ch(0x7f);
+const ST = `${ESC}\\`;
+const C1_ST = ch(0x9c);
+
+const CANVAS = { mode: 'canvas' };
+
+//  ansi.osc8Hyperlink(url, text)
+const link = (url, text) => `${ESC}]8;;${url}${ST}${text}${ESC}]8;;${ST}`;
+
+//  ─── an independent statement of what may be left ──────────────────────────
+
+const SGR_ALLOWED = v =>
+    (v >= 0 && v <= 9) ||
+    (v >= 21 && v <= 49) ||
+    (v >= 90 && v <= 97) ||
+    (v >= 100 && v <= 107);
+
+function sgrParamsAllowed(params) {
+    const parts = params.split(';').map(p => (p.length > 3 ? -1 : Number(p || 0)));
+    for (let k = 0; k < parts.length; ++k) {
+        const v = parts[k];
+        if (38 === v || 48 === v) {
+            const byte = x => undefined !== x && x >= 0 && x <= 255;
+            if (5 === parts[k + 1] && byte(parts[k + 2])) {
+                k += 2;
+                continue;
+            }
+            if (2 === parts[k + 1] && [2, 3, 4].every(o => byte(parts[k + o]))) {
+                k += 4;
+                continue;
+            }
+            return false;
+        }
+        if (!SGR_ALLOWED(v)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* eslint-disable no-control-regex */
+const SGR_RE = /\x1b\[([0-9;]*)m/g;
+const CANVAS_RE = /\x1b\[[0-9;?=]*[ABCDEFGfHJKLMsSTuUYZt@PXhlnp]|\x1b[78DEHM]/g;
+const FONT_RE = /\x1b\[[0-9;]* D/g;
+const OSC8_RE =
+    /\x1b\]8;;(https?:\/\/[\x21-\x7e]+)\x1b\\([^\x00-\x1f\x7f-\x9f]+)\x1b\]8;;\x1b\\/gi;
+const NEVER_RE = /[\x00\x07\x08\x0b\x0c\x1a\x1b\x80-\x9f]/;
+const LINE_RE = /[\t\r\n]/;
+/* eslint-enable no-control-regex */
+
+//  Throws unless |out| holds nothing but what |opts| allows
+function assertInvariant(out, opts = {}, input = '') {
+    const canvas = 'canvas' === opts.mode;
+    const fontSelect = undefined === opts.fontSelect ? canvas : opts.fontSelect;
+    let rest = out;
+    if (opts.hyperlinks) {
+        rest = rest.replace(OSC8_RE, (m, url, text) => {
+            assert.ok(url.startsWith(text), `link text ${JSON.stringify(m)}`);
+            return text;
+        });
+    }
+    if (fontSelect) {
+        rest = rest.replace(FONT_RE, '');
+    }
+    if (canvas) {
+        rest = rest.replace(CANVAS_RE, '');
+    }
+    rest = rest.replace(SGR_RE, (m, params) => {
+        assert.ok(
+            sgrParamsAllowed(params),
+            `SGR ${JSON.stringify(m)} from ${JSON.stringify(input)}`
+        );
+        return '';
+    });
+    assert.ok(
+        !NEVER_RE.test(rest),
+        `left over in ${JSON.stringify(out)} from ${JSON.stringify(input)}`
+    );
+    if (opts.singleLine) {
+        assert.ok(!LINE_RE.test(out), `line structure in ${JSON.stringify(out)}`);
+    }
+}
+
+describe('stripTerminalControls()', () => {
+    describe('text', () => {
+        it('returns text with nothing to remove as the same string', () => {
+            const s = 'Hello |07world\twith\r\ntabs, ' + ch(0x10) + ' glyphs and é█';
+            assert.strictEqual(strip(s), s);
+        });
+
+        it('takes null and undefined as empty, and other values as strings', () => {
+            assert.strictEqual(strip(null), '');
+            assert.strictEqual(strip(undefined), '');
+            assert.strictEqual(strip(42), '42');
+        });
+
+        it('keeps every CP437 glyph position below 0x20, and 0x7F', () => {
+            const glyphs = [1, 2, 3, 4, 5, 6, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14]
+                .concat([0x15, 0x16, 0x17, 0x18, 0x19, 0x1c, 0x1d, 0x1e, 0x1f, 0x7f])
+                .map(ch)
+                .join('');
+            assert.strictEqual(strip(`a${glyphs}b`), `a${glyphs}b`);
+            assert.strictEqual(strip(`a${glyphs}${FF}b`), `a${glyphs}b`);
+        });
+
+        it('keeps wide characters, surrogate pairs, lone surrogates and U+2028', () => {
+            const s = `漢字 😀 ${ch(0xd800)} ${ch(0xdc00)} a${ch(0x2028)}b ${FF}`;
+            assert.strictEqual(strip(s), s.slice(0, -1));
+        });
+
+        it('removes NUL, BEL, BS, VT and FF, and SUB alone', () => {
+            assert.strictEqual(
+                strip(`a${NUL}b${BEL}c${BS}d${VT}e${FF}f${SUB}g`),
+                'abcdefg'
+            );
+        });
+
+        it('keeps TAB, CR and LF', () => {
+            assert.strictEqual(strip(`a\tb\r\nc\nd\re${FF}`), 'a\tb\r\nc\nd\re');
+        });
+    });
+
+    describe('the sequences in #1248', () => {
+        const removed = {
+            'DL ESC[M': `${CSI}M`,
+            'ED ESC[2J': `${CSI}2J`,
+            'cursor home ESC[H': `${CSI}H`,
+            'scroll ESC[S': `${CSI}5S`,
+            'scroll ESC[T': `${CSI}T`,
+            'window ESC[t': `${CSI}8;1;1t`,
+            'ECH ESC[X': `${CSI}5X`,
+            'VPA ESC[d': `${CSI}3d`,
+            'IND ESC D': `${ESC}D`,
+            'RIS ESC c': `${ESC}c`,
+            DECSTBM: `${CSI}5;10r`,
+            'alternate screen': `${CSI}?1049h`,
+            'DA2 query': `${CSI}>0c`,
+            'DECSCUSR (intermediate)': `${CSI}1 q`,
+            'soft reset ESC[!p': `${CSI}!p`,
+            'DECALN ESC # 8': `${ESC}#8`,
+            'charset ESC ( 0': `${ESC}(0`,
+            'DECID ESC Z': `${ESC}Z`,
+            'C1 CSI': `${ch(0x9b)}2J`,
+            'C1 NEL': ch(0x85),
+            'C1 RI': ch(0x8d),
+            'SGR with a private marker': `${CSI}?1m`,
+            'SGR with sub-parameters': `${CSI}38:2::1:2:3m`,
+        };
+        for (const [name, seq] of Object.entries(removed)) {
+            it(`removes ${name} whole`, () => {
+                assert.strictEqual(strip(`a${seq}b`), 'ab');
+            });
+        }
+
+        it('removes the RIPscrip query ESC[! at the end of the text', () => {
+            assert.strictEqual(strip(`a${CSI}!`), 'a');
+            assert.strictEqual(strip(`a${CSI}!\r\nb`), 'a\r\nb');
+        });
+
+        it('keeps a colour sequence', () => {
+            assert.strictEqual(strip(`${CSI}0;36mcyan`), `${CSI}0;36mcyan`);
+        });
+
+        it('removes every two character escape in sgr mode', () => {
+            for (const c of '78DEHMcZ=>NO\\') {
+                assert.strictEqual(strip(`a${ESC}${c}b`), 'ab', c);
+            }
+        });
+    });
+
+    describe('control strings', () => {
+        const kinds = { OSC: ']', DCS: 'P', SOS: 'X', PM: '^', APC: '_' };
+        for (const [name, intro] of Object.entries(kinds)) {
+            it(`removes ${name} ended by BEL, ST or C1 ST`, () => {
+                for (const end of [BEL, ST, C1_ST]) {
+                    assert.strictEqual(strip(`a${ESC}${intro}0;x y${end}b`), 'ab');
+                }
+            });
+
+            it(`removes an unterminated ${name} to the end of the line only`, () => {
+                assert.strictEqual(strip(`a${ESC}${intro}0;title\r\nnext`), 'a\r\nnext');
+                assert.strictEqual(strip(`a${ESC}${intro}0;title\nnext`), 'a\nnext');
+                assert.strictEqual(strip(`a${ESC}${intro}0;title`), 'a');
+            });
+        }
+
+        it('removes C1 introduced strings', () => {
+            for (const code of [0x90, 0x98, 0x9d, 0x9e, 0x9f]) {
+                assert.strictEqual(strip(`a${ch(code)}0;t${C1_ST}b`), 'ab');
+            }
+        });
+
+        it('ends a string at CAN or SUB, which are removed too', () => {
+            assert.strictEqual(strip(`a${ESC}]0;t${CAN}b`), 'ab');
+            assert.strictEqual(strip(`a${ESC}]0;t${SUB}b`), 'ab');
+        });
+
+        it('ends a string at an ESC that is not ST, which starts a sequence', () => {
+            assert.strictEqual(strip(`a${ESC}]0;t${CSI}2Jb`), 'ab');
+            assert.strictEqual(strip(`a${ESC}]0;t${CSI}1mb`), `a${CSI}1mb`);
+        });
+    });
+
+    describe('malformed sequences', () => {
+        it('drops a CSI cut short by a C0 control, which is then handled', () => {
+            assert.strictEqual(strip(`a${CSI}12\r\nb`), 'a\r\nb');
+            assert.strictEqual(strip(`a${CSI}12${FF}b`), 'ab');
+        });
+
+        it('drops a CSI cut short by ESC, which starts a new sequence', () => {
+            assert.strictEqual(strip(`a${CSI}12${CSI}2Jb`), 'ab');
+            assert.strictEqual(strip(`a${CSI}12${CSI}1mb`), `a${CSI}1mb`);
+        });
+
+        it('drops a CSI cancelled by CAN or SUB', () => {
+            assert.strictEqual(strip(`a${CSI}2${CAN}Jb`), 'aJb');
+            assert.strictEqual(strip(`a${CSI}2${SUB}Jb`), 'aJb');
+        });
+
+        it('drops a CSI cut short by a character above 0x7F, which is kept', () => {
+            assert.strictEqual(strip(`a${CSI}2éJ`), 'aéJ');
+        });
+
+        it('drops an unterminated CSI at the end', () => {
+            assert.strictEqual(strip(`a${CSI}1;3`), 'a');
+            assert.strictEqual(strip(`a${CSI}`), 'a');
+        });
+
+        it('drops a lone ESC at the end, before a control or a high character', () => {
+            assert.strictEqual(strip(`a${ESC}`), 'a');
+            assert.strictEqual(strip(`a${ESC}\r\nb`), 'a\r\nb');
+            assert.strictEqual(strip(`a${ESC}éb`), 'aéb');
+        });
+
+        it('drops the first of two ESCs, and the sequence after them', () => {
+            assert.strictEqual(strip(`a${ESC}${CSI}2Jb`), 'ab');
+            assert.strictEqual(strip(`a${ESC}${ESC}${ESC}cb`), 'ab');
+        });
+
+        it('ignores DEL inside a sequence, as terminals do', () => {
+            assert.strictEqual(strip(`a${ESC}${DEL}[2Jb`), 'ab');
+            assert.strictEqual(strip(`a${CSI}2${DEL}Jb`), 'ab');
+            assert.strictEqual(strip(`a${ESC}(${DEL}0b`), 'ab');
+            //  rebuilt without the DEL
+            assert.strictEqual(strip(`a${CSI}1${DEL}mb`), `a${CSI}1mb`);
+        });
+
+        it('drops an nF escape cut short by a C0 control, a high character or the end', () => {
+            assert.strictEqual(strip(`a${ESC}(\n0`), 'a\n0');
+            assert.strictEqual(strip(`a${ESC}#${FF}8`), 'a8');
+            assert.strictEqual(strip(`a${ESC}(é`), 'aé');
+            assert.strictEqual(strip(`a${ESC}(`), 'a');
+            assert.strictEqual(strip(`a${ESC}( ${CSI}2Jb`), 'ab');
+        });
+
+        it('drops a CSI with a parameter after an intermediate, through its final', () => {
+            assert.strictEqual(strip(`a${CSI}1 1mb`), 'ab');
+            assert.strictEqual(strip(`a${CSI}0 1;2 Db`, CANVAS), 'ab');
+        });
+
+        it('drops a CSI whose parameters run past 128 characters', () => {
+            const long = '1;'.repeat(70) + '1';
+            assert.strictEqual(strip(`a${CSI}${long}mb`), 'ab');
+            assert.strictEqual(strip(`a${CSI}${long}Hb`, CANVAS), 'ab');
+        });
+    });
+
+    describe('SGR allow-list', () => {
+        const kept = ['0', '', '1', '5', '7', '9', '22', '27', '30', '37', '39', '40']
+            .concat(['47', '49', '90', '97', '100', '107', '0;1;31;44', '01;031'])
+            .concat(['38;5;0', '38;5;255', '48;5;17', '38;2;0;128;255', '48;2;1;2;3']);
+        for (const p of kept) {
+            it(`keeps ESC[${p}m as it is`, () => {
+                assert.strictEqual(strip(`${CSI}${p}mx`), `${CSI}${p}mx`);
+            });
+        }
+
+        it('drops the parameters that are not allowed and keeps the rest', () => {
+            assert.strictEqual(strip(`${CSI}1;10;31mx`), `${CSI}1;31mx`);
+            assert.strictEqual(strip(`${CSI}11;5;12mx`), `${CSI}5mx`);
+            assert.strictEqual(strip(`${CSI}53;31;73mx`), `${CSI}31mx`);
+        });
+
+        it('drops a sequence with nothing allowed in it', () => {
+            for (const p of [
+                '10',
+                '11',
+                '12',
+                '10;11;12',
+                '51',
+                '65',
+                '73',
+                '99',
+                '1000',
+            ]) {
+                assert.strictEqual(strip(`a${CSI}${p}mb`), 'ab', p);
+            }
+        });
+
+        it('drops a malformed extended colour and everything after it', () => {
+            assert.strictEqual(strip(`${CSI}1;38;5;300;31mx`), `${CSI}1mx`);
+            assert.strictEqual(strip(`${CSI}1;38;5mx`), `${CSI}1mx`);
+            assert.strictEqual(strip(`${CSI}1;48;2;1;2mx`), `${CSI}1mx`);
+            assert.strictEqual(strip(`${CSI}38;7;1mx`), 'x');
+            assert.strictEqual(strip(`${CSI}38;2;1;2;3;1mx`), `${CSI}38;2;1;2;3;1mx`);
+        });
+    });
+
+    describe('cursor forward', () => {
+        it('becomes spaces', () => {
+            assert.strictEqual(strip(`a${CSI}Cb`), 'a b');
+            assert.strictEqual(strip(`a${CSI}0Cb`), 'a b');
+            assert.strictEqual(strip(`a${CSI}5Cb`), 'a     b');
+        });
+
+        it('is capped at maxCufSpaces (255 by default)', () => {
+            assert.strictEqual(strip(`${CSI}999C`), ' '.repeat(255));
+            assert.strictEqual(strip(`${CSI}99999999999999999999C`), ' '.repeat(255));
+            assert.strictEqual(strip(`${CSI}9C`, { maxCufSpaces: 3 }), '   ');
+            assert.strictEqual(strip(`a${CSI}9Cb`, { maxCufSpaces: 0 }), 'ab');
+        });
+
+        it('with anything but digits is removed', () => {
+            assert.strictEqual(strip(`a${CSI}1;5Cb`), 'ab');
+            assert.strictEqual(strip(`a${CSI}?5Cb`), 'ab');
+        });
+    });
+
+    describe('SyncTERM font selection', () => {
+        const font = `${CSI}0;40 D`;
+
+        it('is removed in sgr mode', () => {
+            assert.strictEqual(strip(`a${font}b`), 'ab');
+        });
+
+        it('is kept in canvas mode, and with fontSelect', () => {
+            assert.strictEqual(strip(`a${font}b`, CANVAS), `a${font}b`);
+            assert.strictEqual(strip(`a${font}b`, { fontSelect: true }), `a${font}b`);
+            assert.strictEqual(
+                strip(`a${font}b`, { mode: 'canvas', fontSelect: false }),
+                'ab'
+            );
+        });
+
+        it('is only the space-D form', () => {
+            assert.strictEqual(strip(`a${CSI}0;40 Eb`, CANVAS), 'ab');
+            assert.strictEqual(strip(`a${CSI}0;40!Db`, CANVAS), 'ab');
+            assert.strictEqual(strip(`a${CSI}0;40  Db`, CANVAS), 'ab');
+        });
+    });
+
+    describe('canvas mode', () => {
+        it('keeps what ANSIEscapeParser replays onto its canvas', () => {
+            const kept = [`${CSI}10;20H`, `${CSI}2J`, `${CSI}K`, `${CSI}5C`, `${CSI}3A`]
+                .concat([
+                    `${CSI}s`,
+                    `${CSI}u`,
+                    `${CSI}?25l`,
+                    `${CSI}=255h`,
+                    `${CSI}0;1;2;3t`,
+                ])
+                .concat([
+                    `${ESC}7`,
+                    `${ESC}8`,
+                    `${ESC}D`,
+                    `${ESC}E`,
+                    `${ESC}H`,
+                    `${ESC}M`,
+                ]);
+            for (const seq of kept) {
+                assert.strictEqual(
+                    strip(`a${seq}b`, CANVAS),
+                    `a${seq}b`,
+                    JSON.stringify(seq)
+                );
+            }
+        });
+
+        it('removes what the parser would leave in the canvas as characters', () => {
+            const removed = [
+                `${CSI}5d`,
+                `${ESC}c`,
+                `${ESC}]0;t${BEL}`,
+                `${ESC}#8`,
+            ].concat([`${CSI}5;10r`, `${CSI}>0c`, `${CSI}1 q`, `${ch(0x9b)}2J`, FF, BEL]);
+            for (const seq of removed) {
+                assert.strictEqual(strip(`a${seq}b`, CANVAS), 'ab', JSON.stringify(seq));
+            }
+        });
+
+        it('stops at SUB, where the parser stops', () => {
+            assert.strictEqual(strip(`art${SUB}SAUCE00`, CANVAS), 'art');
+            assert.strictEqual(strip(`art${CSI}1;3${SUB}SAUCE00`, CANVAS), 'art');
+            assert.strictEqual(strip(`art${ESC}]0;t${SUB}SAUCE00`, CANVAS), 'art');
+        });
+
+        it('keeps exactly the CSI finals the parser acts on', () => {
+            const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
+            for (let code = 0x40; code <= 0x7e; ++code) {
+                const seq = `${CSI}1${ch(code)}`;
+                const parser = new ANSIEscapeParser({ termHeight: 25, termWidth: 80 });
+                let acted = false;
+                parser.on('control', () => (acted = true));
+                parser.parse(`a${seq}b`);
+                const kept = strip(`a${seq}b`, CANVAS) === `a${seq}b`;
+                assert.strictEqual(kept, acted, JSON.stringify(seq));
+            }
+        });
+    });
+
+    describe('singleLine', () => {
+        it('removes CR and LF and turns TAB into a space', () => {
+            assert.strictEqual(strip('a\r\nb\nc\rd\te', { singleLine: true }), 'abcd e');
+        });
+
+        it('cleans the rest as in sgr mode', () => {
+            assert.strictEqual(
+                strip(`Re: hi${CSI}2J${ESC}]0;t${BEL}${FF}${CSI}1mx`, {
+                    singleLine: true,
+                }),
+                `Re: hi${CSI}1mx`
+            );
+        });
+
+        it('takes an unterminated string to the end of the input', () => {
+            assert.strictEqual(strip(`a${ESC}]0;t\r\nb`, { singleLine: true }), 'ab');
+        });
+    });
+
+    describe('hyperlinks', () => {
+        const H = { hyperlinks: true };
+        const url = 'https://example.com/file.zip';
+
+        it('are removed by default, leaving their text', () => {
+            assert.strictEqual(strip(link(url, url)), url);
+        });
+
+        it('keep the form ansi.osc8Hyperlink() writes, text equal to the address', () => {
+            const ansi = require('../core/ansi_term.js');
+            assert.strictEqual(strip(ansi.osc8Hyperlink(url, url), H), link(url, url));
+            assert.strictEqual(
+                strip(`a ${link(url, url)} b`, H),
+                `a ${link(url, url)} b`
+            );
+        });
+
+        it('keep a link whose text is the start of the address', () => {
+            const text = 'https://example.com/';
+            assert.strictEqual(strip(link(url, text), H), link(url, text));
+            assert.strictEqual(
+                strip(link('HTTP://X.ORG/a', 'HTTP://X.ORG'), H),
+                link('HTTP://X.ORG/a', 'HTTP://X.ORG')
+            );
+        });
+
+        it('drop a link whose text is not the address', () => {
+            assert.strictEqual(strip(link(url, 'click here'), H), 'click here');
+            assert.strictEqual(
+                strip(link(url, 'https://example.org'), H),
+                'https://example.org'
+            );
+        });
+
+        it('drop schemes other than http and https', () => {
+            for (const u of [
+                'javascript:alert(1)',
+                'file:///etc/passwd',
+                'ftp://x/y',
+                'ssh://x',
+            ]) {
+                assert.strictEqual(strip(link(u, u), H), u);
+            }
+        });
+
+        it('drop the BEL form, parameters, and unclosed or mismatched links', () => {
+            const belForm = `${ESC}]8;;${url}${BEL}${url}${ESC}]8;;${BEL}`;
+            assert.strictEqual(strip(belForm, H), url);
+            const withId = `${ESC}]8;id=1;${url}${ST}${url}${ESC}]8;;${ST}`;
+            assert.strictEqual(strip(withId, H), url);
+            assert.strictEqual(strip(`${ESC}]8;;${url}${ST}${url}`, H), url);
+            assert.strictEqual(
+                strip(`${ESC}]8;;${url}${ST}${url}${ESC}]8;;x${ST}`, H),
+                url
+            );
+            assert.strictEqual(strip(link(`${url} x`, url), H), url); //  a space in the address
+        });
+
+        it('drop a link with control characters in its text or address', () => {
+            assert.strictEqual(strip(link(url, `https:${CSI}2J`), H), 'https:');
+            assert.strictEqual(strip(link(url, `https:${FF}`), H), 'https:');
+            assert.strictEqual(
+                strip(`${ESC}]8;;https://a${BEL}b${ST}x${ESC}]8;;${ST}`, H),
+                'bx'
+            );
+        });
+
+        it('drop a nested link but keep the outer text', () => {
+            const nested = `${ESC}]8;;${url}${ST}https://${link(url, url)}${ESC}]8;;${ST}`;
+            assertInvariant(strip(nested, H), H, nested);
+        });
+    });
+
+    describe('properties', () => {
+        //  deterministic generator (LCG)
+        function rng(seed) {
+            let x = seed;
+            return () => (x = (x * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+        }
+
+        const ALPHABET = [ESC, ESC, `${ESC}[`, `${ESC}]`, `${ESC}]8;;`, '8;;http://x/']
+            .concat(['[', ']', 'P', 'X', '^', '_', '\\', ';', ':', '<', '=', '>', '?'])
+            .concat([
+                '0',
+                '1',
+                '2',
+                '5',
+                '38',
+                '48',
+                '255',
+                '999',
+                'm',
+                'C',
+                'D',
+                'H',
+                'J',
+            ])
+            .concat([
+                'd',
+                'q',
+                'c',
+                't',
+                '7',
+                '8',
+                'M',
+                'E',
+                ' ',
+                '#',
+                '(',
+                '!',
+                '$',
+                DEL,
+            ])
+            .concat([
+                BEL,
+                CAN,
+                SUB,
+                NUL,
+                BS,
+                VT,
+                FF,
+                '\t',
+                '\r',
+                '\n',
+                ch(0x01),
+                ch(0x0e),
+            ])
+            .concat([
+                ch(0x10),
+                ch(0x1f),
+                ch(0x9b),
+                ch(0x9c),
+                ch(0x9d),
+                ch(0x85),
+                ch(0x90),
+            ])
+            .concat([ch(0x2028), ch(0xd800), ch(0xdc00), 'a', 'é', '█', 'http://x/']);
+
+        const OPTION_SETS = [
+            {},
+            CANVAS,
+            { singleLine: true },
+            { hyperlinks: true },
+            { fontSelect: true },
+            { mode: 'canvas', hyperlinks: true, singleLine: true },
+        ];
+
+        it('meets the output contract and is idempotent on random input', () => {
+            const rand = rng(1248);
+            for (let i = 0; i < 10000; ++i) {
+                let s = '';
+                const len = 1 + Math.floor(rand() * 24);
+                for (let j = 0; j < len; ++j) {
+                    s += ALPHABET[Math.floor(rand() * ALPHABET.length)];
+                }
+                for (const opts of OPTION_SETS) {
+                    const out = strip(s, opts);
+                    assertInvariant(out, opts, s);
+                    assert.strictEqual(
+                        strip(out, opts),
+                        out,
+                        `not idempotent: ${JSON.stringify(s)}`
+                    );
+                }
+            }
+        });
+
+        it('is linear: 1 MB inputs in well under 200 ms each', () => {
+            const MB = 1024 * 1024;
+            const inputs = {
+                'ESC run': ESC.repeat(MB),
+                'ESC [ run': `${ESC}[`.repeat(MB / 2),
+                'unterminated OSC': `${ESC}]0;` + 'x'.repeat(MB),
+                'OSC 8 openers': `${ESC}]8;;http://x/`.repeat(MB / 16),
+                'OSC 8 links': link('http://x/y', 'http://x').repeat(MB / 32),
+                'long SGR': `${CSI}${'1;'.repeat(MB / 2)}m`,
+                'SGR and text': `${CSI}1;31mab`.repeat(MB / 9),
+                'C1 CSI run': ch(0x9b).repeat(MB),
+                'parameters after intermediates': `${CSI} 1`.repeat(MB / 4),
+                'plain text': 'abcdefgh'.repeat(MB / 8),
+                'mixed controls': `ab${FF}${BEL}cd\r\n`.repeat(MB / 8),
+            };
+            for (const [name, input] of Object.entries(inputs)) {
+                for (const opts of [{}, CANVAS, { hyperlinks: true }]) {
+                    const start = process.hrtime.bigint();
+                    strip(input, opts);
+                    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+                    assert.ok(ms < 200, `${name} ${JSON.stringify(opts)}: ${ms} ms`);
+                }
+            }
+        });
+    });
+});

@@ -55,6 +55,7 @@ exports.formatCountAbbr = formatCountAbbr;
 exports.formatCount = formatCount;
 exports.stripAnsiControlCodes = stripAnsiControlCodes;
 exports.stripAllControlCodes = stripAllControlCodes;
+exports.stripTerminalControls = stripTerminalControls;
 exports.isAnsi = isAnsi;
 exports.isAnsiLine = isAnsiLine;
 exports.isFormattedLine = isFormattedLine;
@@ -675,6 +676,403 @@ function stripAllControlCodes(input, options) {
     }
 
     return result;
+}
+
+//
+//  stripTerminalControls(): text that did not come from this board (message
+//  bodies, file descriptions) on its way to a terminal. Removes everything
+//  that would move the cursor, change the screen or make the terminal answer,
+//  and keeps what is text: printable characters, the CP437 glyph positions
+//  below 0x20 (and 0x7F) that art draws with, TAB/CR/LF, and allow-listed SGR
+//  colour sequences.
+//
+//  options:
+//    mode          'sgr' (default): drawn row by row as it is.
+//                  'canvas': input to ansiPrep(). Also keeps the cursor
+//                  sequences ANSIEscapeParser replays onto its canvas (so
+//                  they never reach the terminal), and stops at SUB, where
+//                  the parser stops.
+//    singleLine    (false) CR and LF are removed, a TAB becomes a space.
+//    hyperlinks    (false) keep an OSC 8 hyperlink in the form
+//                  ansi.osc8Hyperlink() writes, when its scheme is http(s)
+//                  and the text shown is the address or the start of it.
+//    maxCufSpaces  (255) sgr mode: cursor forward (ESC [ n C) becomes n
+//                  spaces, at most this many.
+//    fontSelect    keep SyncTERM font selection (ESC [ n ; n SP D). Default:
+//                  on in canvas mode, off in sgr mode.
+//
+//  One forward pass, linear in the input. Nothing of a removed sequence is
+//  left behind. Input with nothing to remove is returned as it is.
+//
+const TC_ESC = 0x1b;
+const TC_SUB = 0x1a;
+const TC_CAN = 0x18;
+const TC_DEL = 0x7f;
+
+//  what GROUND does with each C0 control; 0: removed (NUL, BEL, BS, VT, FF)
+const TC_KEEP = 1;
+const TC_LINE = 2; //  CR, LF
+const TC_TAB = 3;
+const TC_C0_ACTION = new Uint8Array(32);
+[0x01, 0x02, 0x03, 0x04, 0x05, 0x06].forEach(c => (TC_C0_ACTION[c] = TC_KEEP));
+for (let c = 0x0e; c <= 0x19; ++c) {
+    TC_C0_ACTION[c] = TC_KEEP; //  CP437 glyphs (core/cp437.js BBS_GLYPHS)
+}
+[0x1c, 0x1d, 0x1e, 0x1f].forEach(c => (TC_C0_ACTION[c] = TC_KEEP));
+TC_C0_ACTION[0x09] = TC_TAB;
+TC_C0_ACTION[0x0a] = TC_LINE;
+TC_C0_ACTION[0x0d] = TC_LINE;
+
+//  The CSI final bytes ANSIEscapeParser acts on (its ESCAPE_SEQUENCE_RE_SOURCE;
+//  'm' and 'C' are handled on their own). Kept in canvas mode only.
+const TC_CANVAS_CSI_FINALS = new Uint8Array(128);
+for (const ch of 'ABDEFGfHJKLMsSTuUYZt@PXhlnp') {
+    TC_CANVAS_CSI_FINALS[ch.charCodeAt(0)] = 1;
+}
+//  the two character escapes it acts on: ESC 7 8 D E H M
+const TC_CANVAS_ESC_FINALS = new Uint8Array(128);
+for (const ch of '78DEHM') {
+    TC_CANVAS_ESC_FINALS[ch.charCodeAt(0)] = 1;
+}
+
+const TC_MAX_PARAMS = 128;
+const TC_MAX_INTERMEDIATES = 4;
+
+/* eslint-disable no-control-regex */
+const TC_FAST_PATH = /[\x00\x07\x08\x0b\x0c\x1a\x1b\x80-\x9f]/;
+const TC_FAST_PATH_SINGLE_LINE = /[\x00\x07-\x0d\x1a\x1b\x80-\x9f]/;
+//  ansi.osc8Hyperlink(url, text): ESC ] 8 ; ; url ESC \ text ESC ] 8 ; ; ESC \
+const TC_OSC8 = /\x1b\]8;;([\x21-\x7e]+)\x1b\\([^\x00-\x1f\x7f-\x9f]+)\x1b\]8;;\x1b\\/y;
+/* eslint-enable no-control-regex */
+const TC_OSC8_SCHEME = /^https?:\/\//i;
+const TC_SGR_PARAMS = /^[0-9;]*$/;
+const TC_DIGITS = /^[0-9]*$/;
+const TC_DEL_ALL = /\x7f/g;
+const TC_CANVAS_PARAMS = /^[0-9;?=]*$/;
+
+//  -1 for anything that is not a plain number of up to three digits
+function tcSgrValue(p) {
+    if (undefined === p || p.length > 3) {
+        return -1;
+    }
+    return '' === p ? 0 : parseInt(p, 10);
+}
+
+function tcSgrAllowed(v) {
+    return (
+        (v >= 0 && v <= 9) ||
+        (v >= 21 && v <= 49) ||
+        (v >= 90 && v <= 97) ||
+        (v >= 100 && v <= 107)
+    );
+}
+
+function tcByte(p) {
+    const v = tcSgrValue(p);
+    return v >= 0 && v <= 255;
+}
+
+//  SGR parameters with only the allow-listed ones left: the same string when
+//  every one is allowed, null when none is
+function tcFilterSgr(params) {
+    const parts = params.split(';');
+    const kept = [];
+
+    for (let k = 0; k < parts.length; ++k) {
+        const v = tcSgrValue(parts[k]);
+        if (38 === v || 48 === v) {
+            const form = tcSgrValue(parts[k + 1]);
+            if (5 === form && tcByte(parts[k + 2])) {
+                kept.push(parts[k], parts[k + 1], parts[k + 2]);
+                k += 2;
+                continue;
+            }
+            if (
+                2 === form &&
+                tcByte(parts[k + 2]) &&
+                tcByte(parts[k + 3]) &&
+                tcByte(parts[k + 4])
+            ) {
+                kept.push(...parts.slice(k, k + 5));
+                k += 4;
+                continue;
+            }
+            //  terminals disagree on how much of a malformed extended colour
+            //  they read: nothing from here on is kept
+            break;
+        }
+        if (tcSgrAllowed(v)) {
+            kept.push(parts[k]);
+        }
+    }
+
+    if (kept.length === parts.length) {
+        return params;
+    }
+    return kept.length > 0 ? kept.join(';') : null;
+}
+
+function stripTerminalControls(input, options = {}) {
+    if (null === input || undefined === input) {
+        return '';
+    }
+    const s = 'string' === typeof input ? input : String(input);
+
+    const canvas = 'canvas' === options.mode;
+    const singleLine = true === options.singleLine;
+    const hyperlinks = true === options.hyperlinks;
+    const fontSelect =
+        undefined === options.fontSelect ? canvas : true === options.fontSelect;
+    const maxCufSpaces =
+        Number.isInteger(options.maxCufSpaces) && options.maxCufSpaces >= 0
+            ? options.maxCufSpaces
+            : 255;
+
+    if (!(singleLine ? TC_FAST_PATH_SINGLE_LINE : TC_FAST_PATH).test(s)) {
+        return s;
+    }
+
+    const n = s.length;
+    let out = '';
+    let runStart = 0; //  start of the run of plain text not yet copied
+    let i = 0;
+    let stopped = false; //  canvas mode, SUB: nothing after it
+    const sgrCache = new Map();
+
+    //  CAN or SUB inside a sequence: cancels it (and is not shown); in canvas
+    //  mode SUB also ends the input
+    const cancel = c => {
+        if (TC_SUB === c && canvas) {
+            stopped = true;
+        }
+    };
+
+    //  CSI: |j| is the index after the introducer. Returns where GROUND goes
+    //  on. |escIntroduced| false: C1 CSI (0x9B), which is never kept.
+    const csi = (j, escIntroduced) => {
+        const start = j;
+        let paramCount = 0;
+        let intermediateStart = -1; //  index of the first intermediate
+        let intermediateCount = 0;
+        let sawDel = false;
+        let ignore = !escIntroduced;
+
+        for (; j < n; ++j) {
+            const c = s.charCodeAt(j);
+            if (c >= 0x30 && c <= 0x3f) {
+                if (intermediateCount > 0 || ++paramCount > TC_MAX_PARAMS) {
+                    ignore = true; //  a parameter after an intermediate, or too long
+                }
+            } else if (c >= 0x20 && c <= 0x2f) {
+                if (0 === intermediateCount++) {
+                    intermediateStart = j;
+                } else if (intermediateCount > TC_MAX_INTERMEDIATES) {
+                    ignore = true;
+                }
+            } else if (c >= 0x40 && c <= 0x7e) {
+                if (!ignore) {
+                    const paramEnd = intermediateStart < 0 ? j : intermediateStart;
+                    let params = s.slice(start, paramEnd);
+                    let intermediates = s.slice(paramEnd, j);
+                    if (sawDel) {
+                        params = params.replace(TC_DEL_ALL, '');
+                        intermediates = intermediates.replace(TC_DEL_ALL, '');
+                    }
+                    out += csiFinal(params, intermediates, s[j]);
+                }
+                return j + 1;
+            } else if (TC_DEL === c) {
+                sawDel = true; //  ignored inside a sequence, as terminals do
+            } else if (TC_CAN === c || TC_SUB === c) {
+                cancel(c);
+                return j + 1;
+            } else {
+                //  ESC, another C0 control, or a character >= 0x80: the
+                //  sequence is cut short, and that character is looked at
+                //  again on its own
+                return j;
+            }
+        }
+        return n;
+    };
+
+    const csiFinal = (params, intermediates, final) => {
+        if ('' === intermediates) {
+            if ('m' === final && TC_SGR_PARAMS.test(params)) {
+                //  art repeats the same few colour sequences many times
+                let sgr = sgrCache.get(params);
+                if (undefined === sgr) {
+                    const kept = tcFilterSgr(params);
+                    sgr = null === kept ? '' : `\x1b[${kept}m`;
+                    sgrCache.set(params, sgr);
+                }
+                return sgr;
+            }
+            if ('C' === final && TC_DIGITS.test(params)) {
+                if (canvas) {
+                    return `\x1b[${params}C`;
+                }
+                const count =
+                    params.length > 6 ? maxCufSpaces : parseInt(params, 10) || 1;
+                return ' '.repeat(Math.min(count, maxCufSpaces));
+            }
+            const code = final.charCodeAt(0);
+            if (canvas && TC_CANVAS_CSI_FINALS[code] && TC_CANVAS_PARAMS.test(params)) {
+                return `\x1b[${params}${final}`;
+            }
+            return '';
+        }
+        if (fontSelect && ' ' === intermediates && 'D' === final) {
+            if (TC_SGR_PARAMS.test(params)) {
+                return `\x1b[${params} D`;
+            }
+        }
+        return '';
+    };
+
+    //  OSC, DCS, SOS, PM, APC: |j| is the index after the introducer
+    const controlString = j => {
+        for (; j < n; ++j) {
+            const c = s.charCodeAt(j);
+            if (0x07 === c || 0x9c === c) {
+                return j + 1; //  BEL, ST
+            }
+            if (TC_ESC === c) {
+                //  ESC \ is ST; any other ESC ends the string and starts
+                //  a sequence of its own
+                return 0x5c === s.charCodeAt(j + 1) ? j + 2 : j;
+            }
+            if (TC_CAN === c || TC_SUB === c) {
+                cancel(c);
+                return j + 1;
+            }
+            if (0x0a === c || 0x0d === c) {
+                return j; //  unterminated: removed to the end of the line
+            }
+        }
+        return n;
+    };
+
+    //  ESC: |j| is the index of the ESC. Returns where GROUND goes on.
+    const escape = j => {
+        let esc = j;
+        for (++j; j < n; ++j) {
+            const c = s.charCodeAt(j);
+            if (TC_DEL === c) {
+                continue;
+            }
+            if (TC_ESC === c) {
+                esc = j; //  ESC ESC: the first one goes
+                continue;
+            }
+            if (TC_CAN === c || TC_SUB === c) {
+                cancel(c);
+                return j + 1;
+            }
+            if (c < 0x20 || c >= 0x80) {
+                return j; //  the ESC alone goes
+            }
+            if (0x5b === c) {
+                return csi(j + 1, true); //  [
+            }
+            if (0x5d === c) {
+                //  ]
+                if (hyperlinks && esc === j - 1) {
+                    TC_OSC8.lastIndex = esc;
+                    const m = TC_OSC8.exec(s);
+                    if (m && TC_OSC8_SCHEME.test(m[1]) && m[1].startsWith(m[2])) {
+                        out += m[0];
+                        return esc + m[0].length;
+                    }
+                }
+                return controlString(j + 1);
+            }
+            if (0x50 === c || 0x58 === c || 0x5e === c || 0x5f === c) {
+                return controlString(j + 1); //  P X ^ _
+            }
+            if (c <= 0x2f) {
+                return nF(j + 1); //  intermediates
+            }
+            //  0x30-0x7E: a two character escape
+            if (canvas && TC_CANVAS_ESC_FINALS[c]) {
+                out += `\x1b${s[j]}`;
+            }
+            return j + 1;
+        }
+        return n;
+    };
+
+    //  ESC, intermediates, final 0x30-0x7E (charset designation, ESC # 8, ...)
+    const nF = j => {
+        for (; j < n; ++j) {
+            const c = s.charCodeAt(j);
+            if ((c >= 0x20 && c <= 0x2f) || TC_DEL === c) {
+                continue;
+            }
+            if (c >= 0x30 && c <= 0x7e) {
+                return j + 1;
+            }
+            if (TC_CAN === c || TC_SUB === c) {
+                cancel(c);
+                return j + 1;
+            }
+            return j;
+        }
+        return n;
+    };
+
+    while (i < n) {
+        const c = s.charCodeAt(i);
+
+        if ((c >= 0x20 && c <= 0x7f) || c >= 0xa0) {
+            ++i;
+            continue;
+        }
+
+        if (c < 0x20) {
+            const action = TC_C0_ACTION[c];
+            if (TC_KEEP === action) {
+                ++i;
+                continue;
+            }
+            if (!singleLine && (TC_LINE === action || TC_TAB === action)) {
+                ++i;
+                continue;
+            }
+        }
+
+        //  something to act on: copy the text before it
+        if (i > runStart) {
+            out += s.slice(runStart, i);
+        }
+
+        if (TC_ESC === c) {
+            i = escape(i);
+        } else if (0x9b === c) {
+            i = csi(i + 1, false);
+        } else if (0x90 === c || 0x98 === c || 0x9d === c || 0x9e === c || 0x9f === c) {
+            i = controlString(i + 1);
+        } else if (TC_SUB === c) {
+            cancel(c);
+            ++i;
+        } else if (singleLine && 0x09 === c) {
+            out += ' ';
+            ++i;
+        } else {
+            ++i; //  NUL, BEL, BS, VT, FF, other C1; CR and LF in singleLine
+        }
+
+        if (stopped) {
+            return out;
+        }
+        runStart = i;
+    }
+
+    if (runStart < n) {
+        out += runStart > 0 ? s.slice(runStart) : s;
+    }
+
+    return out;
 }
 
 function isAnsiLine(line) {
