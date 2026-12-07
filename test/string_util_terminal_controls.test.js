@@ -58,6 +58,7 @@ function sgrParamsAllowed(params) {
 /* eslint-disable no-control-regex */
 const SGR_RE = /\x1b\[([0-9;]*)m/g;
 const CANVAS_RE = /\x1b\[[0-9;?=]*[ABCDEFGfHJKLMsSTuUYZt@PXhlnp]|\x1b[78DEHM]/g;
+const PABLODRAW_RE = /\x1b\[[01];([0-9]{1,3});([0-9]{1,3});([0-9]{1,3})t/g;
 const FONT_RE = /\x1b\[[0-9;]* D/g;
 const OSC8_RE =
     /\x1b\]8;;(https?:\/\/[\x21-\x7e]+)\x1b\\([^\x00-\x1f\x7f-\x9f]+)\x1b\]8;;\x1b\\/gi;
@@ -82,6 +83,13 @@ function assertInvariant(out, opts = {}, input = '') {
     if (canvas) {
         rest = rest.replace(CANVAS_RE, '');
     }
+    rest = rest.replace(PABLODRAW_RE, (m, r, g, b) => {
+        assert.ok(
+            [r, g, b].every(v => Number(v) <= 255),
+            `24-bit ${JSON.stringify(m)}`
+        );
+        return '';
+    });
     rest = rest.replace(SGR_RE, (m, params) => {
         assert.ok(
             sgrParamsAllowed(params),
@@ -171,7 +179,9 @@ describe('stripTerminalControls()', () => {
 
         it('removes the RIPscrip query ESC[! at the end of the text', () => {
             assert.strictEqual(strip(`a${CSI}!`), 'a');
-            assert.strictEqual(strip(`a${CSI}!\r\nb`), 'a\r\nb');
+            //  a terminal runs the line break and reads 'b' as the final byte
+            assert.strictEqual(strip(`a${CSI}!\r\nb`), 'a\r\n');
+            assert.strictEqual(strip(`a${CSI}!\r\n${CSI}1mb`), `a\r\n${CSI}1mb`);
         });
 
         it('keeps a colour sequence', () => {
@@ -219,9 +229,10 @@ describe('stripTerminalControls()', () => {
     });
 
     describe('malformed sequences', () => {
-        it('drops a CSI cut short by a C0 control, which is then handled', () => {
-            assert.strictEqual(strip(`a${CSI}12\r\nb`), 'a\r\nb');
-            assert.strictEqual(strip(`a${CSI}12${FF}b`), 'ab');
+        it('runs a line break inside a CSI and carries on with the sequence', () => {
+            //  'b' is the final byte: ESC[12b is not kept, the line break is
+            assert.strictEqual(strip(`a${CSI}12\r\nbc`), 'a\r\nc');
+            assert.strictEqual(strip(`a${CSI}12${FF}bc`), 'ac');
         });
 
         it('drops a CSI cut short by ESC, which starts a new sequence', () => {
@@ -330,9 +341,15 @@ describe('stripTerminalControls()', () => {
             assert.strictEqual(strip(`a${CSI}5Cb`), 'a     b');
         });
 
-        it('is capped at maxCufSpaces (255 by default)', () => {
-            assert.strictEqual(strip(`${CSI}999C`), ' '.repeat(255));
-            assert.strictEqual(strip(`${CSI}99999999999999999999C`), ' '.repeat(255));
+        it('is capped at maxCufSpaces (80 by default)', () => {
+            assert.strictEqual(strip(`${CSI}80C`), ' '.repeat(80));
+            assert.strictEqual(strip(`${CSI}81C`), ' '.repeat(80));
+            assert.strictEqual(strip(`${CSI}999C`), ' '.repeat(80));
+            assert.strictEqual(strip(`${CSI}99999999999999999999C`), ' '.repeat(80));
+            assert.strictEqual(
+                strip(`${CSI}300C`, { maxCufSpaces: 255 }),
+                ' '.repeat(255)
+            );
             assert.strictEqual(strip(`${CSI}9C`, { maxCufSpaces: 3 }), '   ');
             assert.strictEqual(strip(`a${CSI}9Cb`, { maxCufSpaces: 0 }), 'ab');
         });
@@ -363,6 +380,158 @@ describe('stripTerminalControls()', () => {
             assert.strictEqual(strip(`a${CSI}0;40 Eb`, CANVAS), 'ab');
             assert.strictEqual(strip(`a${CSI}0;40!Db`, CANVAS), 'ab');
             assert.strictEqual(strip(`a${CSI}0;40  Db`, CANVAS), 'ab');
+        });
+    });
+
+    describe('a CSI split by a line break (#1248 round 2)', () => {
+        const CR = '\r';
+        const LF = '\n';
+
+        it('keeps the colour, after the line break (sgr mode)', () => {
+            assert.strictEqual(strip(`a${CSI}1;31${LF}mred`), `a${LF}${CSI}1;31mred`);
+            assert.strictEqual(
+                strip(`a${CSI}0;1;3${CR}${LF}7mwhite`),
+                `a${CR}${LF}${CSI}0;1;37mwhite`
+            );
+        });
+
+        it('keeps the colour, after the line break (canvas mode)', () => {
+            assert.strictEqual(
+                strip(`a${CSI}1;31${LF}mred`, CANVAS),
+                `a${LF}${CSI}1;31mred`
+            );
+            assert.strictEqual(
+                strip(`a${CSI}0;1;3${CR}${LF}7mwhite`, CANVAS),
+                `a${CR}${LF}${CSI}0;1;37mwhite`
+            );
+            //  a parser-replayed sequence too
+            assert.strictEqual(strip(`a${CSI}1${LF}0Cb`, CANVAS), `a${LF}${CSI}10Cb`);
+        });
+
+        it('takes several breaks inside one sequence', () => {
+            assert.strictEqual(
+                strip(`a${CSI}1${CR}${LF};3${LF}1${CR}mred`),
+                `a${CR}${LF}${LF}${CR}${CSI}1;31mred`
+            );
+            assert.strictEqual(
+                strip(`a${CSI}${LF}${LF}${LF}mx`, CANVAS),
+                `a${LF}${LF}${LF}${CSI}mx`
+            );
+        });
+
+        it('keeps the break of a sequence that is dropped, and nothing else of it', () => {
+            assert.strictEqual(strip(`a${CSI}2${CR}${LF}Jb`), `a${CR}${LF}b`);
+            assert.strictEqual(strip(`a${CSI}8;1${LF};1tb`), `a${LF}b`);
+            assert.strictEqual(strip(`a${CSI}5${LF}db`, CANVAS), `a${LF}b`);
+            assert.strictEqual(strip(`a${CSI}?10${LF}49hb`), `a${LF}b`);
+        });
+
+        it('keeps the break when the sequence is cut short or never ends', () => {
+            assert.strictEqual(strip(`a${CSI}1;3${LF}${CSI}32mb`), `a${LF}${CSI}32mb`);
+            assert.strictEqual(strip(`a${CSI}1;3${LF}éb`), `a${LF}éb`);
+            assert.strictEqual(strip(`a${CSI}1;3${LF}`), `a${LF}`);
+            assert.strictEqual(strip(`a${CSI}1;3${LF}${CAN}b`), `a${LF}b`);
+        });
+
+        it('drops the other C0 controls inside a sequence and carries on', () => {
+            assert.strictEqual(
+                strip(`a${CSI}1${BEL};3${BS}1${FF}mred`),
+                `a${CSI}1;31mred`
+            );
+            assert.strictEqual(strip(`a${CSI}1${ch(0x10)}mx`), `a${CSI}1mx`);
+            assert.strictEqual(strip(`a${CSI}1${NUL}${VT}mx`, CANVAS), `a${CSI}1mx`);
+        });
+
+        it('writes a TAB inside a sequence before it, as a space in singleLine', () => {
+            assert.strictEqual(strip(`a${CSI}1\tmx`), `a\t${CSI}1mx`);
+            assert.strictEqual(
+                strip(`a${CSI}1\tmx`, { singleLine: true }),
+                `a ${CSI}1mx`
+            );
+        });
+
+        it('in singleLine mode removes the break and keeps the colour', () => {
+            assert.strictEqual(
+                strip(`a${CSI}1;31${CR}${LF}mred`, { singleLine: true }),
+                `a${CSI}1;31mred`
+            );
+        });
+
+        it('renders the colour of the Xibalba census shapes through ansiPrep', done => {
+            const ansiPrep = require('../core/ansi_prep.js');
+            //  as ark_b0tz posts have them: an SGR wrapped at the line break
+            const input = `${CSI}0;1;33mtop${CSI}1;3${LF}4mblue`;
+            ansiPrep(
+                input,
+                {
+                    termWidth: 80,
+                    termHeight: 25,
+                    cols: 40,
+                    rows: 'auto',
+                    forceLineTerm: true,
+                },
+                (err, out) => {
+                    assert.ifError(err);
+                    const second = out.split('\r\n')[1];
+                    assert.ok(second.includes('blue'), JSON.stringify(out));
+                    assert.ok(/\x1b\[[0-9;]*34m/.test(second), JSON.stringify(second)); // eslint-disable-line no-control-regex
+                    assert.ok(
+                        second.replace(SGR_RE, '').startsWith('blue'),
+                        'no stray parameter text'
+                    );
+                    return done();
+                }
+            );
+        });
+    });
+
+    describe('PabloDraw 24-bit colour (ESC [ 0|1 ; r ; g ; b t)', () => {
+        it('is kept when well formed', () => {
+            for (const p of ['0;0;0;0', '1;255;255;255', '1;10;128;3', '0;01;002;255']) {
+                assert.strictEqual(strip(`a${CSI}${p}tb`), `a${CSI}${p}tb`, p);
+            }
+        });
+
+        it('is dropped when malformed', () => {
+            for (const p of [
+                '2;1;2;3',
+                '1;256;0;0',
+                '1;0;0',
+                '1;0;0;0;0',
+                '1;;0;0',
+                '1;1000;0;0',
+                '?1;1;1;1',
+            ]) {
+                assert.strictEqual(strip(`a${CSI}${p}tb`), 'ab', p);
+            }
+            assert.strictEqual(strip(`a${CSI}1;1;1 1tb`), 'ab');
+        });
+
+        it('does not keep window operations', () => {
+            for (const p of ['8;1;1', '8;25;80', '14', '18', '21', '22;0', '9;1', '']) {
+                assert.strictEqual(strip(`a${CSI}${p}tb`), 'ab', p);
+            }
+        });
+
+        it('in canvas mode is passed to the parser, and ansiPrep lets nothing through', done => {
+            assert.strictEqual(strip(`a${CSI}1;1;2;3tb`, CANVAS), `a${CSI}1;1;2;3tb`);
+            const ansiPrep = require('../core/ansi_prep.js');
+            ansiPrep(
+                `${CSI}1;31mred${CSI}1;10;20;30tx${CSI}8;1;1ty`,
+                {
+                    termWidth: 80,
+                    termHeight: 25,
+                    cols: 40,
+                    rows: 'auto',
+                    forceLineTerm: true,
+                },
+                (err, out) => {
+                    assert.ifError(err);
+                    assertInvariant(out, { fontSelect: true }, 'ansiPrep');
+                    assert.strictEqual(out.replace(SGR_RE, '').trimEnd(), 'redxy');
+                    return done();
+                }
+            );
         });
     });
 
@@ -623,6 +792,10 @@ describe('stripTerminalControls()', () => {
                 'SGR and text': `${CSI}1;31mab`.repeat(MB / 9),
                 'C1 CSI run': ch(0x9b).repeat(MB),
                 'parameters after intermediates': `${CSI} 1`.repeat(MB / 4),
+                'line breaks inside one CSI': `${CSI}1` + '\r\n'.repeat(MB / 2) + 'm',
+                'CSI split by line breaks': `${CSI}1;3\n1m`.repeat(MB / 8),
+                'parameters and line breaks alternating':
+                    `${CSI}` + '\n1'.repeat(MB / 2) + 'm',
                 'plain text': 'abcdefgh'.repeat(MB / 8),
                 'mixed controls': `ab${FF}${BEL}cd\r\n`.repeat(MB / 8),
             };

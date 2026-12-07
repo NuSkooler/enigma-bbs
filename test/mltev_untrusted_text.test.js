@@ -102,6 +102,15 @@ describe('MultiLineEditTextView: text from elsewhere (#1248)', () => {
         assert.ok(view.getData().includes('x   y'));
     });
 
+    it('setText() keeps a colour split by a line break, as a terminal does', () => {
+        const { view, client } = makeView();
+        view.setText(`${CSI}0;1;33mtop${CSI}1;3\n4mblue`, { scrollMode: 'top' });
+        const out = drawn(view, client);
+        assertOnlyTextAndColour(out);
+        assert.ok(out.includes(`${CSI}1;34mblue`), JSON.stringify(out));
+        assert.equal(view.getData(), `${CSI}0;1;33mtop\r\n${CSI}1;34mblue`);
+    });
+
     it('addText() cleans the same way', () => {
         const { view, client } = makeView();
         view.addText(`one${CSI}M${FF}${BEL}`);

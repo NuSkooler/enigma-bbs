@@ -703,8 +703,9 @@ function stripAllControlCodes(input, options) {
 //    hyperlinks    (false) keep an OSC 8 hyperlink in the form
 //                  ansi.osc8Hyperlink() writes, when its scheme is http(s)
 //                  and the text shown is the address or the start of it.
-//    maxCufSpaces  (255) sgr mode: cursor forward (ESC [ n C) becomes n
-//                  spaces, at most this many.
+//    maxCufSpaces  (80) sgr mode: cursor forward (ESC [ n C) becomes n
+//                  spaces, at most this many (a terminal stops the cursor
+//                  at its right margin).
 //    fontSelect    keep SyncTERM font selection (ESC [ n ; n SP D). Default:
 //                  on in canvas mode, off in sgr mode.
 //
@@ -754,7 +755,6 @@ const TC_OSC8 = /\x1b\]8;;([\x21-\x7e]+)\x1b\\([^\x00-\x1f\x7f-\x9f]+)\x1b\]8;;\
 const TC_OSC8_SCHEME = /^https?:\/\//i;
 const TC_SGR_PARAMS = /^[0-9;]*$/;
 const TC_DIGITS = /^[0-9]*$/;
-const TC_DEL_ALL = /\x7f/g;
 const TC_CANVAS_PARAMS = /^[0-9;?=]*$/;
 
 //  -1 for anything that is not a plain number of up to three digits
@@ -777,6 +777,15 @@ function tcSgrAllowed(v) {
 function tcByte(p) {
     const v = tcSgrValue(p);
     return v >= 0 && v <= 255;
+}
+
+//  PabloDraw's 24-bit colour, ESC [ 0|1 ; r ; g ; b t (0 background, 1
+//  foreground). Any other CSI ending in 't' (window operations) is not this.
+const TC_PABLODRAW_COLOUR = /^[01];([0-9]{1,3});([0-9]{1,3});([0-9]{1,3})$/;
+
+function tcPabloDrawColour(params) {
+    const m = TC_PABLODRAW_COLOUR.exec(params);
+    return null !== m && m[1] <= 255 && m[2] <= 255 && m[3] <= 255;
 }
 
 //  SGR parameters with only the allow-listed ones left: the same string when
@@ -833,7 +842,7 @@ function stripTerminalControls(input, options = {}) {
     const maxCufSpaces =
         Number.isInteger(options.maxCufSpaces) && options.maxCufSpaces >= 0
             ? options.maxCufSpaces
-            : 255;
+            : 80;
 
     if (!(singleLine ? TC_FAST_PATH_SINGLE_LINE : TC_FAST_PATH).test(s)) {
         return s;
@@ -856,50 +865,111 @@ function stripTerminalControls(input, options = {}) {
 
     //  CSI: |j| is the index after the introducer. Returns where GROUND goes
     //  on. |escIntroduced| false: C1 CSI (0x9B), which is never kept.
+    //
+    //  A C0 control inside the sequence is executed by a terminal, which
+    //  then carries on with the sequence (a colour split by a line break,
+    //  as an FTN message wrapped mid-sequence has it, still applies). So
+    //  here: CR and LF (and TAB) are written out first, as GROUND writes
+    //  them, the other C0 controls are dropped, and the sequence goes on.
+    //  The sequence follows the line break whole, so in canvas mode the
+    //  parser sees a proper one.
     const csi = (j, escIntroduced) => {
         const start = j;
         let paramCount = 0;
         let intermediateStart = -1; //  index of the first intermediate
         let intermediateCount = 0;
-        let sawDel = false;
+        //  Once a DEL or C0 has been met between its bytes, the parameters
+        //  and intermediates are collected as they come (both are capped)
+        //  rather than sliced out at the end
+        let params = null;
+        let intermediates = null;
+        //  CR, LF, TAB met inside the sequence: runs of them as they stand
+        //  in the input [runFrom, runTo), and the pieces before that
+        let runFrom = -1;
+        let runTo = -1;
+        let pieces = null;
         let ignore = !escIntroduced;
+
+        const execute = (j, text) => {
+            if (undefined === text && runTo === j) {
+                runTo = j + 1; //  extends the run
+                return;
+            }
+            if (runFrom >= 0) {
+                (pieces || (pieces = [])).push(s.slice(runFrom, runTo));
+            }
+            if (undefined === text) {
+                runFrom = j;
+                runTo = j + 1;
+            } else {
+                runFrom = runTo = -1;
+                (pieces || (pieces = [])).push(text);
+            }
+        };
+        const executed = () => {
+            const run = runFrom >= 0 ? s.slice(runFrom, runTo) : '';
+            return null === pieces ? run : pieces.join('') + run;
+        };
+
+        const collectFrom = j => {
+            if (null === params) {
+                const paramEnd = intermediateStart < 0 ? j : intermediateStart;
+                params = s.slice(start, paramEnd);
+                intermediates = s.slice(paramEnd, j);
+            }
+        };
 
         for (; j < n; ++j) {
             const c = s.charCodeAt(j);
             if (c >= 0x30 && c <= 0x3f) {
                 if (intermediateCount > 0 || ++paramCount > TC_MAX_PARAMS) {
                     ignore = true; //  a parameter after an intermediate, or too long
+                } else if (null !== params) {
+                    params += s[j];
                 }
             } else if (c >= 0x20 && c <= 0x2f) {
                 if (0 === intermediateCount++) {
                     intermediateStart = j;
-                } else if (intermediateCount > TC_MAX_INTERMEDIATES) {
+                }
+                if (intermediateCount > TC_MAX_INTERMEDIATES) {
                     ignore = true;
+                } else if (null !== intermediates) {
+                    intermediates += s[j];
                 }
             } else if (c >= 0x40 && c <= 0x7e) {
                 if (!ignore) {
-                    const paramEnd = intermediateStart < 0 ? j : intermediateStart;
-                    let params = s.slice(start, paramEnd);
-                    let intermediates = s.slice(paramEnd, j);
-                    if (sawDel) {
-                        params = params.replace(TC_DEL_ALL, '');
-                        intermediates = intermediates.replace(TC_DEL_ALL, '');
-                    }
-                    out += csiFinal(params, intermediates, s[j]);
+                    collectFrom(j);
+                    out += executed() + csiFinal(params, intermediates, s[j]);
+                } else {
+                    out += executed();
                 }
                 return j + 1;
             } else if (TC_DEL === c) {
-                sawDel = true; //  ignored inside a sequence, as terminals do
+                collectFrom(j); //  ignored inside a sequence, as terminals do
             } else if (TC_CAN === c || TC_SUB === c) {
+                out += executed();
                 cancel(c);
                 return j + 1;
+            } else if (c < 0x20 && TC_ESC !== c) {
+                collectFrom(j);
+                const action = TC_C0_ACTION[c];
+                if (TC_LINE === action) {
+                    if (!singleLine) {
+                        execute(j);
+                    }
+                } else if (TC_TAB === action) {
+                    execute(j, singleLine ? ' ' : undefined);
+                }
+                //  anything else (BEL, BS, FF, the glyph positions, ...) is
+                //  not drawn mid-sequence: dropped
             } else {
-                //  ESC, another C0 control, or a character >= 0x80: the
-                //  sequence is cut short, and that character is looked at
-                //  again on its own
+                //  ESC, or a character >= 0x80: the sequence is cut short, and
+                //  that character is looked at again on its own
+                out += executed();
                 return j;
             }
         }
+        out += executed();
         return n;
     };
 
@@ -922,6 +992,9 @@ function stripTerminalControls(input, options = {}) {
                 const count =
                     params.length > 6 ? maxCufSpaces : parseInt(params, 10) || 1;
                 return ' '.repeat(Math.min(count, maxCufSpaces));
+            }
+            if ('t' === final && !canvas && tcPabloDrawColour(params)) {
+                return `\x1b[${params}t`;
             }
             const code = final.charCodeAt(0);
             if (canvas && TC_CANVAS_CSI_FINALS[code] && TC_CANVAS_PARAMS.test(params)) {
