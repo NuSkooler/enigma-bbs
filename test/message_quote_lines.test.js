@@ -421,4 +421,41 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
             assert.deepEqual(quote('Line one\rline two\n'), [' BA> Line one\rline two']);
         });
     });
+
+    describe('trailer line ends and edges', () => {
+        const SUB = String.fromCharCode(0x1a);
+        const tagline = ' ' + String.fromCharCode(0xfe) + ' Synchronet';
+
+        it('finds a bare tear line and tagline in CR LF text for the reader', () => {
+            assert.equal(Message.getTearLinePosition(`body\r\n---\r\n${tagline}\r\n`), 6);
+            assert.equal(Message.getTearLinePosition(`body\n---\n${tagline}\n`), 5);
+        });
+
+        it('finds the tear line for the reader with a DOS end of file after it', () => {
+            assert.equal(
+                Message.getTearLinePosition(`a\r\n--- x\r\n * Origin: F\r\n${SUB}`),
+                3
+            );
+        });
+
+        it('quotes a trailer with lone CR line ends, each line on its own', () => {
+            assert.deepEqual(quote('a b\r--- x\r * Origin: Foo\r'), [
+                ' BA> a b',
+                ' BA> --- x',
+                ' BA>  * Origin: Foo',
+            ]);
+        });
+
+        it('adds no blank line after the origin or for a DOS end of file', () => {
+            const expected = [' BA> a', ' BA> --- x', ' BA>  * Origin: F'];
+            assert.deepEqual(quote('a\n--- x\n * Origin: F\n\nSEEN-BY: 1/2'), expected);
+            assert.deepEqual(quote(`a\r\n--- x\r\n * Origin: F\r\n${SUB}`), expected);
+        });
+
+        it('leaves the trailer out when quoting with no prefix', () => {
+            const body = 'a\n--- x\n * Origin: F\n';
+            assert.deepEqual(quote(body, { includePrefix: false }), ['a']);
+            assert.deepEqual(quote(body, { quotePrefix: '' }), ['a']);
+        });
+    });
 });

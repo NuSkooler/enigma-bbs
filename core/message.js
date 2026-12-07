@@ -61,6 +61,11 @@ const TearLineRe = /^---(?:[ \t].*)?$/;
 const BareTearLineRe = /^---[ \t]*$/;
 const OriginLineRe = /^ {1,2}\* Origin: /;
 
+//  blank, or only the DOS end of file (SUB, ^Z) some software leaves at the end
+function isBlankTrailerLine(line) {
+    return 0 === line.replace(/\x1a/g, '').trim().length; //  eslint-disable-line no-control-regex
+}
+
 //
 //  The trailer at the end of a message: its tear line and origin line.
 //
@@ -75,17 +80,27 @@ const OriginLineRe = /^ {1,2}\* Origin: /;
 //  with no tear line, else -1.
 //
 function findTrailer(input) {
-    const lines = Array.from(input.matchAll(/^.*$/gm));
+    //  [ { text, index } ], split at CR LF, CR or LF
+    const lines = [];
+    const lineTermRe = /\r\n|\r|\n/g;
+    let start = 0;
+    let m;
+    while ((m = lineTermRe.exec(input)) !== null) {
+        lines.push({ text: input.slice(start, m.index), index: start });
+        start = lineTermRe.lastIndex;
+    }
+    lines.push({ text: input.slice(start), index: start });
+
     const plain = line => stripAnsiControlCodes(line, { all: true });
     const isTrailerLine = line =>
         line.startsWith('\x01') || //  kludge
-        0 === plain(line).trim().length ||
+        isBlankTrailerLine(plain(line)) ||
         plain(line).startsWith('SEEN-BY:');
 
     let i = lines.length - 1;
     let originPos = -1;
     while (i >= 0) {
-        const line = lines[i][0];
+        const line = lines[i].text;
         if (OriginLineRe.test(plain(line))) {
             originPos = lines[i].index;
         } else if (!isTrailerLine(line)) {
@@ -95,12 +110,12 @@ function findTrailer(input) {
     }
 
     let tearLinePos = -1;
-    if (i >= 0 && TearLineRe.test(lines[i][0])) {
+    if (i >= 0 && TearLineRe.test(lines[i].text)) {
         tearLinePos = lines[i].index;
     } else if (
         i >= 1 &&
-        /^\s\S/.test(plain(lines[i][0])) &&
-        BareTearLineRe.test(lines[i - 1][0])
+        /^\s\S/.test(plain(lines[i].text)) &&
+        BareTearLineRe.test(lines[i - 1].text)
     ) {
         tearLinePos = lines[i - 1].index; //  bare tear line and a tagline
     }
@@ -1367,9 +1382,9 @@ module.exports = class Message {
             //  text, each line on its own (see the end of this block).
             const trailerPos = findTrailer(input).trailerPos;
             const trailerLines =
-                trailerPos > -1 ? input.slice(trailerPos).split('\n') : [];
+                trailerPos > -1 ? input.slice(trailerPos).split(/\r\n|\r|\n/) : [];
             if (trailerPos > -1) {
-                input = input.slice(0, trailerPos).replace(/\n$/, '');
+                input = input.slice(0, trailerPos).replace(/(?:\r\n|\r|\n)$/, '');
             }
 
             const lines = input.split('\n');
@@ -1503,12 +1518,29 @@ module.exports = class Message {
             //  Each trailer line on its own, wrapped (never cut) if too long.
             //  SEEN-BY and kludge lines stay out; the importers keep them out
             //  of the body, so this is only in case one gets there.
-            trailerLines.forEach(rawLine => {
-                const line = rawLine.trimEnd();
-                if (line.startsWith('\x01') || line.startsWith('SEEN-BY:')) {
-                    return;
-                }
-                if (isBlank(line)) {
+            //
+            //  With no quote prefix at all, the trailer is left out: quoted bare,
+            //  its tear line and origin would start lines of the reply, and an
+            //  FTN tosser would take them for the reply's own (and end the
+            //  message at the origin).
+            //
+            const trailer =
+                quotePrefix.length > 0
+                    ? trailerLines
+                          .map(line => line.trimEnd())
+                          .filter(
+                              line =>
+                                  !line.startsWith('\x01') && !line.startsWith('SEEN-BY:')
+                          )
+                    : [];
+            while (
+                trailer.length > 0 &&
+                isBlankTrailerLine(trailer[trailer.length - 1])
+            ) {
+                trailer.pop();
+            }
+            trailer.forEach(line => {
+                if (isBlankTrailerLine(line)) {
                     return quoted.push(quotePrefix);
                 }
                 quoted.push(...getWrapped(line));
