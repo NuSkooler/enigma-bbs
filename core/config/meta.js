@@ -612,6 +612,29 @@ module.exports = {
         type: 'boolean',
         description: 'Listen for inbound BinkP sessions.',
     },
+    //  The optional TLS (binkps) listener. config_default.js only has it as a
+    //  comment, so every key the listener reads (core/scanner_tossers/binkp.js,
+    //  LISTENER_BOUND_KEYS) is declared here. The port is 0-able like
+    //  inbound.port and defaults to 24555 in code.
+    //  closed: these are every key it reads, so a typo is reported
+    'scannerTossers.ftn_bso.binkp.inbound.tls': { type: 'object', closedKeys: true },
+    'scannerTossers.ftn_bso.binkp.inbound.tls.enabled': {
+        type: 'boolean',
+        description: 'Also listen for BinkP sessions over TLS (binkps).',
+    },
+    'scannerTossers.ftn_bso.binkp.inbound.tls.port': Object.assign({}, PORT, {
+        min: 0,
+        description:
+            'Inbound BinkP TLS port; 24555 if unset. 0 listens on any free port (for testing).',
+    }),
+    'scannerTossers.ftn_bso.binkp.inbound.tls.certFile': {
+        type: 'string',
+        description: 'Path to the PEM certificate for the TLS listener.',
+    },
+    'scannerTossers.ftn_bso.binkp.inbound.tls.keyFile': {
+        type: 'string',
+        description: 'Path to the PEM private key for the TLS listener.',
+    },
     //  null and '' both turn the pull cycle off: _startPullSchedule() in
     //  core/scanner_tossers/binkp.js starts nothing for a falsy schedule, and
     //  the BinkP docs document setting it to null

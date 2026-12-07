@@ -187,6 +187,45 @@ describe('config validation: false positives', () => {
         );
     });
 
+    describe('BinkP inbound.tls (#1202)', () => {
+        const tls = t => ({
+            scannerTossers: { ftn_bso: { binkp: { inbound: { tls: t } } } },
+        });
+        const where = i => `${i.path}:${i.code}`;
+        const P = 'scannerTossers.ftn_bso.binkp.inbound.tls';
+
+        it('accepts every key the TLS listener reads', () => {
+            for (const port of [24555, 0]) {
+                const issues = validate(
+                    tls({
+                        enabled: true,
+                        port,
+                        certFile: '/etc/binkp.crt',
+                        keyFile: '/etc/binkp.key',
+                    })
+                );
+                assert.deepEqual(issues, [], `port ${port}`);
+            }
+        });
+
+        it('still reports a misspelled TLS key', () => {
+            const issues = validate(tls({ enabled: true, certfile: '/etc/binkp.crt' }));
+            assert.deepEqual(issues.map(where), [
+                `${P}.certfile:${IssueCodes.UnknownKey}`,
+            ]);
+            assert.equal(issues[0].suggestion, 'certFile');
+        });
+
+        it('checks the type and range of the TLS values', () => {
+            const issues = validate(tls({ enabled: 'yes', port: 70000, keyFile: 5 }));
+            assert.deepEqual(issues.map(i => i.path).sort(), [
+                `${P}.enabled`,
+                `${P}.keyFile`,
+                `${P}.port`,
+            ]);
+        });
+    });
+
     it('leaves an underscore-prefixed block alone', () => {
         //  "_snips" is a long standing convention for fragments that
         //  @reference: points at -- scratch space, not configuration
