@@ -896,6 +896,8 @@ describe('stripTerminalControls()', () => {
             );
             assert.strictEqual(clampCursorForward('plain', 2), 'plain');
             assert.strictEqual(clampCursorForward(`a${CSI}5C`, undefined), `a${CSI}5C`);
+            //  a row that starts past the edge: no move
+            assert.strictEqual(clampCursorForward(`a${CSI}5Cb`, -3), 'ab');
         });
     });
 

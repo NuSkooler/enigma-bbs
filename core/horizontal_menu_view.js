@@ -104,8 +104,13 @@ class HorizontalMenuView extends MenuView {
             sgr = index === this.focusedItemIndex ? this.getFocusSGR() : this.getSGR();
         }
 
-        //  a cursor forward stays inside the view
-        text = this.keepInRow(text, this.dimens.width - (item.col - this.position.col));
+        //  a cursor forward stays inside the view (an item laid out past
+        //  its right edge gets none); with no width, inside the terminal
+        const viewWidth = Number.isFinite(this.dimens.width)
+            ? this.dimens.width
+            : this.client.term.termWidth - this.position.col + 1;
+        const room = viewWidth - (item.col - this.position.col);
+        text = this.keepInRow(text, room);
 
         const textWidth = strUtil.renderStringLength(text, ANSI_ONLY);
         //  with focusItemFrames, every item fills its slot, so it covers the
@@ -116,17 +121,12 @@ class HorizontalMenuView extends MenuView {
                 : textWidth) +
             this.getSpacer().length * 2;
 
-        this.client.term.write(
-            `${goto(this.position.row, item.col)}${sgr}${strUtil.pad(
-                text,
-                drawWidth,
-                this.fillChar,
-                'center',
-                '',
-                '',
-                textWidth
-            )}`
+        //  and again once padded: the padding before the text moves it on
+        const padded = this.keepInRow(
+            strUtil.pad(text, drawWidth, this.fillChar, 'center', '', '', textWidth),
+            room
         );
+        this.client.term.write(`${goto(this.position.row, item.col)}${sgr}${padded}`);
     }
 
     //

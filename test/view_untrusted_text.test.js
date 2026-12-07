@@ -282,6 +282,18 @@ describe('Views: text from elsewhere (#1248)', function () {
             assert.ok(drawn(client).includes('ab  cd ef'), drawn(client));
         });
 
+        it('HorizontalMenuView: an item laid out past the right edge gets no move', function () {
+            const { client, view } = makeMenu(HorizontalMenuView, {
+                position: { row: 2, col: 30 },
+                dimens: { width: 8, height: 1 },
+            });
+            view.setItems(['abcdefghij', 'x|CF20y']);
+            client.writes.length = 0;
+            view.redraw();
+            const all = client.writes.join('');
+            assert.ok(!/\x1b\[\d+C/.test(all), JSON.stringify(all));
+        });
+
         it('VerticalMenuView: cursor up goes, cursor forward stays a move', function () {
             const { client, view } = makeMenu(VerticalMenuView);
             view.setItems(['|CU03up', 'a|CF03b']);
@@ -292,27 +304,52 @@ describe('Views: text from elsewhere (#1248)', function () {
             assert.ok(all.includes(`a${CSI}3Cb`), all);
         });
 
+        //  the furthest column a cursor forward in |out| takes the cursor to
+        //  (1-based; just past a view's last column is its edge)
+        function furthestMove(out) {
+            const re =
+                /\x1b\[(\d+);(\d+)H|\x1b\[(\d*)C|\x1b\[[0-9;?]*[A-Za-z]|([^\x1b])/g;
+            let col = 1;
+            let furthest = 0;
+            let m;
+            while ((m = re.exec(out))) {
+                if (undefined !== m[2]) {
+                    col = +m[2];
+                } else if (undefined !== m[3]) {
+                    col += '' === m[3] ? 1 : +m[3];
+                    furthest = Math.max(furthest, col);
+                } else if (undefined !== m[4]) {
+                    col += 1;
+                }
+            }
+            return furthest;
+        }
+
         for (const Cls of [
             VerticalMenuView,
             HorizontalMenuView,
             SpinnerMenuView,
             FullMenuView,
         ]) {
-            it(`${Cls.name}: a cursor forward stops at the view's right edge`, function () {
-                const { client, view } = makeMenu(Cls, {
-                    dimens: { width: 12, height: 2 },
+            for (const col of [1, 30]) {
+                it(`${Cls.name} at column ${col}: a cursor forward stops at the view's right edge`, function () {
+                    const { client, view } = makeMenu(Cls, {
+                        position: { row: 2, col },
+                        dimens: { width: 12, height: 2 },
+                    });
+                    view.setItems(['ab|CF99cd', 'x|CF05y']);
+                    view.setFocus(true);
+                    client.writes.length = 0;
+                    view.redraw();
+                    const all = client.writes.join('');
+                    const furthest = furthestMove(all);
+                    assert.ok(furthest > 0, JSON.stringify(all));
+                    assert.ok(
+                        furthest <= col + 12,
+                        `${furthest}: ${JSON.stringify(all)}`
+                    );
                 });
-                view.setItems(['ab|CF99cd', 'x']);
-                view.setFocus(true);
-                client.writes.length = 0;
-                view.redraw();
-                const all = client.writes.join('');
-                const moves = [...all.matchAll(/\x1b\[(\d+)C/g)].map(m => +m[1]);
-                assert.ok(moves.length > 0, JSON.stringify(all));
-                moves.forEach(n =>
-                    assert.ok(n <= 10, `${Cls.name}: ${JSON.stringify(all)}`)
-                );
-            });
+            }
         }
 
         it('a focus item frame renders only text and colour', function () {

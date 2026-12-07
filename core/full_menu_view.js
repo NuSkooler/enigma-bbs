@@ -306,14 +306,10 @@ class FullMenuView extends MenuView {
             text = `${text}${this.getSGR()}`;
         }
 
-        text = `${sgr}${strUtil.pad(
-            text,
-            padLength,
-            this.fillChar,
-            this.justify,
-            '',
-            '',
-            textWidth
+        //  padded (justified) text is kept inside the view too
+        text = `${sgr}${this.keepInRow(
+            strUtil.pad(text, padLength, this.fillChar, this.justify, '', '', textWidth),
+            Math.max(0, room)
         )}${this.getSGR()}`;
         this.client.term.write(`${ansi.goto(item.row, item.col)}${text}`);
         this.setRenderCacheItem(index, text, item.focused);

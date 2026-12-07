@@ -1357,10 +1357,10 @@ function clampCursorForward(str, width) {
     ) {
         return str;
     }
-    if (!(width >= 0)) {
+    if ('number' !== typeof width || Number.isNaN(width)) {
         return str; //  no width known: nothing to keep it inside
     }
-    const limit = width;
+    const limit = Math.max(0, width); //  past the edge already: no move at all
     let out = '';
     let last = 0;
     let col = 0;
