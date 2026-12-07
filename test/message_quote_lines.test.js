@@ -417,8 +417,26 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
             assert.deepEqual(quote(' AB> a\tb\n'), [' BA> AB> a\tb']);
         });
 
-        it('keeps a lone CR inside its line, as before', () => {
-            assert.deepEqual(quote('Line one\rline two\n'), [' BA> Line one\rline two']);
+        it('takes a lone CR as a line end', () => {
+            //  reflowed like the same lines ended with LF
+            assert.deepEqual(quote('Line one\rline two\n'), [' BA> Line one line two']);
+        });
+
+        it('quotes lone CR text as it does LF text, every word kept', () => {
+            const lf =
+                'alpha\nbeta gamma\ndelta\n\nMy list:\n- one\n- two\n AB> quoted\n';
+            const cr = lf.replace(/\n/g, '\r');
+            const lines = quote(cr);
+            assert.deepEqual(lines, quote(lf));
+            assert.deepEqual(lines, [
+                ' BA> alpha beta gamma delta',
+                ' BA> ',
+                ' BA> My list:',
+                ' BA> - one',
+                ' BA> - two',
+                ' BA> AB> quoted',
+            ]);
+            assert.ok(lines.every(l => !l.includes('\r')));
         });
     });
 

@@ -1387,7 +1387,8 @@ module.exports = class Message {
                 input = input.slice(0, trailerPos).replace(/(?:\r\n|\r|\n)$/, '');
             }
 
-            const lines = input.split('\n');
+            //  a lone CR ends a line too, as it does on a terminal
+            const lines = input.split(/\r\n|\r|\n/);
 
             //  leading blank lines quote as nothing
             while (lines.length > 0 && isBlank(lines[0])) {
