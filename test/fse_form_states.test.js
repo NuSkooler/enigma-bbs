@@ -844,7 +844,9 @@ describe('FSE form states (F3b)', () => {
                     ? cb(new Error('no art'))
                     : prep(name, formId, opts, cb);
 
+            const mark = client.term.out.length;
             key(client, undefined, CTRL('f'));
+            assert.ok(client.term.since(mark).includes('\x1b[23;'), 'footer drawn again');
             assert.deepEqual(attachedForms(vcs), ['footerView']);
             assert.equal(View.getInputFocusView(client), v.viewMenu);
             assert.equal(inst.getFooterName(), 'footerView');
@@ -866,7 +868,12 @@ describe('FSE form states (F3b)', () => {
                     ? cb(new Error('no art'))
                     : prep(name, formId, opts, cb);
 
+            const mark = client.term.out.length;
             key(client, undefined, CTRL('f'));
+            assert.ok(
+                client.term.since(mark).includes(FOOTER_TICKER),
+                'footer drawn again'
+            );
             assert.deepEqual(attachedForms(vcs), ['body', 'footerEditor']);
             type(client, 'a');
             assert.equal(v.message.getData(), 'a');
@@ -886,7 +893,12 @@ describe('FSE form states (F3b)', () => {
                     ? cb(new Error('no art'))
                     : prep(name, formId, opts, cb);
 
+            const mark = client.term.out.length;
             key(client, undefined, ESC);
+            assert.ok(
+                client.term.since(mark).includes(FOOTER_TICKER),
+                'footer drawn again'
+            );
             assert.ok(vcs.body.attached, 'body has the keys');
             assert.equal(vcs.footerFind.attached, false);
             assert.equal(View.getInputFocusView(client), v.message);
@@ -950,6 +962,50 @@ describe('FSE form states (F3b)', () => {
             assert.deepEqual(attachedForms(vcs), ['body', 'footerEditor']);
             type(client, 'n');
             assert.equal(v.message.getData(), 'mn');
+        });
+    });
+
+    describe('retries after a failed open (#1151)', () => {
+        it('quote builder whose form fails to load: the next open starts from scratch', () => {
+            const ed = toBody(startCompose(editor()));
+            const { client, inst, vcs } = ed;
+            //  no ready-made form: it is built, and fails to load, each time
+            vcs.quoteBuilder.destroy();
+            delete vcs.quoteBuilder;
+            let loads = 0;
+            const saved = ViewController.prototype.loadFromMenuConfig;
+            ViewController.prototype.loadFromMenuConfig = function (opts, cb) {
+                ++loads;
+                return cb(new Error('no form'));
+            };
+            const uncaught = [];
+            const onUncaught = e => uncaught.push(e);
+            process.on('uncaughtException', onUncaught);
+            try {
+                key(client, undefined, ESC); //  the menu
+                for (let i = 1; i <= 2; ++i) {
+                    inst.menuMethods.editModeMenuQuote({}, {}, () => {});
+                    assert.equal(loads, i, 'loaded again, not reused');
+                    assert.equal(vcs.quoteBuilder, undefined);
+                    assert.deepEqual(attachedForms(vcs), ['footerEditorMenu']);
+                }
+            } finally {
+                ViewController.prototype.loadFromMenuConfig = saved;
+                process.removeListener('uncaughtException', onUncaught);
+            }
+            assert.deepEqual(uncaught, []);
+        });
+
+        it('Ctrl-A after an emptied subject was refused: the old error text is cleared', () => {
+            const ed = toBody(startCompose(editor()));
+            const { client, vcs } = ed;
+            let cleared = 0;
+            const getView = vcs.header.getView.bind(vcs.header);
+            vcs.header.getView = id =>
+                4 === id ? { clearText: () => ++cleared } : getView(id);
+
+            key(client, undefined, CTRL('a'));
+            assert.equal(cleared, 1);
         });
     });
 

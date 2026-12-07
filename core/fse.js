@@ -313,6 +313,7 @@ exports.FullScreenEditorModule =
                         //  mode (#1151)
                         if (err && footerView && !this.hasLeftMenu()) {
                             FormLifecycle.activate(footerView);
+                            footerView.redrawAll();
                         }
                         return cb(err);
                     });
@@ -648,6 +649,11 @@ exports.FullScreenEditorModule =
                     //  (#1151)
                     if (!this.hasLeftMenu()) {
                         this._returnFocusFromFind();
+                        //  its row was erased: draw the footer again
+                        const footer = this.viewControllers[this.getFooterName()];
+                        if (footer instanceof ViewController) {
+                            footer.redrawAll();
+                        }
                     }
                     return cb(err);
                 }
@@ -1164,7 +1170,11 @@ exports.FullScreenEditorModule =
                             } else if (err && !this.hasLeftMenu()) {
                                 //  no new footer: give the keys back to the
                                 //  one that had them, as before
-                                covered.forEach(f => FormLifecycle.activate(f));
+                                //  (its row was erased above: draw it again)
+                                covered.forEach(f => {
+                                    FormLifecycle.activate(f);
+                                    f.redrawAll();
+                                });
                             }
                         } finally {
                             endBatch();
@@ -1951,6 +1961,15 @@ exports.FullScreenEditorModule =
                             ).loadFromMenuConfig(
                                 menuLoadOpts,
                                 function quoteViewsReady(err) {
+                                    if (err) {
+                                        //  forget the half-built form so the
+                                        //  next attempt starts from scratch
+                                        const vc = self.viewControllers.quoteBuilder;
+                                        delete self.viewControllers.quoteBuilder;
+                                        if (vc instanceof ViewController) {
+                                            vc.destroy();
+                                        }
+                                    }
                                     callback(err);
                                 }
                             );
@@ -2089,6 +2108,10 @@ exports.FullScreenEditorModule =
         //  still validates it, as before.
         _activateHeaderAt(viewId) {
             const header = this.viewControllers.header;
+            const errMsgView = header.getView(MciViewIds.header.errorMsg);
+            if (errMsgView) {
+                errMsgView.clearText();
+            }
             const view = header.getView(viewId);
             if (view && view.acceptsFocus && header.focusedView !== view) {
                 const old = header.focusedView;
