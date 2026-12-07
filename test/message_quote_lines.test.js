@@ -145,6 +145,18 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
             ]);
         });
 
+        it('takes longer "word>" or "a_b>" starts of lines as prose', () => {
+            const body = 'four> words here\na_b> and\nmore\n';
+            assert.deepEqual(quote(body), [' BA> four> words here a_b> and more']);
+        });
+
+        it('takes initials of three as a quote', () => {
+            assert.deepEqual(quote(' FJS> three initials\nReply\n'), [
+                ' BA> FJS> three initials',
+                ' BA> Reply',
+            ]);
+        });
+
         it('takes "x>5" at the start of a line as prose, not a quote', () => {
             const body = 'x>5 is\nclearly too big\n';
             assert.deepEqual(quote(body), [' BA> x>5 is clearly too big']);
@@ -217,6 +229,128 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
                 '> > quoted',
                 '> My reply',
             ]);
+        });
+    });
+
+    describe('a tear line only at the end', () => {
+        it('keeps the text after a "--- text" line in the middle of the message', () => {
+            const body = 'a\n--- Foo\nb\n * Origin: x (1:2/3)\n';
+            assert.deepEqual(quote(body), [' BA> a', ' BA> --- Foo', ' BA> b']);
+        });
+
+        it('keeps the rest of a note after a "--- heading ---" line', () => {
+            const body = 'Part one\n\n--- Part two ---\n\nMore text\n';
+            assert.deepEqual(quote(body, { quotePrefix: '> ' }), [
+                '> Part one',
+                '> ',
+                '> --- Part two ---',
+                '> ',
+                '> More text',
+            ]);
+        });
+
+        it('keeps a markdown rule between lines of a note on its own line', () => {
+            const body = 'Intro\n---\nMore text\n';
+            assert.deepEqual(quote(body, { quotePrefix: '> ' }), [
+                '> Intro',
+                '> ---',
+                '> More text',
+            ]);
+        });
+
+        it('leaves out a bare tear line and the tagline after it', () => {
+            const body =
+                'Hi there\n\n---\n ' + String.fromCharCode(0xfe) + ' Synchronet\n';
+            assert.deepEqual(quote(body), [' BA> Hi there']);
+        });
+
+        it('finds the tear line for the reader only at the end', () => {
+            const tail = '--- Mystic BBS v1.12\r\n * Origin: Some BBS (1:2/3)\r\n';
+            assert.equal(Message.getTearLinePosition(`text\r\n${tail}`), 6);
+            assert.equal(Message.getTearLinePosition('a\n--- Foo\nb\n'), -1);
+            //  coloured trailer lines, as in an ANSI message
+            const esc = String.fromCharCode(0x1b);
+            assert.equal(
+                Message.getTearLinePosition(
+                    `a\n--- X\n${esc}[1;30m * Origin: Y (1:2/3)\n`
+                ),
+                2
+            );
+        });
+    });
+
+    describe('narrow quotes', () => {
+        const words = 'hello world this is a longer paragraph of text';
+
+        //  every word of |text| is in |lines|, in order, once prefixes are removed
+        function assertAllWords(lines, prefixRe, text) {
+            const got = lines
+                .map(l => l.replace(prefixRe, ''))
+                .join(' ')
+                .split(/\s+/)
+                .filter(w => w.length > 0);
+            assert.deepEqual(
+                got,
+                text.split(/\s+/).filter(w => w.length > 0)
+            );
+        }
+
+        for (const cols of [1, 5, 14]) {
+            it(`keeps every word at a width of ${cols}`, () => {
+                const lines = quote(words, { cols });
+                assert.ok(lines.length > 1);
+                assertAllWords(lines, /^ BA> /, words);
+            });
+        }
+
+        it('keeps every word of a deeply nested quote', () => {
+            //  14 levels: too little room to repeat the prefixes on each line
+            const prefix = 'ABC> '.repeat(14);
+            const lines = quote(` ${prefix}${words}\n`, { cols: 60 });
+            assert.ok(lines.every(l => l.length <= 60));
+            assertAllWords(lines, /^ BA> /, `${prefix}${words}`);
+        });
+
+        it('keeps every word with a long quote prefix', () => {
+            const quotePrefix = 'a-very-long-quote-prefix-for-this-note> ';
+            const lines = quote(words, { cols: 45, quotePrefix });
+            assert.ok(lines.every(l => l.startsWith(quotePrefix)));
+            assertAllWords(
+                lines.map(l => l.slice(quotePrefix.length)),
+                /^/,
+                words
+            );
+        });
+    });
+
+    describe('other quoted lines', () => {
+        it('keeps a quoted line with pipe codes off the line after it', () => {
+            //  pre-formatted, as master had it: not run on into the next
+            //  line; too long to fit, it wraps (nothing is cut)
+            const body =
+                ' AB> |14Yellow|07 and a lot more text after it, enough to wrap\n' +
+                ' AB> next line\n';
+            assert.deepEqual(quote(body), [
+                ' BA> AB> |14Yellow|07 and a lot more text after it, enough ',
+                ' BA> AB> to wrap',
+                ' BA> AB> next line',
+            ]);
+        });
+
+        it('keeps a short quoted line with pipe codes as it is', () => {
+            const body = ' AB> |14Yellow|07   spaced\n AB> next line\n';
+            assert.deepEqual(quote(body), [
+                ' BA> AB> |14Yellow|07   spaced',
+                ' BA> AB> next line',
+            ]);
+        });
+
+        it('keeps a quoted line with a tab as it is', () => {
+            assert.deepEqual(quote(' AB> a\tb\n'), [' BA> AB> a\tb']);
+        });
+
+        it('keeps a lone CR inside its line, as before', () => {
+            assert.deepEqual(quote('Line one\rline two\n'), [' BA> Line one\rline two']);
         });
     });
 });
