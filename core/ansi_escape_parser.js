@@ -128,9 +128,16 @@ function ANSIEscapeParser(options) {
     };
 
     self.restoreCursorPosition = function () {
-        self.row = self.savedPosition.row;
-        self.column = self.savedPosition.column;
-        delete self.savedPosition;
+        //  nothing saved: nothing to restore
+        if (!self.savedPosition) {
+            return;
+        }
+
+        //  The saved row can be off the screen: it scrolled away after the
+        //  save (positionUpdated() moves it along). Restoring puts the cursor
+        //  at the nearest place on the screen; it never scrolls.
+        self.row = Math.min(Math.max(self.savedPosition.row, 1), self.termHeight);
+        self.column = Math.min(Math.max(self.savedPosition.column, 1), self.termWidth);
 
         self.positionUpdated();
         //      self.rowUpdated();
@@ -155,7 +162,7 @@ function ANSIEscapeParser(options) {
             if (this.savedPosition) {
                 this.savedPosition.row -= self.row - 1;
             }
-            self.emit('scroll', -(self.row - 1));
+            self.emit('scroll', self.row - 1);
             self.row = 1;
         }
         self.emit('position update', self.row, self.column);
@@ -404,7 +411,12 @@ function ANSIEscapeParser(options) {
                 }
 
                 opCode = match[2];
-                args = match[1].split(';').map(v => parseInt(v, 10)); //  convert to array of ints
+                //  convert to array of ints; two character escapes (ESC 7) have no
+                //  parameter group
+                args =
+                    undefined === match[1]
+                        ? []
+                        : match[1].split(';').map(v => parseInt(v, 10));
 
                 // Handle the case where there is no bracket
                 if (match[3] != null) {
@@ -432,9 +444,9 @@ function ANSIEscapeParser(options) {
                             escape(opCode, args);
                             break;
 
-                        // create a tab at current cursor position
+                        //  set a tab stop (HTS): nothing is drawn, and the
+                        //  parser has no tab stops to set
                         case 'H':
-                            literal('\t');
                             break;
 
                         // scroll down
@@ -512,23 +524,25 @@ function ANSIEscapeParser(options) {
                 self.moveCursor(-arg, 0);
                 break;
 
-            // line feed
+            //  next line (NEL, CNL): down, to the first column
             case 'E':
                 arg = isNaN(args[0]) ? 1 : args[0];
-                if (this.row + arg > this.termHeight) {
-                    this.emit('scroll', arg - (this.termHeight - this.row));
-                    self.moveCursor(0, this.termHeight);
+                self.column = 1;
+                if (self.row + arg > self.termHeight) {
+                    self.emit('scroll', arg - (self.termHeight - self.row));
+                    self.moveCursor(0, self.termHeight - self.row);
                 } else {
                     self.moveCursor(0, arg);
                 }
                 break;
 
-            // reverse line feed
+            //  previous line (CPL): up, to the first column
             case 'F':
                 arg = isNaN(args[0]) ? 1 : args[0];
-                if (this.row - arg < 1) {
-                    this.emit('scroll', -(arg - this.row));
-                    self.moveCursor(0, 1 - this.row);
+                self.column = 1;
+                if (self.row - arg < 1) {
+                    self.emit('scroll', -(arg - (self.row - 1)));
+                    self.moveCursor(0, 1 - self.row);
                 } else {
                     self.moveCursor(0, -arg);
                 }
@@ -545,8 +559,9 @@ function ANSIEscapeParser(options) {
             case 'H': //  cursor position
                 //self.row  = args[0] || 1;
                 //self.column   = args[1] || 1;
-                self.row = isNaN(args[0]) ? 1 : args[0];
-                self.column = isNaN(args[1]) ? 1 : args[1];
+                //  0 is the same as 1 (the first row, the first column)
+                self.row = isNaN(args[0]) ? 1 : Math.max(args[0], 1);
+                self.column = isNaN(args[1]) ? 1 : Math.max(args[1], 1);
                 //self.rowUpdated();
                 self.positionUpdated();
                 break;

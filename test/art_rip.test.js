@@ -20,6 +20,7 @@ const configModule = require('../core/config.js');
 const UserProps = require('../core/user_property.js');
 const { ClientTerminal } = require('../core/client_term.js');
 const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
+const { parserThrowsOn } = require('./helpers/parser_throws.js');
 const { attachRipLayer } = require('../core/term/select.js');
 const Rip = require('../core/term/rip');
 
@@ -994,12 +995,17 @@ describe('RIPscrip art (.rip, #989)', function () {
             }
 
             it('is set when the first command is sent, not when the display completes', async function () {
-                //  ESC 7 makes the parser throw after the command went out
+                //  a parse that fails at ESC 7, after the command went out
                 const { s, info } = await ripArt('!|1K\r\n\x1b7');
                 assert.equal(marked(s), false);
-                assert.throws(() =>
-                    art.display(s.client, info.data, { rip: info.rip }, () => {})
-                );
+                const restore = parserThrowsOn(ANSIEscapeParser, '7');
+                try {
+                    assert.throws(() =>
+                        art.display(s.client, info.data, { rip: info.rip }, () => {})
+                    );
+                } finally {
+                    restore();
+                }
                 assert.ok(s.sent().includes('!|1K'));
                 assert.equal(marked(s), true);
                 s.clear();

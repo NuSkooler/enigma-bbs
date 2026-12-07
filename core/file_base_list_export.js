@@ -7,7 +7,7 @@ const FileEntry = require('./file_entry.js');
 const FileArea = require('./file_base_area.js');
 const Config = require('./config.js').get;
 const { Errors } = require('./enig_error.js');
-const { splitTextAtTerms, isAnsi } = require('./string_util.js');
+const { splitTextAtTerms, isAnsi, stripAnsiControlCodes } = require('./string_util.js');
 const AnsiPrep = require('./ansi_prep.js');
 const Log = require('./logger.js').log;
 
@@ -219,6 +219,16 @@ function exportFileList(filterCriteria, options, cb) {
                                 (current / fileIds.length) * 100
                             );
 
+                            const indentSpc =
+                                descIndent > 0 ? ' '.repeat(descIndent) : '';
+                            const plainDesc = () => {
+                                formatObj.fileDesc =
+                                    splitTextAtTerms(formatObj.fileDesc).join(
+                                        `\r\n${indentSpc}`
+                                    ) + '\r\n';
+                                return appendFileInfo();
+                            };
+
                             if (isAnsi(fileInfo.desc)) {
                                 AnsiPrep(
                                     fileInfo.desc,
@@ -235,18 +245,20 @@ function exportFileList(filterCriteria, options, cb) {
                                     (err, desc) => {
                                         if (desc) {
                                             formatObj.fileDesc = desc;
+                                            return appendFileInfo();
                                         }
-                                        return appendFileInfo();
+
+                                        //  not rendered: the description without
+                                        //  its escape sequences, as any other
+                                        formatObj.fileDesc = stripAnsiControlCodes(
+                                            formatObj.fileDesc,
+                                            { all: true }
+                                        );
+                                        return plainDesc();
                                     }
                                 );
                             } else {
-                                const indentSpc =
-                                    descIndent > 0 ? ' '.repeat(descIndent) : '';
-                                formatObj.fileDesc =
-                                    splitTextAtTerms(formatObj.fileDesc).join(
-                                        `\r\n${indentSpc}`
-                                    ) + '\r\n';
-                                return appendFileInfo();
+                                return plainDesc();
                             }
                         });
                     },
