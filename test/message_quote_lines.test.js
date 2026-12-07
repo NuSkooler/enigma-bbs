@@ -7,7 +7,8 @@ const { strict: assert } = require('assert');
 //  prose, and joined lines that are not prose into it: a tear line with no
 //  text ("--- ") and the origin line below it, existing quote lines (which
 //  lost their prefix), signatures and list items. Blank lines came out in
-//  the wrong place or doubled.
+//  the wrong place or doubled. The trailer (tear line, tagline, origin) is
+//  now quoted, each line on its own; it was mostly left out before.
 //
 //  getQuoteLines() is the real one; the quote prefix comes from the sender's
 //  name ("Bryan Ashby" -> " BA> ").
@@ -37,38 +38,88 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
     });
 
     describe('tear line and origin', () => {
-        it('leaves out a tear line with no text and the origin below it', () => {
+        it('quotes a tear line with no text and the origin, each on its own line', () => {
             //  as imported from FTN: the paragraph, a blank line, "--- ", origin
             const body =
-                'This is a paragraph\nacross two lines.\n\n' +
+                'This is a paragraph\nacross two lines.\n' +
                 '\r\n--- \r\n * Origin: Postbus 7 (21:1/146)\r\n';
-            assert.deepEqual(quote(body), [' BA> This is a paragraph across two lines.']);
+            assert.deepEqual(quote(body), [
+                ' BA> This is a paragraph across two lines.',
+                ' BA> ',
+                ' BA> ---',
+                ' BA>  * Origin: Postbus 7 (21:1/146)',
+            ]);
         });
 
         it('does not join a tear line straight below the text into it', () => {
             const body = 'The last line of text\n--- \r\n * Origin: Some BBS (1:2/3)\r\n';
-            assert.deepEqual(quote(body), [' BA> The last line of text']);
+            assert.deepEqual(quote(body), [
+                ' BA> The last line of text',
+                ' BA> ---',
+                ' BA>  * Origin: Some BBS (1:2/3)',
+            ]);
         });
 
-        it('leaves out a bare "---" tear line and its origin', () => {
+        it('quotes a bare "---" tear line and its origin on their own lines', () => {
             const body = 'Some text here\nmore text\n---\n * Origin: Bare BBS (1:2/3)\n';
-            assert.deepEqual(quote(body), [' BA> Some text here more text']);
+            assert.deepEqual(quote(body), [
+                ' BA> Some text here more text',
+                ' BA> ---',
+                ' BA>  * Origin: Bare BBS (1:2/3)',
+            ]);
         });
 
-        it('leaves out an origin line at the end with no tear line', () => {
+        it('quotes an origin line with no tear line on its own line', () => {
             const body = 'Some text here\nmore text\n * Origin: No Tear BBS (1:2/3)\n';
-            assert.deepEqual(quote(body), [' BA> Some text here more text']);
+            assert.deepEqual(quote(body), [
+                ' BA> Some text here more text',
+                ' BA>  * Origin: No Tear BBS (1:2/3)',
+            ]);
         });
 
-        it('adds no blank lines where the tear line was', () => {
+        it('quotes a "--- text" tear line and origin, with the blank line between', () => {
             const body =
-                'Hello there.\n\n\r\n--- Mystic BBS v1.12\r\n * Origin: Some BBS (1:2/3)\r\n';
-            assert.deepEqual(quote(body), [' BA> Hello there.']);
+                'Hello there.\n\r\n--- Mystic BBS v1.12\r\n * Origin: Some BBS (1:2/3)\r\n';
+            assert.deepEqual(quote(body), [
+                ' BA> Hello there.',
+                ' BA> ',
+                ' BA> --- Mystic BBS v1.12',
+                ' BA>  * Origin: Some BBS (1:2/3)',
+            ]);
         });
 
         it('adds no blank line ahead of the text when the tear line follows it', () => {
             const body = 'Hello there.\n--- GoldED+/LNX 1.1.5\n * Origin: Z (2:3/4)\n';
-            assert.deepEqual(quote(body), [' BA> Hello there.']);
+            assert.deepEqual(quote(body), [
+                ' BA> Hello there.',
+                ' BA> --- GoldED+/LNX 1.1.5',
+                ' BA>  * Origin: Z (2:3/4)',
+            ]);
+        });
+
+        it('wraps a long origin line rather than cutting it', () => {
+            const origin = ` * Origin: ${'Long Board Name '.repeat(4)}(21:1/100)`;
+            const lines = quote(`Text\n--- \n${origin}\n`);
+            assert.deepEqual(lines.slice(0, 2), [' BA> Text', ' BA> ---']);
+            assert.ok(lines[2].startsWith(' BA>  * Origin: Long Board Name'));
+            assert.equal(
+                lines
+                    .slice(2)
+                    .map(l => l.slice(5))
+                    .join('')
+                    .replace(/\s+/g, ' '),
+                origin.replace(/\s+/g, ' ')
+            );
+        });
+
+        it('leaves SEEN-BY and kludge lines in the trailer out', () => {
+            const kludge = String.fromCharCode(1) + 'PATH: 1/2';
+            const body = `Text\n--- X\n * Origin: Y (1:2/3)\nSEEN-BY: 1/2 3/4\n${kludge}\n`;
+            assert.deepEqual(quote(body), [
+                ' BA> Text',
+                ' BA> --- X',
+                ' BA>  * Origin: Y (1:2/3)',
+            ]);
         });
 
         it('keeps a "---" line in the middle of the message on its own line', () => {
@@ -211,6 +262,7 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
                 ' BA> Line one line two',
                 ' BA> ',
                 ' BA> Para two',
+                ' BA>  * Origin: X (1:2/3)',
             ]);
         });
 
@@ -228,6 +280,8 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
             assert.deepEqual(quote(body, { quotePrefix: '> ' }), [
                 '> > quoted',
                 '> My reply',
+                '> ---',
+                '>  * Origin: X (1:2/3)',
             ]);
         });
     });
@@ -235,7 +289,12 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
     describe('a tear line only at the end', () => {
         it('keeps the text after a "--- text" line in the middle of the message', () => {
             const body = 'a\n--- Foo\nb\n * Origin: x (1:2/3)\n';
-            assert.deepEqual(quote(body), [' BA> a', ' BA> --- Foo', ' BA> b']);
+            assert.deepEqual(quote(body), [
+                ' BA> a',
+                ' BA> --- Foo',
+                ' BA> b',
+                ' BA>  * Origin: x (1:2/3)',
+            ]);
         });
 
         it('keeps the rest of a note after a "--- heading ---" line', () => {
@@ -258,10 +317,19 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
             ]);
         });
 
-        it('leaves out a bare tear line and the tagline after it', () => {
-            const body =
-                'Hi there\n\n---\n ' + String.fromCharCode(0xfe) + ' Synchronet\n';
-            assert.deepEqual(quote(body), [' BA> Hi there']);
+        it('quotes a bare tear line and the tagline after it, each on its own line', () => {
+            const tagline =
+                ' ' +
+                String.fromCharCode(0xfe) +
+                ' Synchronet ' +
+                String.fromCharCode(0xfe) +
+                ' Vertrauen';
+            const body = `Hi there\n---\n${tagline}\n`;
+            assert.deepEqual(quote(body), [
+                ' BA> Hi there',
+                ' BA> ---',
+                ` BA> ${tagline}`,
+            ]);
         });
 
         it('finds the tear line for the reader only at the end', () => {

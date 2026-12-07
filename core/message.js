@@ -1341,8 +1341,8 @@ module.exports = class Message {
             //  - pre-formatted lines (pipe codes, indented text, ...) at the
             //    start of a paragraph are kept as they are
             //
-            //  The tear line and origin at the end of the message are left out
-            //  of the quote, as they always have been.
+            //  The trailer at the end of the message (tear line, tagline,
+            //  origin) is quoted too, each line on its own.
             //
             //  Initials (1-3 letters or digits) need a space, or nothing, after
             //  them, so "x>5" is prose. In a sample of 20,000 echomail messages
@@ -1363,12 +1363,13 @@ module.exports = class Message {
                 .replace(/\r\n/g, '\n')
                 .trimEnd();
 
-            //  The trailer (tear line, origin) is left out of the quote. To
-            //  quote it instead, each line on its own (OWN_LINE_RE keeps them
-            //  off the text), remove this cut.
+            //  The trailer (tear line, tagline, origin) is quoted after the
+            //  text, each line on its own (see the end of this block).
             const trailerPos = findTrailer(input).trailerPos;
+            const trailerLines =
+                trailerPos > -1 ? input.slice(trailerPos).split('\n') : [];
             if (trailerPos > -1) {
-                input = input.slice(0, trailerPos).trimEnd();
+                input = input.slice(0, trailerPos).replace(/\n$/, '');
             }
 
             const lines = input.split('\n');
@@ -1498,6 +1499,20 @@ module.exports = class Message {
             });
 
             flush();
+
+            //  Each trailer line on its own, wrapped (never cut) if too long.
+            //  SEEN-BY and kludge lines stay out; the importers keep them out
+            //  of the body, so this is only in case one gets there.
+            trailerLines.forEach(rawLine => {
+                const line = rawLine.trimEnd();
+                if (line.startsWith('\x01') || line.startsWith('SEEN-BY:')) {
+                    return;
+                }
+                if (isBlank(line)) {
+                    return quoted.push(quotePrefix);
+                }
+                quoted.push(...getWrapped(line));
+            });
 
             if (0 === quoted.length) {
                 quoted.push(quotePrefix);
