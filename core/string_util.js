@@ -712,7 +712,9 @@ function stripAllControlCodes(input, options) {
 //                  and the text shown is the address or the start of it.
 //    maxCufSpaces  (80) sgr mode: cursor forward (ESC [ n C) becomes n
 //                  spaces, at most this many (a terminal stops the cursor
-//                  at its right margin).
+//                  at its right margin). In all, cursor forward adds at
+//                  most 2000 + 2 * input length spaces per call; after
+//                  that each one is a single space.
 //    fontSelect    keep SyncTERM font selection (ESC [ n ; n SP D). Default:
 //                  on in canvas mode, off in sgr mode.
 //
@@ -751,6 +753,8 @@ for (const ch of '78DEHM') {
 }
 
 const TC_MAX_PARAMS = 128;
+const TC_CUF_BUDGET_BASE = 2000;
+const TC_CUF_BUDGET_PER_CHAR = 2;
 const TC_MAX_INTERMEDIATES = 4;
 
 /* eslint-disable no-control-regex */
@@ -861,6 +865,11 @@ function stripTerminalControls(input, options = {}) {
     let i = 0;
     let stopped = false; //  canvas mode, SUB: nothing after it
     const sgrCache = new Map();
+    //  Spaces cursor forward may add in all: real art stays well under it
+    //  (the densest shipped piece adds 1.92 per input character); past it,
+    //  each cursor forward is one space, so the output stays near the
+    //  input's size
+    let cufBudget = TC_CUF_BUDGET_BASE + TC_CUF_BUDGET_PER_CHAR * n;
 
     //  CAN or SUB inside a sequence: cancels it (and is not shown); in canvas
     //  mode SUB also ends the input
@@ -998,7 +1007,14 @@ function stripTerminalControls(input, options = {}) {
                 }
                 const count =
                     params.length > 6 ? maxCufSpaces : parseInt(params, 10) || 1;
-                return ' '.repeat(Math.min(count, maxCufSpaces));
+                let spaces = Math.min(count, maxCufSpaces);
+                if (spaces > cufBudget) {
+                    spaces = Math.min(spaces, 1);
+                    cufBudget = 0;
+                } else {
+                    cufBudget -= spaces;
+                }
+                return ' '.repeat(spaces);
             }
             if ('t' === final && !canvas && tcPabloDrawColour(params)) {
                 return `\x1b[${params}t`;

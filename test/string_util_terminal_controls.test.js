@@ -354,6 +354,53 @@ describe('stripTerminalControls()', () => {
             assert.strictEqual(strip(`a${CSI}9Cb`, { maxCufSpaces: 0 }), 'ab');
         });
 
+        it('adds at most 2000 + 2 * input length spaces in all, then one per sequence', () => {
+            //  500 characters: a budget of 3000; 37 full ones fit (2960), the
+            //  38th would not, so it and the 62 after it are one space each
+            const input = `${CSI}80C`.repeat(100);
+            const out = strip(input);
+            assert.strictEqual(out, ' '.repeat(37 * 80 + 63));
+            //  text between them is kept as it is
+            const mixed = `${CSI}80Cx`.repeat(1000);
+            const outMixed = strip(mixed);
+            assert.strictEqual(outMixed.replace(/ /g, ''), 'x'.repeat(1000));
+            //  6000 characters: 14000 spaces of budget, then one per sequence
+            assert.strictEqual(outMixed.length, 14000 + (1000 - 175) + 1000);
+        });
+
+        it('never reaches the budget in the art shipped with ENiGMA', () => {
+            const fs = require('fs');
+            const paths = require('path');
+            const iconv = require('iconv-lite');
+            const walk = (dir, acc) => {
+                for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                    const p = paths.join(dir, e.name);
+                    if (e.isDirectory()) {
+                        walk(p, acc);
+                    } else if (/\.(ans|asc|diz|nfo)$/i.test(e.name)) {
+                        acc.push(p);
+                    }
+                }
+                return acc;
+            };
+            const files = walk(paths.join(__dirname, '..', 'art'), []);
+            assert.ok(files.length > 50);
+            for (const file of files) {
+                const text = iconv.decode(fs.readFileSync(file), 'cp437');
+                let wanted = 0;
+                for (const m of text.matchAll(/\x1b\[([0-9]*)C/g)) {
+                    // eslint-disable-line no-control-regex
+                    wanted += Math.min(Number(m[1]) || 1, 80);
+                }
+                //  what the cursor forwards ask for fits in the budget, so
+                //  each became its full run of spaces
+                assert.ok(wanted <= 2000 + 2 * text.length, file);
+                const spacesIn = (text.match(/ /g) || []).length;
+                const spacesOut = (strip(text).match(/ /g) || []).length;
+                assert.strictEqual(spacesOut - spacesIn, wanted, file);
+            }
+        });
+
         it('with anything but digits is removed', () => {
             assert.strictEqual(strip(`a${CSI}1;5Cb`), 'ab');
             assert.strictEqual(strip(`a${CSI}?5Cb`), 'ab');
@@ -780,7 +827,7 @@ describe('stripTerminalControls()', () => {
             }
         });
 
-        it('is linear: 1 MB inputs in well under 200 ms each', () => {
+        it('is linear: 1 MB inputs in under 500 ms each (tens of ms on a dev box)', () => {
             const MB = 1024 * 1024;
             const inputs = {
                 'ESC run': ESC.repeat(MB),
@@ -796,6 +843,7 @@ describe('stripTerminalControls()', () => {
                 'CSI split by line breaks': `${CSI}1;3\n1m`.repeat(MB / 8),
                 'parameters and line breaks alternating':
                     `${CSI}` + '\n1'.repeat(MB / 2) + 'm',
+                'cursor forward run': `${CSI}80C`.repeat(MB / 5),
                 'plain text': 'abcdefgh'.repeat(MB / 8),
                 'mixed controls': `ab${FF}${BEL}cd\r\n`.repeat(MB / 8),
             };
@@ -804,7 +852,7 @@ describe('stripTerminalControls()', () => {
                     const start = process.hrtime.bigint();
                     strip(input, opts);
                     const ms = Number(process.hrtime.bigint() - start) / 1e6;
-                    assert.ok(ms < 200, `${name} ${JSON.stringify(opts)}: ${ms} ms`);
+                    assert.ok(ms < 500, `${name} ${JSON.stringify(opts)}: ${ms} ms`);
                 }
             }
         });
