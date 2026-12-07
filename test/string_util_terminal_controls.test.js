@@ -891,9 +891,21 @@ describe('stripTerminalControls()', () => {
             const text = 'https://example.com/';
             assert.strictEqual(strip(link(url, text), H), link(url, text));
             assert.strictEqual(
-                strip(link('HTTP://X.ORG/a', 'HTTP://X.ORG'), H),
-                link('HTTP://X.ORG/a', 'HTTP://X.ORG')
+                strip(link('HTTP://X.ORG/a', 'HTTP://X.ORG/'), H),
+                link('HTTP://X.ORG/a', 'HTTP://X.ORG/')
             );
+        });
+
+        it('drop a link whose text stops before the end of the host', () => {
+            //  what is shown names another host than the link goes to
+            for (const [u, text] of [
+                ['https://bank.example.net/', 'https://bank.example'],
+                ['https://bank.example/x', 'https://bank.example'],
+                ['https://bank.example:8443/', 'https://bank.example'],
+                ['https://bank.example', 'https://bank.ex'],
+            ]) {
+                assert.strictEqual(strip(link(u, text), H), text, u);
+            }
         });
 
         it('drop a link whose text is not the address', () => {

@@ -710,7 +710,11 @@ function stripAllControlCodes(input, options) {
 //    singleLine    (false) CR and LF are removed, a TAB becomes a space.
 //    hyperlinks    (false) keep an OSC 8 hyperlink in the form
 //                  ansi.osc8Hyperlink() writes, when its scheme is http(s)
-//                  and the text shown is the address or the start of it.
+//                  and the link shows where it goes: its text is the
+//                  address, or the start of it (a view cut it to width)
+//                  through at least the '/' after the host. That is the
+//                  board's own link (a download link); one that shows
+//                  anything else is not kept, its text stays.
 //    maxCufSpaces  (80) sgr mode: cursor forward (ESC [ n C) becomes n
 //                  spaces, at most this many (a terminal stops the cursor
 //                  at its right margin). In all, cursor forward adds at
@@ -771,6 +775,22 @@ const TC_FAST_PATH_SINGLE_LINE = /[\x00\x07-\x0d\x1a\x1b\x80-\x9f]/;
 const TC_OSC8 = /\x1b\]8;;([\x21-\x7e]+)\x1b\\([^\x00-\x1f\x7f-\x9f]+)\x1b\]8;;\x1b\\/y;
 /* eslint-enable no-control-regex */
 const TC_OSC8_SCHEME = /^https?:\/\//i;
+
+//  An OSC 8 link the board writes shows its own address, |text| === |uri|.
+//  A view's width can cut that text (PipeCodes.substr() closes the link
+//  where it cuts), so the start of the address is taken too, but only once
+//  the whole host is shown: 'https://bbs.example' is no link to
+//  'https://bbs.example.net/'. |uri| has passed TC_OSC8_SCHEME.
+function tcLinkShowsAddress(uri, text) {
+    if (text === uri) {
+        return true;
+    }
+    if (!uri.startsWith(text)) {
+        return false;
+    }
+    const hostEnd = uri.indexOf('/', uri.indexOf('//') + 2);
+    return hostEnd >= 0 && text.length > hostEnd;
+}
 const TC_SGR_PARAMS = /^[0-9;]*$/;
 const TC_DIGITS = /^[0-9]*$/;
 const TC_CANVAS_PARAMS = /^[0-9;?=]*$/;
@@ -1127,7 +1147,11 @@ function stripTerminalControls(input, options = {}) {
                 if (hyperlinks && esc === j - 1) {
                     TC_OSC8.lastIndex = esc;
                     const m = TC_OSC8.exec(s);
-                    if (m && TC_OSC8_SCHEME.test(m[1]) && m[1].startsWith(m[2])) {
+                    if (
+                        m &&
+                        TC_OSC8_SCHEME.test(m[1]) &&
+                        tcLinkShowsAddress(m[1], m[2])
+                    ) {
                         out += m[0];
                         return esc + m[0].length;
                     }

@@ -330,4 +330,87 @@ describe('Views: text from elsewhere (#1248)', function () {
             view.destroy && view.destroy();
         });
     });
+
+    describe("the board's own hyperlinks", function () {
+        const { osc8Hyperlink } = require('../core/ansi_term.js');
+        const CLOSE = `${ESC}]8;;${ESC}\\`;
+        const SHORT = 'https://bbs.example/f/abc';
+        const LONG = 'https://bbs.example/_f/abcdefghijklmnopqrstuvwxyz0123456789';
+
+        function listRow(webDlLink) {
+            const client = makeClient();
+            const view = new VerticalMenuView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 70, height: 2 },
+            });
+            //  as the shipped web download queue draws it
+            view.setPropertyValue('itemFormat', '{webDlLink:<36.35} {fileName}');
+            view.setItems([{ webDlLink, fileName: 'f.zip' }]);
+            client.writes.length = 0;
+            view.redraw();
+            return client.writes.join('');
+        }
+
+        it('a link that fits is drawn whole, and the row goes on after it', function () {
+            const out = listRow(osc8Hyperlink(SHORT, SHORT));
+            assert.ok(out.includes(osc8Hyperlink(SHORT, SHORT)), JSON.stringify(out));
+            assert.ok(out.includes(`${' '.repeat(36 - SHORT.length)} f.zip`), out);
+        });
+
+        it('a link cut to width keeps its address and is closed where cut', function () {
+            const out = listRow(osc8Hyperlink(LONG, LONG));
+            const shown = LONG.slice(0, 35);
+            assert.ok(
+                out.includes(`${ESC}]8;;${LONG}${ESC}\\${shown}${CLOSE}  f.zip`),
+                JSON.stringify(out)
+            );
+        });
+
+        it('measures, cuts and truncates the text of a link, not the sequence', function () {
+            const strUtil = require('../core/string_util.js');
+            const link = osc8Hyperlink(LONG, LONG);
+            assert.equal(strUtil.renderStringLength(link), LONG.length);
+            assert.equal(
+                strUtil.renderSubstr(link, 0, 10),
+                `${ESC}]8;;${LONG}${ESC}\\${LONG.slice(0, 10)}${CLOSE}`
+            );
+            assert.equal(
+                strUtil.renderTruncate(link, { length: 13 }),
+                `${ESC}]8;;${LONG}${ESC}\\${LONG.slice(0, 10)}${CLOSE}...`
+            );
+            assert.equal(strUtil.renderSubstr(link, 0, 200), link);
+        });
+
+        it('a TextView keeps the link, and closes it when cut to its width', function () {
+            const client = makeClient();
+            const view = new TextView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 20 },
+            });
+            view.setText(osc8Hyperlink(LONG, LONG));
+            const out = client.writes.join('');
+            assert.ok(
+                out.includes(`${ESC}]8;;${LONG}${ESC}\\${LONG.slice(0, 20)}${CLOSE}`),
+                JSON.stringify(out)
+            );
+        });
+
+        it('a link whose text is not its own address is removed, its text kept', function () {
+            const client = makeClient();
+            const view = new TextView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 40 },
+            });
+            view.setText(`see ${osc8Hyperlink('https://other.example/', 'click here')}`);
+            const out = client.writes.join('');
+            assert.ok(!out.includes(`${ESC}]8`), JSON.stringify(out));
+            assert.ok(drawn(client).includes('see click here'));
+        });
+    });
 });

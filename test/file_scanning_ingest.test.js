@@ -367,6 +367,7 @@ describe('file scanning at upload (#291)', function () {
                     user: { userId: 3, username: 'caller' },
                     term: {
                         pipeWrite: s => (out += s),
+                        write: s => (out += s),
                         termHeight: 25,
                     },
                 },

@@ -17,6 +17,7 @@ const ScreenCover = require('./screen_cover.js');
 const { Errors, ErrorReasons } = require('../core/enig_error.js');
 const { getPredefinedMCIValue } = require('../core/predefined_mci.js');
 const EnigAssert = require('./enigma_assert');
+const { stripTerminalControls } = require('./string_util.js');
 
 //  deps
 const async = require('async');
@@ -1127,7 +1128,9 @@ exports.MenuModule = class MenuModule extends PluginModule {
         if (statusView) {
             statusView.setText(text);
         } else {
-            this.client.term.write(`\n${text}\n`);
+            //  an outcome can name what came from elsewhere (a packet's
+            //  conference tags): colour and line breaks only
+            this.client.term.write(`\n${stripTerminalControls(text)}\n`);
         }
     }
 

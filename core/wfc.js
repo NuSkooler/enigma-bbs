@@ -23,6 +23,7 @@ const Config = require('./config.js').get;
 const { Errors } = require('./enig_error');
 const { pipeToAnsi } = require('./color_codes');
 const PipeCodes = require('./pipe_codes');
+const { stripTerminalControls } = require('./string_util');
 const MultiLineEditTextView =
     require('./multi_line_edit_text_view').MultiLineEditTextView;
 const WfcInbox = require('./wfc_inbox');
@@ -1729,9 +1730,11 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
         //  rawWrite() for the escape sequence, write() for the text: write()
         //  is what runs the string through iconv into the client's encoding.
         //  rawWrite()ing text emits UTF-8 at a CP437 terminal, which is how a
-        //  middle dot arrived on screen as 'A-circumflex dot'.
+        //  middle dot arrived on screen as 'A-circumflex dot'. The messages
+        //  are what users wrote: colour and line breaks, nothing that moves
+        //  the cursor (#1248).
         this.client.term.rawWrite(ansi.resetScreen());
-        this.client.term.write(`${out}\r\n`, true, () => {
+        this.client.term.write(`${stripTerminalControls(out)}\r\n`, true, () => {
             this._inbox().markAllRead();
             return this.pausePrompt({ row: this.client.term.termHeight }, () =>
                 this._displayMainPage(true, cb)
@@ -2498,7 +2501,12 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
             `${ansi.goto(position.row, position.col)}${ansi.reset()}${' '.repeat(width)}`
         );
         this.client.term.rawWrite(ansi.goto(position.row, position.col));
-        this.client.term.write(pipeToAnsi(pipeText || '', this.client));
+        //  one row: a task's result can carry an error from elsewhere
+        this.client.term.write(
+            stripTerminalControls(pipeToAnsi(pipeText || '', this.client), {
+                singleLine: true,
+            })
+        );
     }
 
     _bindTaskListIndex() {
@@ -2766,7 +2774,10 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
         //  write(), not rawWrite(), for the text: write() is what converts it
         //  to the client's encoding
         this.client.term.rawWrite(ansi.resetScreen());
-        this.client.term.write(pipeToAnsi(`${screen}|07`, this.client));
+        //  a task's error or script output may carry text from elsewhere
+        this.client.term.write(
+            stripTerminalControls(pipeToAnsi(`${screen}|07`, this.client))
+        );
     }
 
     _scrollDetailPage(formName, viewId, direction) {
