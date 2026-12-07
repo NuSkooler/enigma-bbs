@@ -88,6 +88,7 @@ function Client(/*input, output*/) {
     //  DA and CTDA replies are taken until the connect probes are done; see
     //  Client.prototype.endTerminalDetection
     this.terminalDetectionOpen = true;
+    this.takenDeviceAttributes = new Set(); //  kinds of reply taken
     this.ignoredDeviceAttributes = new Set(); //  what was logged as ignored
 
     Object.defineProperty(this, 'currentTheme', {
@@ -400,37 +401,34 @@ Client.prototype.restoreIdleLogoutSeconds = function () {
 };
 
 //
-//  Turn away a connection that is not being served (every node is busy):
-//  tell the caller why where the transport has a terminal already, then end
-//  it. The client is never tracked, so none of the usual 'end' or 'close'
-//  handling applies. SSH has no terminal until its shell opens and does this
-//  its own way; see core/servers/login/ssh.js.
-//
-//  |message| may come from an art file (see getAllNodesBusyMessage() in
-//  core/login_server_module.js): pipe colour codes in it are rendered.
-//  There is no session to resolve MCI codes against, so those show as
-//  written (which is why this is pipe_codes.js, not color_codes.js and the
-//  MCI resolver it loads).
-//
-//
 //  A device attributes reply (DA: which terminal this is; CTDA: what a CTerm
 //  can do) answers the queries the connect probes send. The input decoder
 //  takes one out of the input whenever it comes, so no part of it reaches a
 //  menu as keys, but it only counts while terminal detection is going on:
 //  from the connection until the probes are done and the first menu is
-//  about to start (core/connect.js calls endTerminalDetection()). A terminal
-//  that answers late, while a later probe still waits, is taken as before.
-//  One that comes after that (typed or pasted by the caller, or a terminal
-//  answering a query that reached it in text) is ignored, so the terminal
-//  type and its capabilities are settled once for the session. Each kind
-//  is logged once, at debug level.
+//  about to start (core/connect.js calls endTerminalDetection()). The DA
+//  query goes out first and a terminal answers in order, so its reply
+//  comes ahead of the cursor position replies the later probes wait for: a
+//  slow terminal's reply still comes in time. For one that answers later
+//  still, the first reply of each kind after detection is taken if none
+//  came during it. Any other one after detection (typed or pasted by the
+//  caller, or a terminal answering a query that reached it in text) is
+//  ignored, so the terminal type and its capabilities are settled once for
+//  the session. Each kind ignored is logged once, at debug level.
 //
 Client.prototype.endTerminalDetection = function () {
     this.terminalDetectionOpen = false;
 };
 
 Client.prototype.takesDeviceAttributes = function (kind, reply) {
-    if (this.terminalDetectionOpen) {
+    if (this.terminalDetectionOpen || !this.takenDeviceAttributes.has(kind)) {
+        if (!this.terminalDetectionOpen && this.log) {
+            this.log.debug(
+                { kind, reply },
+                'Device attributes reply after terminal detection taken (none came during it)'
+            );
+        }
+        this.takenDeviceAttributes.add(kind);
         return true;
     }
     if (!this.ignoredDeviceAttributes.has(kind) && this.log) {
@@ -443,6 +441,19 @@ Client.prototype.takesDeviceAttributes = function (kind, reply) {
     return false;
 };
 
+//
+//  Turn away a connection that is not being served (every node is busy):
+//  tell the caller why where the transport has a terminal already, then end
+//  it. The client is never tracked, so none of the usual 'end' or 'close'
+//  handling applies. SSH has no terminal until its shell opens and does this
+//  its own way; see core/servers/login/ssh.js.
+//
+//  |message| may come from an art file (see getAllNodesBusyMessage() in
+//  core/login_server_module.js): pipe colour codes in it are rendered.
+//  There is no session to resolve MCI codes against, so those show as
+//  written (which is why this is pipe_codes.js, not color_codes.js and the
+//  MCI resolver it loads).
+//
 Client.prototype.refuseConnection = function (message) {
     if (this.term) {
         this.term.write(`\n${PipeCodes.render(message)}\n`);

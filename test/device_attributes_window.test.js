@@ -102,6 +102,19 @@ describe('Device attributes window (#1248)', function () {
         assert.equal(reported.length, 1);
     });
 
+    it('takes the first reply of each kind after detection if none came during it, once', function () {
+        client.endTerminalDetection();
+        send(CTERM_DA); //  a slow terminal's answer
+        assert.equal(client.term.termClient, 'cterm');
+        send(ICY_DA); //  a second one is not taken
+        assert.equal(client.term.termClient, 'cterm');
+
+        send('\x1b[<0;1;2;3c');
+        assert.deepEqual(client.term.termCapabilities.ctda, [1, 2, 3]);
+        send('\x1b[<0;1;2;3;5;6;7c');
+        assert.deepEqual(client.term.termCapabilities.ctda, [1, 2, 3]);
+    });
+
     it('connectEntry() ends detection only after the probes, before the first menu', function (done) {
         this.timeout(3000);
         const events = [];
