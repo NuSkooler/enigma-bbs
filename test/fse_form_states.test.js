@@ -1159,7 +1159,7 @@ describe('FSE form states (F3b)', () => {
             assert.equal(calls.length, 0);
             assert.deepEqual(result, [null]);
             assert.equal(attachedForms(vcs).length, 1, attachedForms(vcs).join());
-            assert.equal(inst.footerMode, 'editorMenu');
+            assert.equal(inst.footerMode, 'editorMenu', 'mode as before');
         });
 
         it('a recipient already resolved (toUserId): the To text is not looked up on save', () => {
@@ -1182,6 +1182,41 @@ describe('FSE form states (F3b)', () => {
             inst.menuMethods.editModeMenuSave({}, {}, () => {});
             assert.equal(calls.length, 1);
             assert.equal(v.to.hasFocus, true);
+        });
+
+        it('left during async header validation: nothing is saved', () => {
+            const { inst, v, vcs } = toBody(startCompose(compose()));
+            fill(v, 'All', 'A subject');
+            vcs.header.validateView = (view, cb) => {
+                inst.leave();
+                return cb(null);
+            };
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            inst.menuMethods.editModeMenuSave({}, {}, () => {});
+            assert.equal(calls.length, 0, 'getMessage ran after the menu was left');
+            assert.equal(v.errMsg.getData(), '', 'nothing written to the views');
+        });
+
+        it('left while the editor footer is shown: the header is not given the keys', () => {
+            const { client, inst, v } = toBody(startCompose(compose()));
+            fill(v, 'All', '');
+            key(client, undefined, ESC);
+            inst.prepViewControllerWithArt = (name, formId, opts, cb) => {
+                inst.leave();
+                return cb(null);
+            };
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            inst.menuMethods.editModeMenuSave({}, {}, () => {});
+            assert.equal(calls.length, 0);
+            assert.ok(!inst._changingSubject, 'header focus was not set up');
         });
 
         it('a filled header: the save goes on to build the message', () => {
