@@ -21,6 +21,7 @@ const UserProps = require('./user_property.js');
 const { Errors, ErrorReasons } = require('./enig_error.js');
 const { getThemeArt } = require('./theme.js');
 const { pipeToAnsi, stripMciColorCodes } = require('./color_codes.js');
+const { stripTerminalControls } = require('./string_util.js');
 const stringFormat = require('./string_format.js');
 const StatLog = require('./stat_log.js');
 const Log = require('./logger.js').log;
@@ -801,8 +802,10 @@ class Achievements {
                                     message: itemText,
                                 });
 
-                                const contents = pipeToAnsi(
-                                    stringFormat(contentsFormat, artFormatObj)
+                                //  the art is the theme's; the text carries
+                                //  user names and locations
+                                const contents = stripTerminalControls(
+                                    pipeToAnsi(stringFormat(contentsFormat, artFormatObj))
                                 );
 
                                 interruptItems[itemType].contents = `${

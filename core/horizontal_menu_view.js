@@ -2,9 +2,6 @@
 
 const { MenuView } = require('./menu_view.js');
 const strUtil = require('./string_util.js');
-const formatString = require('./string_format');
-const { pipeToAnsi } = require('./color_codes.js');
-const PipeCodes = require('./pipe_codes.js');
 const { goto } = require('./ansi_term.js');
 
 //  Items are drawn already rendered: only ANSI escapes are codes.
@@ -45,9 +42,10 @@ class HorizontalMenuView extends MenuView {
                     //  Measure the visual (rendered) width of the format string so
                     //  extra characters added by the format (e.g. brackets, pipe codes)
                     //  are accounted for and items don't overlap.
-                    itemWidth = PipeCodes.renderWithWidth(
-                        formatString(this.itemFormat, this.items[i])
-                    ).width;
+                    itemWidth = strUtil.renderStringLength(
+                        this.renderItemFormat(this.itemFormat, this.items[i]),
+                        ANSI_ONLY
+                    );
                 } else {
                     itemWidth = strUtil.renderStringLength(this.items[i].text, ANSI_ONLY);
                 }
@@ -87,13 +85,11 @@ class HorizontalMenuView extends MenuView {
             text = focusItem ? focusItem.text : item.text;
             sgr = '';
         } else if (this.complexItems) {
-            text = pipeToAnsi(
-                formatString(
-                    item.focused && this.focusItemFormat
-                        ? this.focusItemFormat
-                        : this.itemFormat,
-                    item
-                )
+            text = this.renderItemFormat(
+                item.focused && this.focusItemFormat
+                    ? this.focusItemFormat
+                    : this.itemFormat,
+                item
             );
             sgr = this.focusItemFormat
                 ? ''

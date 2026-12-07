@@ -1,0 +1,333 @@
+'use strict';
+
+//
+//  Single-row and list views draw text that may come from elsewhere (FTN,
+//  QWK, NNTP and ActivityPub subjects, user and file names): once its pipe
+//  codes are rendered, only text and colour reach the terminal (#1248).
+//
+
+const { strict: assert } = require('assert');
+
+const { TextView } = require('../core/text_view.js');
+const { EditTextView } = require('../core/edit_text_view.js');
+const { MaskEditTextView } = require('../core/mask_edit_text_view.js');
+const { VerticalMenuView } = require('../core/vertical_menu_view.js');
+const { HorizontalMenuView } = require('../core/horizontal_menu_view.js');
+const { FullMenuView } = require('../core/full_menu_view.js');
+const { SpinnerMenuView } = require('../core/spinner_menu_view.js');
+const { TableView } = require('../core/table_view.js');
+const { StatusBarView } = require('../core/status_bar_view.js');
+const { TickerView } = require('../core/ticker_view.js');
+
+const ESC = '\x1b';
+const CSI = `${ESC}[`;
+const BEL = '\x07';
+
+//  One of each kind: DL, ED, SU, window op, ECH, VPA, IND, RIS, BS, VT, FF,
+//  BEL, OSC, C1 CSI, alternate screen, DECALN, and a colour (kept)
+const HOSTILE =
+    `A${CSI}MB${CSI}2JC${CSI}5SD${CSI}8;1;1tE${CSI}5XF${CSI}3dG${ESC}DH${ESC}cI` +
+    `\x08J\x0bK\x0cL${BEL}M${ESC}]0;t${BEL}N\x9b2JO${CSI}?1049hP${ESC}#8Q${CSI}1;31mR`;
+const HOSTILE_TEXT = 'ABCDEFGHIJKLMNOPQR';
+
+function makeClient(termWidth = 80) {
+    const writes = [];
+    return {
+        term: {
+            termWidth,
+            termHeight: 25,
+            outputEncoding: 'cp437',
+            write: s => writes.push(String(s)),
+            rawWrite: s => writes.push(String(s)),
+        },
+        log: {
+            trace() {},
+            debug() {},
+            info() {},
+            warn() {},
+            error() {},
+            fatal() {},
+        },
+        writes,
+    };
+}
+
+/* eslint-disable no-control-regex */
+//  What a view writes for itself: cursor position, colour, cursor shown or
+//  hidden, erase to the end of the line
+const VIEW_OWN = /\x1b\[\d+;\d+H|\x1b\[[0-9;]*m|\x1b\[\?25[hl]|\x1b\[[0-2]?K/g;
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
+/* eslint-enable no-control-regex */
+
+//  Everything |client| was sent, less what the view writes for itself: no
+//  control character may be left
+function assertOnlyText(client, label) {
+    const rest = client.writes.join('').replace(VIEW_OWN, '');
+    const m = CONTROL.exec(rest);
+    assert.equal(
+        m,
+        null,
+        `${label}: control ${m && JSON.stringify(m[0])} in ${JSON.stringify(rest)}`
+    );
+    return rest;
+}
+
+const drawn = client => client.writes.join('').replace(VIEW_OWN, '');
+
+describe('Views: text from elsewhere (#1248)', function () {
+    describe('TextView', function () {
+        function makeTextView(width = 60, opts = {}) {
+            const client = makeClient();
+            const view = new TextView(
+                Object.assign(
+                    {
+                        client,
+                        id: 1,
+                        position: { row: 1, col: 1 },
+                        dimens: { width },
+                    },
+                    opts
+                )
+            );
+            client.writes.length = 0;
+            return { client, view };
+        }
+
+        it('draws only the text and colour of the hostile string', function () {
+            const { client, view } = makeTextView();
+            view.setText(HOSTILE);
+            const rest = assertOnlyText(client, 'TextView');
+            assert.ok(rest.includes(HOSTILE_TEXT), rest);
+            assert.ok(client.writes.join('').includes(`${CSI}1;31mR`));
+        });
+
+        it('a cursor code in the text does not move the cursor', function () {
+            const { client, view } = makeTextView();
+            view.setText('|CU05x');
+            assert.ok(!client.writes.join('').includes(`${CSI}5A`));
+            assert.ok(drawn(client).startsWith('x'));
+        });
+
+        it('a cursor forward code becomes spaces', function () {
+            const { client, view } = makeTextView();
+            view.setText('a|CF03b');
+            assert.ok(!client.writes.join('').includes(`${CSI}3C`));
+            assert.ok(drawn(client).startsWith('a   b'), drawn(client));
+        });
+
+        it('a TAB is a space', function () {
+            const { view } = makeTextView();
+            view.setText('a\tb');
+            assert.equal(view.getData(), 'a b');
+        });
+    });
+
+    describe('EditTextView', function () {
+        it('a reply subject set into the field keeps no controls', function () {
+            const client = makeClient();
+            const view = new EditTextView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 70 },
+                maxLength: 200,
+            });
+            client.writes.length = 0;
+            view.setText(`RE: ${HOSTILE}`);
+            assert.ok(!CONTROL.test(view.getData().replace(VIEW_OWN, '')));
+            assert.ok(view.getData().replace(VIEW_OWN, '').includes(HOSTILE_TEXT));
+            assertOnlyText(client, 'EditTextView');
+        });
+    });
+
+    describe('MaskEditTextView', function () {
+        it('an any-character slot takes no VT or FF', function () {
+            const client = makeClient();
+            const view = new MaskEditTextView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                maskPattern: '&&&&&',
+            });
+            view.setText('a\x0bb\x0cc');
+            assert.equal(view.getData(), 'abc');
+        });
+    });
+
+    describe('menus', function () {
+        function makeMenu(Cls, opts = {}) {
+            const client = makeClient();
+            const { itemFormat, focusItemFormat } = opts;
+            delete opts.itemFormat;
+            delete opts.focusItemFormat;
+            const view = new Cls(
+                Object.assign(
+                    {
+                        client,
+                        id: 1,
+                        position: { row: 2, col: 1 },
+                        dimens: { width: 60, height: 3 },
+                    },
+                    opts
+                )
+            );
+            if (itemFormat) {
+                view.setPropertyValue('itemFormat', itemFormat);
+            }
+            if (focusItemFormat) {
+                view.setPropertyValue('focusItemFormat', focusItemFormat);
+            }
+            return { client, view };
+        }
+
+        for (const Cls of [VerticalMenuView, HorizontalMenuView, FullMenuView]) {
+            it(`${Cls.name}: string items draw only text and colour`, function () {
+                const { client, view } = makeMenu(Cls);
+                view.setItems([HOSTILE, 'two']);
+                client.writes.length = 0;
+                view.redraw();
+                const rest = assertOnlyText(client, Cls.name);
+                assert.ok(rest.includes(HOSTILE_TEXT), rest);
+            });
+
+            it(`${Cls.name}: complex items draw only text and colour`, function () {
+                const { client, view } = makeMenu(Cls, {
+                    itemFormat: '{subject} {fileName}',
+                    focusItemFormat: '|15{subject} {fileName}',
+                });
+                const items = [
+                    { subject: HOSTILE, fileName: 'X\r\nY\tZ' },
+                    { subject: 'plain', fileName: 'f.zip' },
+                ];
+                view.setItems(items);
+                client.writes.length = 0;
+                view.redraw();
+                const rest = assertOnlyText(client, Cls.name);
+                assert.ok(rest.includes(HOSTILE_TEXT), rest);
+                //  the item objects are the caller's: unchanged
+                assert.equal(view.getItem(0).subject, HOSTILE);
+                assert.equal(view.getItem(0).fileName, 'X\r\nY\tZ');
+            });
+        }
+
+        it('VerticalMenuView: a line break or TAB in an item is a space', function () {
+            const { client, view } = makeMenu(VerticalMenuView, {
+                itemFormat: '{text}',
+            });
+            view.setItems([{ text: 'ab\r\ncd\tef' }]);
+            client.writes.length = 0;
+            view.redraw();
+            assert.ok(drawn(client).includes('ab  cd ef'), drawn(client));
+        });
+
+        it('VerticalMenuView: string items with cursor codes do not move', function () {
+            const { client, view } = makeMenu(VerticalMenuView);
+            view.setItems(['|CU03up', 'a|CF03b']);
+            client.writes.length = 0;
+            view.redraw();
+            const all = client.writes.join('');
+            assert.ok(!all.includes(`${CSI}3A`) && !all.includes(`${CSI}3C`), all);
+            assert.ok(drawn(client).includes('a   b'));
+        });
+
+        it('a focus item frame renders only text and colour', function () {
+            const { view } = makeMenu(VerticalMenuView, { itemFormat: '{subject}' });
+            view.setItems([{ subject: HOSTILE }]);
+            const frame = view.renderFocusItemFrame(view.getItem(0), '|15{subject}');
+            assert.ok(!CONTROL.test(frame.replace(VIEW_OWN, '')), JSON.stringify(frame));
+            assert.ok(frame.replace(VIEW_OWN, '').includes(HOSTILE_TEXT));
+        });
+
+        it('SpinnerMenuView: complex items draw only text and colour', function () {
+            const { client, view } = makeMenu(SpinnerMenuView, {
+                dimens: { width: 60, height: 1 },
+                itemFormat: '{subject}',
+            });
+            view.setItems([{ subject: HOSTILE }]);
+            client.writes.length = 0;
+            view.redraw();
+            const rest = assertOnlyText(client, 'SpinnerMenuView');
+            assert.ok(rest.includes(HOSTILE_TEXT), rest);
+        });
+
+        it('setFocusItems: draws only text and colour', function () {
+            const { client, view } = makeMenu(VerticalMenuView);
+            view.setItems(['one']);
+            view.setFocusItems([HOSTILE]);
+            view.setFocus(true);
+            client.writes.length = 0;
+            view.redraw();
+            assertOnlyText(client, 'focusItems');
+        });
+    });
+
+    describe('TableView', function () {
+        it('cells and the header draw only text and colour', function () {
+            const client = makeClient();
+            const view = new TableView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 70, height: 4 },
+                header: true,
+                columns: {
+                    subject: { width: 40, pipeCodes: true, label: `Subj${CSI}2J` },
+                    from: { width: 20, format: '{from}' },
+                },
+            });
+            view.setItems([{ subject: HOSTILE, from: `x${CSI}5Ay` }]);
+            client.writes.length = 0;
+            view.redraw();
+            const rest = assertOnlyText(client, 'TableView');
+            assert.ok(rest.includes('Subj'), rest);
+            assert.ok(rest.includes('xy'), rest);
+        });
+    });
+
+    describe('StatusBarView', function () {
+        it('text and panels draw only text and colour', function () {
+            const client = makeClient();
+            const view = new StatusBarView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 70, height: 1 },
+                text: '',
+                refreshInterval: 0,
+            });
+            view.setText(HOSTILE);
+            assertOnlyText(client, 'single');
+
+            const c2 = makeClient();
+            const panels = new StatusBarView({
+                client: c2,
+                id: 2,
+                position: { row: 1, col: 1 },
+                dimens: { width: 70, height: 1 },
+                panels: [{ name: 'a', width: 60 }],
+            });
+            c2.writes.length = 0;
+            panels.setPanel('a', HOSTILE);
+            assertOnlyText(c2, 'panel');
+        });
+    });
+
+    describe('TickerView', function () {
+        it('draws only text and colour', function () {
+            const client = makeClient();
+            const view = new TickerView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 40, height: 1 },
+                text: '',
+                motion: 'none',
+            });
+            view.setText(`x${ESC}]0;t${BEL}y\x0cz`);
+            client.writes.length = 0;
+            view.redraw();
+            assertOnlyText(client, 'ticker');
+            view.destroy && view.destroy();
+        });
+    });
+});

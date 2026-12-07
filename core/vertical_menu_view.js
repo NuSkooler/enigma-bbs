@@ -4,8 +4,6 @@
 const { MenuView } = require('./menu_view.js');
 const ansi = require('./ansi_term.js');
 const strUtil = require('./string_util.js');
-const formatString = require('./string_format');
-const { pipeToAnsi } = require('./color_codes.js');
 
 //  Items are drawn already rendered: only ANSI escapes are codes.
 const ANSI_ONLY = { dialect: 'ansi' };
@@ -98,13 +96,11 @@ class VerticalMenuView extends MenuView {
             text = focusItem ? focusItem.text : item.text;
             sgr = '';
         } else if (this.complexItems) {
-            text = pipeToAnsi(
-                formatString(
-                    item.focused && this.focusItemFormat
-                        ? this.focusItemFormat
-                        : this.itemFormat,
-                    item
-                )
+            text = this.renderItemFormat(
+                item.focused && this.focusItemFormat
+                    ? this.focusItemFormat
+                    : this.itemFormat,
+                item
             );
             sgr = this.focusItemFormat
                 ? ''

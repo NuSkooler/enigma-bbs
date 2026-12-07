@@ -5,7 +5,11 @@ const { View } = require('./view.js');
 const miscUtil = require('./misc_util.js');
 const { pipeToAnsi } = require('./color_codes.js');
 const formatString = require('./string_format');
-const { renderStringLength, renderSplitPos } = require('./string_util.js');
+const {
+    renderStringLength,
+    renderSplitPos,
+    stripRowControls,
+} = require('./string_util.js');
 const FrameClock = require('./frame_clock.js');
 const {
     DEFAULT_FRAME_INTERVAL_MS,
@@ -17,6 +21,26 @@ const {
 //  deps
 const assert = require('assert');
 const _ = require('lodash');
+
+//  An item is drawn on one row: TAB and line breaks become spaces
+// eslint-disable-next-line no-control-regex
+const LINE_CONTROLS = /[\t\r\n]/g;
+
+//  Item text drawn as it is: it may come from elsewhere (a subject, a user or
+//  file name), so once its pipe codes are rendered it keeps colour and
+//  nothing that moves the cursor (see stripRowControls())
+function itemDisplayText(text, client, disablePipe) {
+    const line = _.isString(text) ? text.replace(LINE_CONTROLS, ' ') : text;
+    let rendered = line;
+    if (!disablePipe) {
+        try {
+            rendered = pipeToAnsi(line, client);
+        } catch (e) {
+            rendered = line;
+        }
+    }
+    return stripRowControls(rendered);
+}
 
 //  Items are drawn already rendered: only ANSI escapes are codes.
 const ANSI_ONLY = { dialect: 'ansi' };
@@ -146,9 +170,17 @@ class MenuView extends View {
         return formats;
     }
 
+    //  |format| filled from |item| and rendered: what a complex item draws.
+    //  The item's fields may come from elsewhere (subjects, names), so the
+    //  result is cleaned as itemDisplayText() cleans item text. The item
+    //  itself is left as it is: callers read its fields back.
+    renderItemFormat(format, item) {
+        return itemDisplayText(formatString(format, item));
+    }
+
     //  |item| rendered with |format| (default: the one drawn now)
     renderFocusItemFrame(item, format = this.focusItemFrameFormat()) {
-        return pipeToAnsi(formatString(format, item));
+        return this.renderItemFormat(format, item);
     }
 
     //  The widest of every format |item| may show while focused
@@ -481,16 +513,7 @@ class MenuView extends View {
                           return item.text || '';
                       })();
 
-                let displayText;
-                if (this.disablePipe) {
-                    displayText = text;
-                } else {
-                    try {
-                        displayText = pipeToAnsi(text, this.client);
-                    } catch (e) {
-                        displayText = text;
-                    }
-                }
+                const displayText = itemDisplayText(text, this.client, this.disablePipe);
                 return Object.assign({}, { text: displayText }, stringItem ? {} : item);
             });
 
@@ -652,16 +675,7 @@ class MenuView extends View {
         if (items) {
             this.focusItems = [];
             items.forEach(itemText => {
-                let text;
-                if (this.disablePipe) {
-                    text = itemText;
-                } else {
-                    try {
-                        text = pipeToAnsi(itemText, this.client);
-                    } catch (e) {
-                        text = itemText;
-                    }
-                }
+                const text = itemDisplayText(itemText, this.client, this.disablePipe);
                 this.focusItems.push({ text });
             });
         }

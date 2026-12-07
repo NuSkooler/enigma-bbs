@@ -693,12 +693,16 @@ class TableView extends MenuView {
     }
 
     //  Text to draw: tabs and line breaks become spaces (they would move the
-    //  cursor and break the layout), then pipe codes are rendered
+    //  cursor and break the layout), then pipe codes are rendered; what may
+    //  have come from elsewhere keeps colour and nothing that moves the
+    //  cursor (strUtil.stripRowControls())
     _pipe(s) {
         if (isEmptyValue(s)) {
             return '';
         }
-        return pipeToAnsi(String(s).replace(LINE_CONTROLS, ' '), this.client);
+        return strUtil.stripRowControls(
+            pipeToAnsi(String(s).replace(LINE_CONTROLS, ' '), this.client)
+        );
     }
 
     //  A fill spec may carry its own colour: '|08─'. Returns { sgr, ch }.

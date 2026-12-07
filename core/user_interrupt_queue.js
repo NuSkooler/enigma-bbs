@@ -6,6 +6,7 @@ const Art = require('./art.js');
 const { getActiveConnections } = require('./client_connections.js');
 const ANSI = require('./ansi_term.js');
 const { pipeToAnsi } = require('./color_codes.js');
+const { stripTerminalControls } = require('./string_util.js');
 const { coverScreen } = require('./screen_cover.js');
 
 //  deps
@@ -156,8 +157,13 @@ class UserInterruptQueue {
                         maybePauseAndFinish();
                     });
                 } else {
+                    //  the text carries what users wrote (a node message, a
+                    //  page): colour and line breaks, nothing that moves the
+                    //  cursor
                     this.client.term.write(
-                        pipeToAnsi(`${interruptItem.text}\r\n\r\n`, this.client),
+                        stripTerminalControls(
+                            pipeToAnsi(`${interruptItem.text}\r\n\r\n`, this.client)
+                        ),
                         true,
                         () => {
                             maybePauseAndFinish();

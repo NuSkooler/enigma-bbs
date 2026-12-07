@@ -11,6 +11,7 @@ const {
     renderSubstr,
     renderStringLength,
     stripAllLineFeeds,
+    stripRowControls,
 } = require('./string_util.js');
 const { getPredefinedMCIFormatObject } = require('./predefined_mci');
 const stringFormat = require('./string_format');
@@ -121,7 +122,7 @@ class StatusBarView extends TextView {
         if (formatObj) {
             result = stringFormat(text, formatObj, { client: this.client });
         }
-        return pipeToAnsi(stripAllLineFeeds(result), this.client);
+        return stripRowControls(pipeToAnsi(stripAllLineFeeds(result), this.client));
     }
 
     //  ── Public panel API ─────────────────────────────────────────────────────
@@ -176,10 +177,11 @@ class StatusBarView extends TextView {
     }
 
     //  Process a value string the same way TextView.setText() would:
-    //  pipeToAnsi → stripAllLineFeeds → stylizeString with panel textStyle.
+    //  pipeToAnsi → stripAllLineFeeds → stylizeString with panel textStyle
+    //  (and cleaned the same way: a value may come from elsewhere).
     _processPanelValue(value, textStyle) {
         value = String(value == null ? '' : value);
-        value = pipeToAnsi(stripAllLineFeeds(value), this.client);
+        value = stripRowControls(pipeToAnsi(stripAllLineFeeds(value), this.client));
         return stylizeString(value, textStyle);
     }
 

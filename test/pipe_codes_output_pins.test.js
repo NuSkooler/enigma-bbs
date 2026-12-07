@@ -177,13 +177,14 @@ describe('Pipe code output pins', function () {
             assert.equal(parsed(`${ESC}[9999Cx`.repeat(1000)).plain.length, 100 * 1000);
         });
 
-        it('an escape that is not a colour is dropped; a lone ESC stays', function () {
+        it('an escape that is not a colour is dropped, a lone ESC with what it takes', function () {
             assert.deepEqual(parsed(`x${ESC}[?25my`), { plain: 'xy', colors: [] });
             assert.deepEqual(parsed(`x${ESC}(Cy${ESC}[2Jz`), {
                 plain: 'xyz',
                 colors: [],
             });
-            assert.deepEqual(parsed(`a${ESC}b`), { plain: 'a^[b', colors: [] });
+            //  ESC b is a two character escape to a terminal (#1248)
+            assert.deepEqual(parsed(`a${ESC}b`), { plain: 'a', colors: [] });
         });
 
         it('a text style effect is applied to the plain text', function () {

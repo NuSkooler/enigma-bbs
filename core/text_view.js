@@ -11,6 +11,7 @@ const {
     renderFirstChar,
     renderStringLength,
     stripAllLineFeeds,
+    stripRowControls,
 } = require('./string_util.js');
 const { pipeToAnsi } = require('./color_codes.js');
 const PipeCodes = require('./pipe_codes.js');
@@ -220,7 +221,10 @@ class TextView extends View {
             text = stringFormat(text, formatObj, { client: this.client });
         }
 
-        this.text = pipeToAnsi(stripAllLineFeeds(text), this.client);
+        //  the text may come from elsewhere (a subject, a name): after its
+        //  pipe codes are rendered it keeps colour, nothing that moves the
+        //  cursor (|CF## becomes spaces)
+        this.text = stripRowControls(pipeToAnsi(stripAllLineFeeds(text), this.client));
         if (this.maxLength > 0) {
             this.text = renderSubstr(this.text, 0, this.maxLength, ANSI_ONLY);
         }

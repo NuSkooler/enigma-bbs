@@ -56,6 +56,7 @@ exports.formatCount = formatCount;
 exports.stripAnsiControlCodes = stripAnsiControlCodes;
 exports.stripAllControlCodes = stripAllControlCodes;
 exports.stripTerminalControls = stripTerminalControls;
+exports.stripRowControls = stripRowControls;
 exports.isAnsi = isAnsi;
 exports.isAnsiLine = isAnsiLine;
 exports.isFormattedLine = isFormattedLine;
@@ -1219,6 +1220,25 @@ function stripTerminalControls(input, options = {}) {
     }
 
     return out;
+}
+
+//
+//  Text a view draws in one row (TextView, menu items, TableView cells, the
+//  status bar, the ticker), once its pipe codes are rendered: it may hold
+//  text from elsewhere (a subject, a user or file name), and the view itself
+//  positions every row. Colour stays; TAB becomes a space, a line break is
+//  removed; cursor forward becomes spaces (up to the 99 columns |CF99 moves);
+//  the board's own OSC 8 hyperlinks (a download link) are kept. Anything
+//  else that would move the cursor or change the screen is removed.
+//
+const TC_ROW_OPTIONS = Object.freeze({
+    singleLine: true,
+    hyperlinks: true,
+    maxCufSpaces: 99,
+});
+
+function stripRowControls(s) {
+    return stripTerminalControls(s, TC_ROW_OPTIONS);
 }
 
 function isAnsiLine(line) {

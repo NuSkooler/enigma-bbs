@@ -192,7 +192,12 @@ class MaskEditTextView extends TextView {
 
         if (this.lineBuffer) {
             //  Bounded by the pattern, so no separate maxLength truncation.
-            const raw = this._slotCharsFromText(text == null ? '' : String(text));
+            //  ('&' slots take any \s: no VT or FF, a TAB is a space)
+            const raw = this._slotCharsFromText(
+                strUtil.stripTerminalControls(text == null ? '' : String(text), {
+                    singleLine: true,
+                })
+            );
             this.lineBuffer.lines[0] = {
                 chars: raw,
                 attrs: new Uint32Array(raw.length),

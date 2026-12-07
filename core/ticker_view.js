@@ -8,6 +8,7 @@ const {
     pad: padStr,
     stylizePlainTextPieces,
     stripAllLineFeeds,
+    stripTerminalControls,
 } = require('./string_util.js');
 const stringFormat = require('./string_format');
 const { getPredefinedMCIFormatObject } = require('./predefined_mci');
@@ -174,7 +175,8 @@ class TickerView extends View {
     //
     //  Other escapes cannot scroll one character at a time: a cursor forward
     //  (ESC[nC, from |CF##) becomes n spaces, as export stripping does, and
-    //  the rest (|CB##, |CU##, |CD##, an ESC in an MCI value) are dropped.
+    //  the rest (|CB##, |CU##, |CD##, an ESC in an MCI value) are dropped,
+    //  and so is any other control sequence or character (#1248).
     _parseRendered(ansiText) {
         let plain = '';
         const colors = [];
@@ -191,7 +193,10 @@ class TickerView extends View {
         PipeCodes.walk(ansiText, ANSI_ONLY, (type, start, end, value) => {
             const raw = ansiText.slice(start, end);
             if (PipeCodes.T.ANSI !== type) {
-                return addText(raw);
+                //  text may come from elsewhere: what is left of an escape
+                //  the walk did not take (OSC, a lone ESC and the character
+                //  it takes) and the controls that move the cursor go
+                return addText(stripTerminalControls(raw, { singleLine: true }));
             }
             if ('m' === value.cmd && SGR_RE.test(raw)) {
                 currentColor = raw;
