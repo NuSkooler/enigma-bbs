@@ -301,6 +301,14 @@ const MESSAGE_INDEX_AND_TRIGGERS_SQL = `
             CREATE INDEX IF NOT EXISTS message_by_area_tag_index
                 ON message (area_tag);
 
+            --  An area's messages by date, for "the lowest ID dated after X"
+            --  (a new scan floor, set_newscan_date): it holds the date, so
+            --  answering does not read each row. The date is a late column,
+            --  after the body, so reading it from the table reads the message.
+            --  Runs on every start: an existing database builds it once.
+            CREATE INDEX IF NOT EXISTS message_by_area_tag_modified_timestamp_index
+                ON message (area_tag, modified_timestamp);
+
             CREATE TRIGGER IF NOT EXISTS message_before_update BEFORE UPDATE ON message BEGIN
                 DELETE FROM message_fts WHERE docid=old.rowid;
             END;
