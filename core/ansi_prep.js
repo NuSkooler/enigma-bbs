@@ -6,7 +6,33 @@ const ANSIEscapeParser = require('./ansi_escape_parser.js').ANSIEscapeParser;
 const ANSI = require('./ansi_term.js');
 const { splitTextAtTerms, renderStringLength } = require('./string_util.js');
 
+//
+//  Renders |input| (ANSI) to lines of text. |cb| is called once: with the
+//  text, or with the error if anything in the rendering throws. Whatever
+//  |cb| itself throws is not ours, and is not caught.
+//
 module.exports = function ansiPrep(input, options, cb) {
+    let called = false;
+
+    const once = (err, out) => {
+        if (called) {
+            return undefined;
+        }
+        called = true;
+        return cb(err, out);
+    };
+
+    try {
+        return prep(input, options, once);
+    } catch (e) {
+        if (called) {
+            throw e;
+        }
+        return once(e);
+    }
+};
+
+function prep(input, options, cb) {
     if (!input) {
         return cb(null, '');
     }
@@ -273,4 +299,4 @@ module.exports = function ansiPrep(input, options, cb) {
     });
 
     parser.parse(input);
-};
+}

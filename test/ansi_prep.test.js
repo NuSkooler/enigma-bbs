@@ -3,6 +3,8 @@
 const { strict: assert } = require('assert');
 
 const ansiPrep = require('../core/ansi_prep.js');
+const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
+const { parserThrowsOn } = require('./helpers/parser_throws.js');
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 
@@ -129,6 +131,38 @@ describe('ansiPrep', () => {
             const lines = out.split('\r\n');
             //  Row 2 should start with an escape sequence (initialSgr applied).
             assert.ok(lines[2].startsWith('\x1b'), 'row 2 starts with SGR escape');
+        });
+    });
+
+    describe('a rendering that throws', () => {
+        it('calls back with the error, once, and does not throw', () => {
+            const restore = parserThrowsOn(ANSIEscapeParser, 'm');
+            const calls = [];
+            try {
+                assert.doesNotThrow(() =>
+                    ansiPrep('a\x1b[1mb', { cols: 80, rows: 'auto' }, (err, out) =>
+                        calls.push([err, out])
+                    )
+                );
+            } finally {
+                restore();
+            }
+            assert.equal(calls.length, 1);
+            assert.ok(calls[0][0] instanceof Error);
+            assert.equal(calls[0][1], undefined);
+        });
+
+        it('a callback that throws is not called again, and its error is not swallowed', () => {
+            let calls = 0;
+            assert.throws(
+                () =>
+                    ansiPrep('plain', { cols: 80, rows: 'auto' }, () => {
+                        calls += 1;
+                        throw new Error('from the callback');
+                    }),
+                /from the callback/
+            );
+            assert.equal(calls, 1);
         });
     });
 });

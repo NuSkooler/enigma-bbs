@@ -1065,10 +1065,11 @@ function displayThemeArt(options, cb) {
                     !artInfo.rip
                 ) {
                     AnsiPrep(artInfo.data, options.ansiPrepOptions, (err, prepped) => {
+                        //  art that could not be prepared is shown as it is
                         if (!err && prepped) {
                             artInfo.data = prepped;
-                            return callback(null, artInfo);
                         }
+                        return callback(null, artInfo);
                     });
                 } else {
                     return callback(null, artInfo);
