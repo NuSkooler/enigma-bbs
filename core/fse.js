@@ -384,6 +384,92 @@ exports.FullScreenEditorModule =
             return cb(err, null);
         }
 
+        //  Check the header fields before a message is saved, with the same
+        //  validators (and the same error message) as leaving a field. Escape
+        //  from the header goes to the body without validating, so an empty
+        //  To or subject could otherwise be posted (#1265). On the first field
+        //  that fails the save is refused: the footer is back to the editor,
+        //  the field has the keys, and cb gets the error.
+        validateHeaderForSave(cb) {
+            const header = this.viewControllers.header;
+            const ids = [MciViewIds.header.to, MciViewIds.header.subject];
+
+            const next = () => {
+                if (this.hasLeftMenu()) {
+                    return cb(this._leftMenuAbort());
+                }
+                const id = ids.shift();
+                if (undefined === id) {
+                    return cb(null);
+                }
+                const view = header.getView(id);
+
+                const done = err => {
+                    if (!err) {
+                        return next();
+                    }
+                    //  marked here, so callers need not infer a refusal from
+                    //  what the validation listener added to the error
+                    err.headerRefused = true;
+                    return this._focusInvalidHeaderField(view, () => cb(err));
+                };
+
+                //  The recipient is already resolved (toUserId, as the fixed
+                //  sysop address): the To text is not looked up on save, so it
+                //  is only checked for being empty.
+                if (id === MciViewIds.header.to && this.toUserId > 0) {
+                    if (view && !view.getData()) {
+                        return header.validateView(view, done);
+                    }
+                    return next();
+                }
+
+                return header.validateView(view, done);
+            };
+
+            return next();
+        }
+
+        //  The save is stopped quietly when the menu was left meanwhile (the
+        //  To lookup is asynchronous): the callers treat headerRefused as
+        //  "stop, nothing to show".
+        _leftMenuAbort() {
+            const err = new Error('Menu left');
+            err.headerRefused = true;
+            return err;
+        }
+
+        _focusInvalidHeaderField(view, cb) {
+            const finish = () => {
+                if (this.hasLeftMenu()) {
+                    return cb();
+                }
+                //  Escape or Enter then return to the body, as for a subject
+                //  change, rather than leaving the editor
+                this._changingSubject = true;
+                FormLifecycle.deactivate(this.viewControllers.body);
+                this._activateHeaderAt(view.id, { keepError: true });
+                return cb();
+            };
+
+            if ('editor' === this.footerMode) {
+                return finish();
+            }
+
+            const savedFooterMode = this.footerMode;
+            this.footerMode = 'editor';
+            return this.switchFooter(err => {
+                if (err) {
+                    //  switchFooter() gave the keys back to the footer it had
+                    //  covered; leave it so: one form takes keys, and the
+                    //  message is shown. The save is still refused.
+                    this.footerMode = savedFooterMode;
+                    return cb();
+                }
+                return finish();
+            });
+        }
+
         //  Toggle between the inline editor footer and the ESC command menu.
         //  Clears any stale error text, switches footer mode, then transfers
         //  keyboard focus to the appropriate ViewController.
@@ -2106,9 +2192,13 @@ exports.FullScreenEditorModule =
         //  nothing took them: a subject or To emptied, Escape back to the
         //  body, then Ctrl-A (#1151). Leaving a header field (Enter, Tab)
         //  still validates it, as before.
-        _activateHeaderAt(viewId) {
+        //  keepError leaves the error line as is: a save refused for an
+        //  empty field has just written why there.
+        _activateHeaderAt(viewId, { keepError = false } = {}) {
             const header = this.viewControllers.header;
-            const errMsgView = header.getView(MciViewIds.header.errorMsg);
+            const errMsgView = keepError
+                ? null
+                : header.getView(MciViewIds.header.errorMsg);
             if (errMsgView) {
                 errMsgView.clearText();
             }

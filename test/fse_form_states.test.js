@@ -13,7 +13,9 @@ const { MultiLineEditTextView } = require('../core/multi_line_edit_text_view.js'
 const { HorizontalMenuView } = require('../core/horizontal_menu_view.js');
 const { VerticalMenuView } = require('../core/vertical_menu_view.js');
 const FormState = require('../core/form_state.js');
+const { TextView } = require('../core/text_view.js');
 const { Errors, ErrorReasons } = require('../core/enig_error.js');
+const { validateMessageSubject } = require('../core/system_view_validate.js');
 const fs = require('fs');
 
 //
@@ -1013,6 +1015,223 @@ describe('FSE form states (F3b)', () => {
 
             key(client, undefined, CTRL('a'));
             assert.equal(cleared, 1);
+        });
+    });
+
+    //
+    //  Escape from the header goes to the body without validating, so a
+    //  message could be saved with an empty subject or To (#1265).
+    //
+    describe('save with an empty header field (#1265)', () => {
+        let areaConfig;
+        let AreaPostFSEModule;
+
+        before(() => {
+            areaConfig = configModule._pushTestConfig(
+                Object.assign({}, MENU_CONFIG, {
+                    messageConferences: { c: { areas: { a: {} } } },
+                })
+            );
+            AreaPostFSEModule = require('../core/msg_area_post_fse.js').getModule;
+        });
+        after(() => {
+            configModule._popTestConfig(areaConfig);
+        });
+
+        const REQUIRED = 'Field cannot be empty';
+
+        //  the stock validators of the header, and the message line
+        function compose(opts) {
+            const ed = makeEditor(AreaPostFSEModule, opts);
+            const errMsg = new TextView({
+                client: ed.client,
+                id: 4,
+                position: { row: 4, col: 10 },
+                dimens: { width: 30 },
+            });
+            ed.vcs.header.addView(errMsg);
+            ed.v.errMsg = errMsg;
+            ed.v.to.validate = (data, cb) =>
+                cb(
+                    data && data.length > 0
+                        ? null
+                        : Errors.ValidationFailed(REQUIRED, ErrorReasons.ValueTooShort)
+                );
+            ed.v.subject.validate = validateMessageSubject;
+            ed.inst.messageAreaTag = 'a';
+
+            return ed;
+        }
+
+        function fill(v, to, subject) {
+            v.to.setText(to);
+            v.subject.setText(subject);
+        }
+
+        it('an empty subject: the save is refused, with the message shown and the subject focused', () => {
+            const { client, inst, v, vcs } = toBody(startCompose(compose()));
+            fill(v, 'All', '');
+            v.message.setText('body text');
+
+            //  Escape menu, then Save
+            key(client, undefined, ESC);
+            assert.equal(inst.footerMode, 'editorMenu');
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            let result;
+            inst.menuMethods.editModeMenuSave({}, {}, (...a) => (result = a));
+
+            assert.equal(calls.length, 0, 'nothing was built or saved');
+            assert.deepEqual(result, [null], 'the editor stays open, no error');
+            assert.ok(v.errMsg.getData().includes('Subject too short'));
+            assert.equal(inst.footerMode, 'editor');
+            assert.equal(v.subject.hasFocus, true);
+            assert.deepEqual(attachedForms(vcs), ['footerEditor', 'header']);
+
+            //  a key goes to the subject, and Escape returns to the body
+            type(client, 'Hello');
+            assert.equal(v.subject.getData(), 'Hello');
+            assert.equal(v.message.getData(), 'body text');
+            key(client, undefined, ESC);
+            assert.deepEqual(attachedForms(vcs), ['body', 'footerEditor']);
+        });
+
+        it('Ctrl-S with an empty subject is refused the same way', () => {
+            const { inst, v, vcs } = toBody(startCompose(compose()));
+            fill(v, 'All', '');
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            inst.menuMethods.editModeQuickSave({}, {}, () => {});
+            assert.equal(calls.length, 0);
+            assert.equal(v.subject.hasFocus, true);
+            assert.deepEqual(attachedForms(vcs), ['footerEditor', 'header']);
+        });
+
+        it('an empty To is refused, with To focused', () => {
+            const { inst, v } = toBody(startCompose(compose()));
+            fill(v, '', 'A subject');
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            inst.menuMethods.editModeMenuSave({}, {}, () => {});
+            assert.equal(calls.length, 0);
+            assert.ok(v.errMsg.getData().includes(REQUIRED));
+            assert.equal(v.to.hasFocus, true);
+        });
+
+        it('the refusal does not depend on the validation listener', () => {
+            const { inst, v } = toBody(startCompose(compose()));
+            fill(v, 'All', '');
+            delete inst.menuMethods.viewValidationListener;
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            let result;
+            inst.menuMethods.editModeMenuSave({}, {}, (...a) => (result = a));
+            assert.equal(calls.length, 0);
+            assert.deepEqual(result, [null]);
+            assert.equal(v.subject.hasFocus, true);
+        });
+
+        it('no editor footer to show: the save is refused and one form takes the keys', () => {
+            const { client, inst, v, vcs } = toBody(startCompose(compose()));
+            fill(v, 'All', '');
+            key(client, undefined, ESC);
+            inst.prepViewControllerWithArt = (name, formId, opts, cb) =>
+                cb(new Error('no art'));
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            let result;
+            inst.menuMethods.editModeMenuSave({}, {}, (...a) => (result = a));
+            assert.equal(calls.length, 0);
+            assert.deepEqual(result, [null]);
+            assert.equal(attachedForms(vcs).length, 1, attachedForms(vcs).join());
+            assert.equal(inst.footerMode, 'editorMenu', 'mode as before');
+        });
+
+        it('a recipient already resolved (toUserId): the To text is not looked up on save', () => {
+            const { inst, v } = toBody(startCompose(compose()));
+            inst.toUserId = 7;
+            //  as a lookup of a renamed or deleted user would
+            v.to.validate = (data, cb) =>
+                cb(Errors.ValidationFailed('No such user', ErrorReasons.ValueInvalid));
+            fill(v, 'Gone', 'A subject');
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            inst.menuMethods.editModeMenuSave({}, {}, () => {});
+            assert.equal(calls.length, 1, 'goes on to build the message');
+
+            //  an emptied To is still refused
+            v.to.setText('');
+            inst.menuMethods.editModeMenuSave({}, {}, () => {});
+            assert.equal(calls.length, 1);
+            assert.equal(v.to.hasFocus, true);
+        });
+
+        it('left during async header validation: nothing is saved', () => {
+            const { inst, v, vcs } = toBody(startCompose(compose()));
+            fill(v, 'All', 'A subject');
+            vcs.header.validateView = (view, cb) => {
+                inst.leave();
+                return cb(null);
+            };
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            inst.menuMethods.editModeMenuSave({}, {}, () => {});
+            assert.equal(calls.length, 0, 'getMessage ran after the menu was left');
+            assert.equal(v.errMsg.getData(), '', 'nothing written to the views');
+        });
+
+        it('left while the editor footer is shown: the header is not given the keys', () => {
+            const { client, inst, v } = toBody(startCompose(compose()));
+            fill(v, 'All', '');
+            key(client, undefined, ESC);
+            inst.prepViewControllerWithArt = (name, formId, opts, cb) => {
+                inst.leave();
+                return cb(null);
+            };
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            inst.menuMethods.editModeMenuSave({}, {}, () => {});
+            assert.equal(calls.length, 0);
+            assert.ok(!inst._changingSubject, 'header focus was not set up');
+        });
+
+        it('a filled header: the save goes on to build the message', () => {
+            const { inst, v } = toBody(startCompose(compose()));
+            fill(v, 'All', 'A subject');
+            const calls = [];
+            inst.getMessage = cb => {
+                calls.push(1);
+                return cb(new Error('stop here'));
+            };
+            let result;
+            inst.menuMethods.editModeMenuSave({}, {}, (...a) => (result = a));
+            assert.equal(calls.length, 1);
+            assert.equal(result[0].message, 'stop here');
+            assert.equal(v.errMsg.getData(), 'stop here');
         });
     });
 
