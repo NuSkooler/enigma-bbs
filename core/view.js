@@ -249,6 +249,19 @@ class View extends events.EventEmitter {
         return clampCursorForward(text, width);
     }
 
+    //  The columns a row of this view may move the cursor over: its width,
+    //  or, when it has none (0 or unset: a %TL or %HM from art with no
+    //  width, a status bar), what is left of the terminal row from |col|.
+    //  undefined when neither is known.
+    rowWidth(col = this.position.col) {
+        const width = this.dimens && this.dimens.width;
+        if (width > 0) {
+            return width;
+        }
+        const termWidth = this.client && this.client.term && this.client.term.termWidth;
+        return termWidth > 0 && col > 0 ? Math.max(0, termWidth - col + 1) : undefined;
+    }
+
     setPosition(pos) {
         //
         //  Allow the following forms: [row, col], { row : r, col : c }, or (row, col)

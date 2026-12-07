@@ -156,30 +156,24 @@ describe('Pipe code output pins', function () {
         it('cursor codes rendered with a client', function () {
             const RED = '^[[1;31m';
             const GREEN = '^[[1;32m';
-            //  a cursor forward: SKIP columns, drawn as moves
-            const K = '\ue000';
             assert.deepEqual(parsed('|12ab|CF03|10cd'), {
-                plain: `ab${K}${K}${K}cd`,
+                plain: 'ab   cd',
                 colors: [RED, RED, RED, RED, RED, GREEN, GREEN],
             });
-            assert.deepEqual(parsed('AB|CF03CD'), {
-                plain: `AB${K}${K}${K}CD`,
-                colors: [],
-            });
+            assert.deepEqual(parsed('AB|CF03CD'), { plain: 'AB   CD', colors: [] });
             assert.deepEqual(parsed('|12AB|CB02CD'), {
                 plain: 'ABCD',
                 colors: [RED, RED, RED, RED],
             });
             assert.deepEqual(parsed(`a${ESC}[Cb${ESC}[;Cc${ESC}[0Cd${ESC}[2;5Ce`), {
-                plain: `a${K}b${K}cd${K}${K}e`,
+                plain: 'a b cd  e',
                 colors: [],
             });
         });
 
-        it('a cursor forward moves at most 99 columns', function () {
-            const K = '\ue000';
-            assert.equal(parsed('a|CF99b').plain, `a${K.repeat(99)}b`);
-            assert.equal(parsed(`x${ESC}[9999Cy`).plain, `x${K.repeat(99)}y`);
+        it('a cursor forward becomes at most 99 spaces', function () {
+            assert.equal(parsed('a|CF99b').plain, `a${' '.repeat(99)}b`);
+            assert.equal(parsed(`x${ESC}[9999Cy`).plain, `x${' '.repeat(99)}y`);
             assert.equal(parsed(`${ESC}[9999Cx`.repeat(1000)).plain.length, 100 * 1000);
         });
 
@@ -203,7 +197,7 @@ describe('Pipe code output pins', function () {
         it('switching to a text style effect re-bakes the plain text', function () {
             const { view } = makeTicker('|04he|07llo|CF02!');
             view.setPropertyValue('effect', 'upper');
-            assert.equal(view._plainText, 'HELLO\ue000\ue000!');
+            assert.equal(show(view._plainText), 'HELLO  !');
         });
 
         //  the plain text is styled as plain text: a '|' left from '||' is a

@@ -282,6 +282,84 @@ describe('Views: text from elsewhere (#1248)', function () {
             assert.ok(drawn(client).includes('ab  cd ef'), drawn(client));
         });
 
+        //  no width (0: a %TL or %HM from art without one): the room left
+        //  on the terminal row
+        it('views with no width keep the move, inside the terminal row', function () {
+            const tl = makeClient();
+            const text = new TextView({
+                client: tl,
+                id: 1,
+                position: { row: 2, col: 10 },
+            });
+            assert.equal(text.dimens.width, 0);
+            text.setText('Node|CF031 of|CF025');
+            assert.ok(tl.writes.join('').includes(`Node${CSI}3C1 of${CSI}2C5`));
+
+            const edge = makeClient();
+            const near = new TextView({
+                client: edge,
+                id: 1,
+                position: { row: 2, col: 75 },
+            });
+            near.setText('a|CF20b'); //  its default maxLength (termWidth - col) cuts it
+            const nearOut = edge.writes.join('');
+            assert.ok(nearOut.includes(`a${CSI}4C`), JSON.stringify(nearOut));
+            assert.ok(!nearOut.includes(`${CSI}20C`), JSON.stringify(nearOut));
+
+            const hm = makeClient();
+            const menu = new HorizontalMenuView({
+                client: hm,
+                id: 1,
+                position: { row: 2, col: 10 },
+            });
+            menu.setItems(['Yes|CF03!', 'No']);
+            menu.setFocus(true);
+            hm.writes.length = 0;
+            menu.redraw();
+            assert.ok(
+                hm.writes.join('').includes(`Yes${CSI}3C!`),
+                JSON.stringify(hm.writes)
+            );
+
+            const sb = makeClient();
+            const status = new StatusBarView({
+                client: sb,
+                id: 1,
+                position: { row: 2, col: 10 },
+                text: '',
+                refreshInterval: 0,
+            });
+            status.setText('a|CF03b');
+            assert.ok(
+                sb.writes.join('').includes(`a${CSI}3Cb`),
+                JSON.stringify(sb.writes)
+            );
+        });
+
+        for (const Cls of [
+            VerticalMenuView,
+            HorizontalMenuView,
+            SpinnerMenuView,
+            FullMenuView,
+        ]) {
+            it(`${Cls.name}: a focus item frame keeps its move inside the view`, function () {
+                const { client, view } = makeMenu(Cls, {
+                    position: { row: 2, col: 10 },
+                    dimens: { width: 12, height: 2 },
+                    itemFormat: '{text}',
+                });
+                view.setPropertyValue('focusItemFrames', ['[{text}]', '<{text}>']);
+                view.setItems([{ text: `ab${CSI}60Ccd` }, { text: 'x' }]);
+                view.setFocus(true);
+                client.writes.length = 0;
+                view.redraw();
+                const all = client.writes.join('');
+                const furthest = furthestMove(all);
+                assert.ok(furthest <= 22, `${furthest}: ${JSON.stringify(all)}`);
+                view.destroy && view.destroy();
+            });
+        }
+
         it('HorizontalMenuView: an item laid out past the right edge gets no move', function () {
             const { client, view } = makeMenu(HorizontalMenuView, {
                 position: { row: 2, col: 30 },
@@ -513,26 +591,38 @@ describe('Views: text from elsewhere (#1248)', function () {
             moves(client.writes.join('')).forEach(n => assert.ok(n <= 8));
         });
 
-        it('TickerView: a cursor forward is drawn as a move, inside the view', function () {
-            const client = makeClient();
-            const view = new TickerView({
-                client,
-                id: 1,
-                position: { row: 1, col: 1 },
-                dimens: { width: 10, height: 1 },
-                text: '',
-                motion: 'none',
+        //  a ticker scrolls: nothing would erase the cells a move skipped,
+        //  so cursor forward is the spaces it moves over, in every motion
+        for (const motion of ['left', 'right', 'bounce', 'reveal', 'typewriter']) {
+            it(`TickerView (${motion}): a cursor forward is spaces, so nothing smears`, function () {
+                const client = makeClient();
+                const view = new TickerView({
+                    client,
+                    id: 1,
+                    position: { row: 1, col: 1 },
+                    dimens: { width: 10, height: 1 },
+                    text: '',
+                    motion,
+                });
+                view.setText('ab|CF03cd');
+                client.writes.length = 0;
+                view.redraw();
+                for (let k = 0; k < 8; ++k) {
+                    view._advanceMotion();
+                    const frame = view._nextFrame();
+                    if (frame) {
+                        view._drawFrame(frame);
+                    }
+                }
+                const all = client.writes.join('');
+                assert.deepEqual(moves(all), [], JSON.stringify(all));
+                view.destroy && view.destroy();
             });
-            view.setText('ab|CF03cd');
-            client.writes.length = 0;
-            view.redraw();
-            assert.ok(client.writes.join('').includes(`ab${CSI}3Ccd`), drawn(client));
-            view.setText('ab|CF99cd');
-            client.writes.length = 0;
-            view.redraw();
-            const all = client.writes.join('');
-            assert.deepEqual(moves(all), [8]);
-            view.destroy && view.destroy();
+        }
+
+        it('TickerView: the cursor forward columns are spaces in the text', function () {
+            const view = Object.create(TickerView.prototype);
+            assert.equal(view._parseRendered(`ab${CSI}3Ccd`).plain, 'ab   cd');
         });
     });
 

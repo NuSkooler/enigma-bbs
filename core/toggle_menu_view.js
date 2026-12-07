@@ -47,7 +47,7 @@ class ToggleMenuView extends MenuView {
                         ? this.focusTextStyle
                         : this.textStyle
                 ),
-                this.dimens.width - col
+                this.rowWidth() - col
             );
             col += renderStringLength(text, { dialect: 'ansi' });
 

@@ -142,7 +142,7 @@ class TextView extends View {
         }
 
         //  a cursor forward stays inside the view
-        const kept = this.keepInRow(textToDraw, this.dimens.width);
+        const kept = this.keepInRow(textToDraw, this.rowWidth());
         if (kept !== textToDraw) {
             textToDraw = kept;
             drawnLength = ANSI_ONLY;
@@ -242,8 +242,9 @@ class TextView extends View {
         }
 
         //  the text may come from elsewhere (a subject, a name): after its
-        //  pipe codes are rendered it keeps colour, nothing that moves the
-        //  cursor (|CF## becomes spaces)
+        //  pipe codes are rendered it keeps colour and cursor forward (|CF##,
+        //  a move of at most 99 columns, kept inside the view when drawn),
+        //  nothing else that moves the cursor
         this.text = this.cleanRowText(pipeToAnsi(stripAllLineFeeds(text), this.client));
         if (this.maxLength > 0) {
             const cut = renderSubstr(this.text, 0, this.maxLength, ANSI_ONLY);

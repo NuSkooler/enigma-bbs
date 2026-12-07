@@ -32,8 +32,9 @@ const lineText = text => (_.isString(text) ? text.replace(LINE_CONTROLS, ' ') : 
 
 //  Item text drawn as it is: it may come from elsewhere (a subject, a user or
 //  file name), so once its pipe codes are rendered (with |pipeClient|, unless
-//  |disablePipe|) it keeps colour and nothing that moves the cursor; links
-//  only for a |linkClient| that draws them (see stripRowControls())
+//  |disablePipe|) it keeps colour and cursor forward (kept inside the view
+//  when drawn), nothing else that moves the cursor; links only for a
+//  |linkClient| that draws them (see stripRowControls())
 function itemDisplayText(text, pipeClient, disablePipe, linkClient) {
     const line = lineText(text);
     let rendered = line;

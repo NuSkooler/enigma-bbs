@@ -1292,7 +1292,8 @@ function stripTerminalControls(input, options = {}) {
 //  status bar), once its pipe codes are rendered: it may hold text from
 //  elsewhere (a subject, a user or file name), and the view itself
 //  positions every row. Colour stays; TAB becomes a space, a line break is
-//  removed; cursor forward becomes spaces (up to the 99 columns |CF99 moves).
+//  removed; cursor forward stays a move of up to the 99 columns |CF99 moves
+//  (the view keeps it inside its row: see clampCursorForward()).
 //  The board's own OSC 8 hyperlinks (a download link) are kept when
 //  |client| draws them (terminalSupports('osc8_hyperlink'), as the board
 //  asks before writing one); otherwise, or with no client, a link is

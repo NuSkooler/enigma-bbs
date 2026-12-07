@@ -61,17 +61,9 @@ const TEXT_STYLE_EFFECTS = new Map([
 const ANSI_ONLY = { dialect: 'ansi' };
 const SGR_RE = /^\x1b\[[0-9;]*m$/; //  eslint-disable-line no-control-regex
 
-//  The most columns one cursor forward moves: as many as |CF99 moves. A
+//  The most spaces one cursor forward becomes: as many as |CF99 moves. A
 //  raw ESC[9999C (an MCI value, say) cannot blow the text up.
 const MAX_CURSOR_FORWARD = 99;
-
-//  A column a cursor forward moves over: it scrolls with the text, one
-//  column each, and is drawn as a move (what is on screen there shows),
-//  never past the view's edge. A private use character, removed from the
-//  text itself.
-const SKIP = '\ue000';
-const SKIP_RE = /\ue000/g;
-const SKIP_RUN_RE = /\ue000+/g;
 
 function randomNoise() {
     return NOISE_CHARS[Math.floor(Math.random() * NOISE_CHARS.length)];
@@ -182,7 +174,7 @@ class TickerView extends View {
     //  SGR). colors is empty when there is no SGR at all.
     //
     //  Other escapes cannot scroll one character at a time: a cursor forward
-    //  (ESC[nC, from |CF##) becomes n SKIP columns, drawn as moves, and
+    //  (ESC[nC, from |CF##) becomes n spaces, as export stripping does, and
     //  the rest (|CB##, |CU##, |CD##, an ESC in an MCI value) are dropped,
     //  and so is any other control sequence or character (#1248).
     _parseRendered(ansiText) {
@@ -204,9 +196,7 @@ class TickerView extends View {
                 //  text may come from elsewhere: what is left of an escape
                 //  the walk did not take (OSC, a lone ESC and the character
                 //  it takes) and the controls that move the cursor go
-                return addText(
-                    stripTerminalControls(raw, { singleLine: true }).replace(SKIP_RE, '')
-                );
+                return addText(stripTerminalControls(raw, { singleLine: true }));
             }
             if ('m' === value.cmd && SGR_RE.test(raw)) {
                 //  the colour parameters other views keep; an SGR with none
@@ -220,7 +210,7 @@ class TickerView extends View {
             } else if ('C' === value.cmd && '[' === raw[1]) {
                 //  ESC[C and ESC[;C move one column, ESC[0C none
                 const n = undefined === value.args ? 1 : parseInt(value.args, 10);
-                addText(SKIP.repeat(Math.min(n, MAX_CURSOR_FORWARD)));
+                addText(' '.repeat(Math.min(n, MAX_CURSOR_FORWARD)));
             }
         });
 
@@ -617,7 +607,7 @@ class TickerView extends View {
                     ? colors[srcIdx]
                     : '';
 
-            if (plain[i] !== this.fillChar && plain[i] !== SKIP && Math.random() < 0.3) {
+            if (plain[i] !== this.fillChar && Math.random() < 0.3) {
                 //  Reverse-video relative to this character's color, then restore.
                 out +=
                     (charColor || this.getSGR()) +
@@ -655,7 +645,7 @@ class TickerView extends View {
         const count = 1 + Math.floor(Math.random() * 3);
         for (let n = 0; n < count; n++) {
             const i = Math.floor(Math.random() * arr.length);
-            if (arr[i].ch !== this.fillChar && arr[i].ch !== SKIP) {
+            if (arr[i].ch !== this.fillChar) {
                 arr[i] = { ch: randomNoise(), color: glitchSGR, _restore: true };
             }
         }
@@ -742,11 +732,7 @@ class TickerView extends View {
     //  so they are unaffected.
     _nextFrame({ drawn = true } = {}) {
         const { plain, offset, colorIndices } = this._getVisiblePlain();
-        //  the columns a cursor forward moves over are drawn as moves
-        const rendered = this._applyEffect(plain, offset, colorIndices).replace(
-            SKIP_RUN_RE,
-            run => `\x1b[${run.length}C`
-        );
+        const rendered = this._applyEffect(plain, offset, colorIndices);
 
         //  Something has covered the screen since the last frame (an
         //  interrupt, a help page): that frame may have been drawn over, so

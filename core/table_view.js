@@ -694,8 +694,9 @@ class TableView extends MenuView {
 
     //  Text to draw: tabs and line breaks become spaces (they would move the
     //  cursor and break the layout), then pipe codes are rendered; what may
-    //  have come from elsewhere keeps colour and nothing that moves the
-    //  cursor (strUtil.stripRowControls())
+    //  have come from elsewhere keeps colour and cursor forward (cut with
+    //  the cell and the row), nothing else that moves the cursor
+    //  (strUtil.stripRowControls())
     _pipe(s) {
         if (isEmptyValue(s)) {
             return '';

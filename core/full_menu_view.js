@@ -296,7 +296,8 @@ class FullMenuView extends MenuView {
             padLength = Math.min(padLength, room);
         }
         //  a cursor forward stays inside the view
-        const kept = this.keepInRow(text, Math.max(0, room));
+        const moveRoom = Math.max(0, this.rowWidth() - relativeColumn);
+        const kept = this.keepInRow(text, moveRoom);
         if (kept !== text) {
             text = kept;
             textWidth = ANSI_ONLY;
@@ -309,7 +310,7 @@ class FullMenuView extends MenuView {
         //  padded (justified) text is kept inside the view too
         text = `${sgr}${this.keepInRow(
             strUtil.pad(text, padLength, this.fillChar, this.justify, '', '', textWidth),
-            Math.max(0, room)
+            moveRoom
         )}${this.getSGR()}`;
         this.client.term.write(`${ansi.goto(item.row, item.col)}${text}`);
         this.setRenderCacheItem(index, text, item.focused);

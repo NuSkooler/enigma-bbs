@@ -106,10 +106,7 @@ class HorizontalMenuView extends MenuView {
 
         //  a cursor forward stays inside the view (an item laid out past
         //  its right edge gets none); with no width, inside the terminal
-        const viewWidth = Number.isFinite(this.dimens.width)
-            ? this.dimens.width
-            : this.client.term.termWidth - this.position.col + 1;
-        const room = viewWidth - (item.col - this.position.col);
+        const room = this.rowWidth() - (item.col - this.position.col);
         text = this.keepInRow(text, room);
 
         const textWidth = strUtil.renderStringLength(text, ANSI_ONLY);
@@ -144,21 +141,27 @@ class HorizontalMenuView extends MenuView {
         if (item.col > this.client.term.termWidth) {
             return;
         }
+        //  a cursor forward in the frame stays inside the view, before the
+        //  padding and after it, as in drawItem()
+        const room = this.rowWidth() - (item.col - this.position.col);
         if (!cached) {
-            const text = this.renderFocusItemFrame(item);
+            const text = this.keepInRow(this.renderFocusItemFrame(item), room);
             cached = { text, textWidth: strUtil.renderStringLength(text, ANSI_ONLY) };
             this.setRenderCacheItem(index, cached, true);
         }
         const slotWidth = Math.max(item.frameSlotWidth || 0, cached.textWidth);
         //  the padding after the frame in the normal SGR, as before it
-        const text = strUtil.pad(
-            `${cached.text}${this.getSGR()}`,
-            slotWidth + this.getSpacer().length * 2,
-            this.fillChar,
-            'center',
-            '',
-            '',
-            cached.textWidth
+        const text = this.keepInRow(
+            strUtil.pad(
+                `${cached.text}${this.getSGR()}`,
+                slotWidth + this.getSpacer().length * 2,
+                this.fillChar,
+                'center',
+                '',
+                '',
+                cached.textWidth
+            ),
+            room
         );
         this.client.term.write(
             `${goto(this.position.row, item.col)}${this.getSGR()}${this.clipToTerminalWidth(

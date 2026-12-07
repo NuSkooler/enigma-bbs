@@ -131,7 +131,7 @@ class VerticalMenuView extends MenuView {
         }
 
         //  a cursor forward stays inside the view
-        text = this.keepInRow(text, this.dimens.width);
+        text = this.keepInRow(text, this.rowWidth());
 
         text = this.clipToTerminalWidth(
             `${sgr}${strUtil.pad(
