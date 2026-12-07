@@ -5,7 +5,13 @@ const { View } = require('./view.js');
 const miscUtil = require('./misc_util.js');
 const { pipeToAnsi } = require('./color_codes.js');
 const formatString = require('./string_format');
-const { renderStringLength, renderCut, stripRowControls } = require('./string_util.js');
+const {
+    renderStringLength,
+    renderCut,
+    stripRowControls,
+    stripRowFields,
+    stylizeString,
+} = require('./string_util.js');
 const FrameClock = require('./frame_clock.js');
 const {
     DEFAULT_FRAME_INTERVAL_MS,
@@ -170,11 +176,26 @@ class MenuView extends View {
     }
 
     //  |format| filled from |item| and rendered: what a complex item draws.
-    //  The item's fields may come from elsewhere (subjects, names), so the
-    //  result is cleaned as itemDisplayText() cleans item text. The item
-    //  itself is left as it is: callers read its fields back.
+    //  The item's fields may come from elsewhere (subjects, names), so each
+    //  is cleaned before it is filled in (a sequence begun in one cannot
+    //  take the format's text up to the next with it) and the result is
+    //  cleaned as itemDisplayText() cleans item text. The item itself is
+    //  left as it is: callers read its fields back.
     renderItemFormat(format, item) {
-        return itemDisplayText(formatString(format, item), undefined, false, this.client);
+        return itemDisplayText(
+            formatString(format, stripRowFields(item, this.client)),
+            undefined,
+            false,
+            this.client
+        );
+    }
+
+    //  |text| (drawn already) in |style|: a style that changes it (upper
+    //  case, l33t) can leave a kept link's text unlike its address, so a
+    //  changed result is cleaned again
+    styledItemText(text, style) {
+        const styled = stylizeString(text, style);
+        return styled === text ? text : this.cleanRowText(styled);
     }
 
     //  An item's own text where it is drawn as it is (no item format: a

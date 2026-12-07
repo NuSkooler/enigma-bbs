@@ -97,7 +97,7 @@ class HorizontalMenuView extends MenuView {
                   ? this.getFocusSGR()
                   : this.getSGR();
         } else {
-            text = strUtil.stylizeString(
+            text = this.styledItemText(
                 item.text,
                 item.focused ? this.focusTextStyle : this.textStyle
             );

@@ -199,8 +199,9 @@ class TickerView extends View {
                 return addText(stripTerminalControls(raw, { singleLine: true }));
             }
             if ('m' === value.cmd && SGR_RE.test(raw)) {
-                //  the colour parameters other views keep (an SGR with none
-                //  of them left changes nothing)
+                //  the colour parameters other views keep; an SGR with none
+                //  of them left (ESC[53m) comes back '' and changes nothing:
+                //  the colour before it stays
                 const sgr = stripTerminalControls(raw);
                 if ('' !== sgr) {
                     currentColor = sgr;

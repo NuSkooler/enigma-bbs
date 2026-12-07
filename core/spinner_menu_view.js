@@ -65,7 +65,7 @@ class SpinnerMenuView extends MenuView {
                   ? this.getFocusSGR()
                   : this.getSGR();
         } else {
-            text = strUtil.stylizeString(
+            text = this.styledItemText(
                 item.text,
                 this.hasFocus ? this.focusTextStyle : this.textStyle
             );

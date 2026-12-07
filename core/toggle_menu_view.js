@@ -1,7 +1,6 @@
 'use strict';
 
 const { MenuView } = require('./menu_view.js');
-const strUtil = require('./string_util.js');
 
 const assert = require('assert');
 
@@ -32,7 +31,7 @@ class ToggleMenuView extends MenuView {
 
         for (let i = 0; i < 2; i++) {
             const item = this.items[i];
-            const text = strUtil.stylizeString(
+            const text = this.styledItemText(
                 this.drawnItemText(item),
                 i === this.focusedItemIndex && this.hasFocus
                     ? this.focusTextStyle

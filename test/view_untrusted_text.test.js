@@ -309,6 +309,34 @@ describe('Views: text from elsewhere (#1248)', function () {
             });
         }
 
+        it("drawnItemText(): an item's own text as one clean row", function () {
+            const { view } = makeMenu(VerticalMenuView);
+            assert.equal(
+                view.drawnItemText({ text: `a\tb\r\nc${CSI}2Jd${CSI}31me` }),
+                `a b  cd${CSI}31me`
+            );
+            assert.equal(view.drawnItemText({ text: 5 }), '5');
+            assert.equal(view.drawnItemText({}), '');
+            assert.equal(view.drawnItemText(undefined), '');
+        });
+
+        //  a string begun in one field, ended in a later one: the format's
+        //  own text between them stays
+        const SPAN_ITEM = { subject: `${ESC}]0;`, from: `bob${BEL}`, n: 7 };
+        for (const Cls of [VerticalMenuView, HorizontalMenuView, SpinnerMenuView]) {
+            it(`${Cls.name}: a sequence begun in one field takes none of the format`, function () {
+                const { client, view } = makeMenu(Cls, {
+                    itemFormat: '{subject} by {from} #{n}',
+                });
+                view.setItems([Object.assign({}, SPAN_ITEM)]);
+                client.writes.length = 0;
+                view.redraw();
+                const rest = assertOnlyText(client, Cls.name);
+                assert.ok(rest.includes('0; by bob #7'), rest);
+                assert.equal(view.items[0].subject, SPAN_ITEM.subject, 'stored as given');
+            });
+        }
+
         it('setFocusItems: draws only text and colour', function () {
             const { client, view } = makeMenu(VerticalMenuView);
             view.setItems(['one']);
@@ -340,6 +368,44 @@ describe('Views: text from elsewhere (#1248)', function () {
             const rest = assertOnlyText(client, 'TableView');
             assert.ok(rest.includes('Subj'), rest);
             assert.ok(rest.includes('xy'), rest);
+        });
+    });
+
+    describe('TableView formats', function () {
+        const SPAN_ITEM = { subject: `${ESC}]0;`, from: `bob${BEL}`, n: 7 };
+
+        it('a column format: a sequence begun in one field takes none of it', function () {
+            const client = makeClient();
+            const view = new TableView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 50, height: 2 },
+                columns: {
+                    subject: { width: 30, format: '{value} by {from} #{n}' },
+                },
+            });
+            view.setItems([Object.assign({}, SPAN_ITEM)]);
+            client.writes.length = 0;
+            view.redraw();
+            const rest = assertOnlyText(client, 'column format');
+            assert.ok(rest.includes('0; by bob #7'), rest);
+        });
+
+        it('a row format: a sequence begun in one field takes none of it', function () {
+            const client = makeClient();
+            const view = new TableView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 50, height: 2 },
+                itemFormat: '{subject} by {from} #{n}',
+            });
+            view.setItems([Object.assign({}, SPAN_ITEM)]);
+            client.writes.length = 0;
+            view.redraw();
+            const rest = assertOnlyText(client, 'row format');
+            assert.ok(rest.includes('0; by bob #7'), rest);
         });
     });
 
@@ -397,6 +463,14 @@ describe('Views: text from elsewhere (#1248)', function () {
             );
             assert.ok(all.includes(`${CSI}1m`), JSON.stringify(all));
             view.destroy && view.destroy();
+        });
+
+        it('an SGR with no kept parameter leaves the colour before it', function () {
+            const view = Object.create(TickerView.prototype);
+            const red = `${CSI}31m`;
+            assert.deepEqual(view._parseRendered(`${red}a${CSI}53mb`).colors, [red, red]);
+            //  nothing kept at all: no colour
+            assert.deepEqual(view._parseRendered(`a${CSI}53mb`).colors, []);
         });
     });
 
@@ -599,6 +673,62 @@ describe('Views: text from elsewhere (#1248)', function () {
                 view.redraw();
                 assertLinksClosedAndHonest(client.writes.join(''));
             }
+        });
+
+        it("a text style that changes a link's text drops the link, keeps the text", function () {
+            const L = osc8Hyperlink(SHORT, SHORT);
+            for (const Cls of [
+                VerticalMenuView,
+                HorizontalMenuView,
+                SpinnerMenuView,
+                FullMenuView,
+                ToggleMenuView,
+            ]) {
+                for (const style of ['upper', 'l33t', 'title', 'normal']) {
+                    const client = makeClient(80, LINKS);
+                    const view = new Cls({
+                        client,
+                        id: 1,
+                        position: { row: 1, col: 1 },
+                        dimens: { width: 60, height: 3 },
+                        textStyle: style,
+                        focusTextStyle: style,
+                    });
+                    view.setItems([L, 'b']);
+                    client.writes.length = 0;
+                    view.redraw();
+                    const out = client.writes.join('');
+                    assertLinksClosedAndHonest(out);
+                    assert.equal(
+                        out.includes(`${ESC}]8;;${SHORT}`),
+                        'normal' === style,
+                        `${Cls.name} ${style}: ${JSON.stringify(out)}`
+                    );
+                    view.destroy && view.destroy();
+                }
+            }
+            for (const style of ['upper', 'normal']) {
+                const client = makeClient(80, LINKS);
+                const view = new TableView({
+                    client,
+                    id: 1,
+                    position: { row: 1, col: 1 },
+                    dimens: { width: 60, height: 2 },
+                    textStyle: style,
+                    focusTextStyle: style,
+                });
+                view.setItems([L]);
+                client.writes.length = 0;
+                view.redraw();
+                const out = client.writes.join('');
+                assertLinksClosedAndHonest(out);
+                assert.equal(out.includes(`${ESC}]8;;${SHORT}`), 'normal' === style, out);
+            }
+        });
+
+        it('a link in an item field is kept for a terminal that draws links', function () {
+            const out = listRow(osc8Hyperlink(SHORT, SHORT));
+            assert.ok(out.includes(osc8Hyperlink(SHORT, SHORT)), JSON.stringify(out));
         });
 
         it('a link whose text is not its own address is removed, its text kept', function () {

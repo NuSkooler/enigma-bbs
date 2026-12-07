@@ -1927,8 +1927,14 @@ class TableView extends MenuView {
         return out;
     }
 
+    //  Each of |obj|'s fields is cleaned before it is filled in, then the
+    //  row (see strUtil.stripRowFields())
     _format(fmt, obj) {
-        return this._pipe(formatString(fmt, obj, { client: this.client }));
+        return this._pipe(
+            formatString(fmt, strUtil.stripRowFields(obj, this.client), {
+                client: this.client,
+            })
+        );
     }
 
     _dateFormat(col) {
@@ -2220,10 +2226,13 @@ class TableView extends MenuView {
 
         let text = this._format(fmt, this._formatFields(item));
         if (!this.complexItems) {
-            text = strUtil.stylizeString(
+            //  a style that changes the text can leave a kept link's text
+            //  unlike its address: cleaned again
+            const styled = strUtil.stylizeString(
                 text,
                 focused ? this.focusTextStyle : this.textStyle
             );
+            text = styled === text ? text : this.cleanRowText(styled);
         }
 
         const base = focused
