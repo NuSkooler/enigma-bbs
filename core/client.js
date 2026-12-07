@@ -85,6 +85,10 @@ function Client(/*input, output*/) {
     this.freeTimeDepth = 0; //  > 0 => the 1m tick does not bill time; see beginFreeTime()
     this.interruptQueue = new UserInterruptQueue(this);
     this.clientEnded = false; //  end() teardown runs once; see Client.prototype.end
+    //  DA and CTDA replies are taken until the connect probes are done; see
+    //  Client.prototype.endTerminalDetection
+    this.terminalDetectionOpen = true;
+    this.ignoredDeviceAttributes = new Set(); //  what was logged as ignored
 
     Object.defineProperty(this, 'currentTheme', {
         get: () => {
@@ -177,6 +181,9 @@ function Client(/*input, output*/) {
         },
 
         'device attributes': identified => {
+            if (!self.takesDeviceAttributes('device attributes', identified)) {
+                return;
+            }
             self.term.termClientVersion = identified.version;
             self.term.termClient = identified.termClient;
             if ('cterm' === identified.termClient) {
@@ -189,6 +196,9 @@ function Client(/*input, output*/) {
         },
 
         'cterm device attributes': caps => {
+            if (!self.takesDeviceAttributes('cterm device attributes', caps)) {
+                return;
+            }
             Object.assign(self.term.termCapabilities, caps);
             if (self.log) {
                 self.log.debug(
@@ -402,6 +412,37 @@ Client.prototype.restoreIdleLogoutSeconds = function () {
 //  written (which is why this is pipe_codes.js, not color_codes.js and the
 //  MCI resolver it loads).
 //
+//
+//  A device attributes reply (DA: which terminal this is; CTDA: what a CTerm
+//  can do) answers the queries the connect probes send. The input decoder
+//  takes one out of the input whenever it comes, so no part of it reaches a
+//  menu as keys, but it only counts while terminal detection is going on:
+//  from the connection until the probes are done and the first menu is
+//  about to start (core/connect.js calls endTerminalDetection()). A terminal
+//  that answers late, while a later probe still waits, is taken as before.
+//  One that comes after that (typed or pasted by the caller, or a terminal
+//  answering a query that reached it in text) is ignored, so the terminal
+//  type and its capabilities are settled once for the session. Each kind
+//  is logged once, at debug level.
+//
+Client.prototype.endTerminalDetection = function () {
+    this.terminalDetectionOpen = false;
+};
+
+Client.prototype.takesDeviceAttributes = function (kind, reply) {
+    if (this.terminalDetectionOpen) {
+        return true;
+    }
+    if (!this.ignoredDeviceAttributes.has(kind) && this.log) {
+        this.ignoredDeviceAttributes.add(kind);
+        this.log.debug(
+            { kind, reply, termClient: this.term && this.term.termClient },
+            'Device attributes reply after terminal detection ignored'
+        );
+    }
+    return false;
+};
+
 Client.prototype.refuseConnection = function (message) {
     if (this.term) {
         this.term.write(`\n${PipeCodes.render(message)}\n`);
