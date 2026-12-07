@@ -560,6 +560,7 @@ function formatCount(count, withAbbr = false, decimals = 2) {
 //  2 the final byte.
 //
 const REGEXP_ANSI_CONTROL_CODES = /\x1b\[([\x30-\x3f]*)[\x20-\x2f]*([\x40-\x7e])/g; //  eslint-disable-line no-control-regex
+const REGEXP_PLAIN_PARAMS = /^[0-9;]*$/;
 const ANSI_OPCODES_ALLOWED_CLEAN = [
     //'A', 'B', //  up, down
     //'C', 'D', //  right, left
@@ -592,7 +593,13 @@ function stripAnsiControlCodes(input, options) {
                 continue;
             }
 
-            if (ANSI_OPCODES_ALLOWED_CLEAN.indexOf(m[2].charAt(0)) > -1) {
+            //  only a plain one: digits and ';', no private marker and no
+            //  intermediate (ESC[>4;2m and ESC[1 m are not colour)
+            if (
+                ANSI_OPCODES_ALLOWED_CLEAN.indexOf(m[2]) > -1 &&
+                REGEXP_PLAIN_PARAMS.test(m[1]) &&
+                m[0].length === m[1].length + 3
+            ) {
                 parts.push(m[0]);
             }
         }

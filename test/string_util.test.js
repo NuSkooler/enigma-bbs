@@ -350,6 +350,15 @@ describe('stripAnsiControlCodes — any CSI', () => {
         }
     });
 
+    it('keeps only plain SGR: no private marker, sub-parameter or intermediate', () => {
+        for (const seq of ['>4;2m', '?1m', '=5m', '1 m', '38:2::1:2:3m', '0;1!m']) {
+            assert.equal(stripAnsiControlCodes(`a${CSI}${seq}b`), 'ab', seq);
+        }
+        for (const seq of ['m', '0m', '1;31;44m', '38;5;196m']) {
+            assert.equal(stripAnsiControlCodes(`a${CSI}${seq}b`), `a${CSI}${seq}b`, seq);
+        }
+    });
+
     it('all: true removes colour too', () => {
         assert.equal(
             stripAnsiControlCodes(`a${CSI}1;31mb${CSI}5Sc`, { all: true }),
