@@ -11,6 +11,7 @@ const { View } = require('../core/view.js');
 const { ViewController } = require('../core/view_controller.js');
 const { EditTextView } = require('../core/edit_text_view.js');
 const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
+const { parserThrowsOn } = require('./helpers/parser_throws.js');
 const { AnimationView, clearFrameSetCache } = require('../core/animation_view.js');
 const FrameClock = require('../core/frame_clock.js');
 const { ClientTerminal } = require('../core/client_term.js');
@@ -22,22 +23,6 @@ const theme = require('../core/theme.js');
 //  the prepare() step of a form load, covers, the config switch and the
 //  emulation gate, placement, the implicit submit choice, pinned bytes.
 //
-
-//  The parser no longer throws on any sequence; make it throw when it reports
-//  the control sequence with |opCode|, to test what happens around a parse that
-//  fails. Returns a function that restores it.
-function parserThrowsOn(ANSIEscapeParser, opCode) {
-    const orig = ANSIEscapeParser.prototype.emit;
-    ANSIEscapeParser.prototype.emit = function (name, seq, op, ...rest) {
-        if ('control' === name && opCode === op) {
-            throw new Error(`parse failed at ${JSON.stringify(seq)}`);
-        }
-        return orig.call(this, name, seq, op, ...rest);
-    };
-    return () => {
-        ANSIEscapeParser.prototype.emit = orig;
-    };
-}
 
 const ESC = '\x1b';
 const HIDE = `${ESC}[?25l`;

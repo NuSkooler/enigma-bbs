@@ -46,10 +46,10 @@ describe('ANSIEscapeParser two character escapes', () => {
         });
     });
 
-    it('a position is restored once; a second restore does nothing', () => {
+    it('a saved position stays saved: a second restore returns to it again', () => {
         const { parser } = run(`${ESC}[3;3H${ESC}7${ESC}[9;9H${ESC}8${ESC}[7;7H${ESC}8`);
-        assert.equal(parser.row, 7);
-        assert.equal(parser.column, 7);
+        assert.equal(parser.row, 3);
+        assert.equal(parser.column, 3);
     });
 
     it('ESC D scrolls up one line, like ESC [ S', () => {
@@ -63,16 +63,17 @@ describe('ANSIEscapeParser two character escapes', () => {
         assert.deepEqual(ofType(out, 'scroll'), [[-1]]);
     });
 
-    it('ESC H emits a tab literal', () => {
-        const { out } = run(`${ESC}H`);
-        assert.deepEqual(ofType(out, 'literal'), [['\t']]);
+    it('ESC H (set tab stop) is consumed and draws nothing', () => {
+        const { out, parser } = run(`a${ESC}[2;7H${ESC}Hb`);
+        assert.deepEqual(ofType(out, 'literal'), [['a'], ['b']]);
+        assert.equal(parser.row, 2);
     });
 
-    it('ESC E moves down a line, like ESC [ E', () => {
+    it('ESC E moves to the first column of the next line, like ESC [ E', () => {
         const a = run(`${ESC}[3;4H${ESC}E`);
         const b = run(`${ESC}[3;4H${ESC}[E`);
         assert.equal(a.parser.row, 4);
-        assert.equal(a.parser.column, 4);
+        assert.equal(a.parser.column, 1);
         assert.deepEqual(a.out, b.out);
     });
 
@@ -85,10 +86,10 @@ describe('ANSIEscapeParser two character escapes', () => {
 });
 
 describe('ANSIEscapeParser ESC [ E / ESC [ F', () => {
-    it('E moves down by the count', () => {
+    it('E moves down by the count, to the first column', () => {
         const { parser } = run(`${ESC}[2;5H${ESC}[3E`);
         assert.equal(parser.row, 5);
-        assert.equal(parser.column, 5);
+        assert.equal(parser.column, 1);
     });
 
     it('E at the bottom scrolls by what did not fit, and stays on the last row', () => {
@@ -97,9 +98,10 @@ describe('ANSIEscapeParser ESC [ E / ESC [ F', () => {
         assert.equal(parser.row, 25);
     });
 
-    it('F moves up by the count', () => {
+    it('F moves up by the count, to the first column', () => {
         const { parser } = run(`${ESC}[10;5H${ESC}[3F`);
         assert.equal(parser.row, 7);
+        assert.equal(parser.column, 1);
     });
 
     it('F at the top scrolls by what did not fit, and stays on the first row', () => {

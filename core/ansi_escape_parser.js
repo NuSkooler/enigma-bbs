@@ -135,7 +135,6 @@ function ANSIEscapeParser(options) {
 
         self.row = self.savedPosition.row;
         self.column = self.savedPosition.column;
-        delete self.savedPosition;
 
         self.positionUpdated();
         //      self.rowUpdated();
@@ -442,9 +441,9 @@ function ANSIEscapeParser(options) {
                             escape(opCode, args);
                             break;
 
-                        // create a tab at current cursor position
+                        //  set a tab stop (HTS): nothing is drawn, and the
+                        //  parser has no tab stops to set
                         case 'H':
-                            literal('\t');
                             break;
 
                         // scroll down
@@ -522,9 +521,10 @@ function ANSIEscapeParser(options) {
                 self.moveCursor(-arg, 0);
                 break;
 
-            // line feed
+            //  next line (NEL, CNL): down, to the first column
             case 'E':
                 arg = isNaN(args[0]) ? 1 : args[0];
+                self.column = 1;
                 if (self.row + arg > self.termHeight) {
                     self.emit('scroll', arg - (self.termHeight - self.row));
                     self.moveCursor(0, self.termHeight - self.row);
@@ -533,9 +533,10 @@ function ANSIEscapeParser(options) {
                 }
                 break;
 
-            // reverse line feed
+            //  previous line (CPL): up, to the first column
             case 'F':
                 arg = isNaN(args[0]) ? 1 : args[0];
+                self.column = 1;
                 if (self.row - arg < 1) {
                     self.emit('scroll', -(arg - (self.row - 1)));
                     self.moveCursor(0, 1 - self.row);

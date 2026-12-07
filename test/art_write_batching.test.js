@@ -20,6 +20,7 @@ const { EventEmitter } = require('events');
 const paths = require('path');
 
 const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
+const { parserThrowsOn } = require('./helpers/parser_throws.js');
 const { ClientTerminal } = require('../core/client_term.js');
 const { attachRipLayer, selectClientEmulation } = require('../core/term/select.js');
 
@@ -154,22 +155,6 @@ function displayOptions(info, extra = {}) {
         options.rip = info.rip;
     }
     return options;
-}
-
-//  The parser no longer throws on any sequence; make it throw when it reports
-//  the control sequence with |opCode|, to test what happens around a parse that
-//  fails. Returns a function that restores it.
-function parserThrowsOn(ANSIEscapeParser, opCode) {
-    const orig = ANSIEscapeParser.prototype.emit;
-    ANSIEscapeParser.prototype.emit = function (name, seq, op, ...rest) {
-        if ('control' === name && opCode === op) {
-            throw new Error(`parse failed at ${JSON.stringify(seq)}`);
-        }
-        return orig.call(this, name, seq, op, ...rest);
-    };
-    return () => {
-        ANSIEscapeParser.prototype.emit = orig;
-    };
 }
 
 describe('Art output batching (WP3)', function () {
