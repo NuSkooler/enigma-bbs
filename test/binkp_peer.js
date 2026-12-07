@@ -86,6 +86,8 @@ class ScriptedPeer {
     //    pipeline   : boolean   — offer every file back to back without
     //                             waiting for M_GOT, the way binkd does
     //                             whenever ND mode is not in play
+    //    optsAfterOk: boolean   — send the OPT frame after M_OK rather than
+    //                             before it, as clrghouz does
     //    eobWithoutGots: boolean — send M_EOB once the queue is empty, without
     //                             waiting for the files to be acknowledged,
     //                             the way an ENiGMA sender does (issue #1043).
@@ -220,10 +222,14 @@ class ScriptedPeer {
             return;
         }
         const opts = this.opts.opts || [];
-        if (opts.length) {
+        if (opts.length && !this.opts.optsAfterOk) {
             this._send(Commands.M_NUL, `OPT ${opts.join(' ')}`);
         }
         this._send(Commands.M_OK, this.opts.secure ? 'secure' : 'non-secure');
+        if (opts.length && this.opts.optsAfterOk) {
+            //  clrghouz confirms its options after M_OK, not before as binkd does
+            this._send(Commands.M_NUL, `OPT ${opts.join(' ')}`);
+        }
         this.state = 'transfer';
         this._sendNext();
     }
