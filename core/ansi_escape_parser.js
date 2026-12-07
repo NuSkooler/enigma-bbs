@@ -133,8 +133,11 @@ function ANSIEscapeParser(options) {
             return;
         }
 
-        self.row = self.savedPosition.row;
-        self.column = self.savedPosition.column;
+        //  The saved row can be off the screen: it scrolled away after the
+        //  save (positionUpdated() moves it along). Restoring puts the cursor
+        //  at the nearest place on the screen; it never scrolls.
+        self.row = Math.min(Math.max(self.savedPosition.row, 1), self.termHeight);
+        self.column = Math.min(Math.max(self.savedPosition.column, 1), self.termWidth);
 
         self.positionUpdated();
         //      self.rowUpdated();
@@ -159,7 +162,7 @@ function ANSIEscapeParser(options) {
             if (this.savedPosition) {
                 this.savedPosition.row -= self.row - 1;
             }
-            self.emit('scroll', -(self.row - 1));
+            self.emit('scroll', self.row - 1);
             self.row = 1;
         }
         self.emit('position update', self.row, self.column);
@@ -556,8 +559,9 @@ function ANSIEscapeParser(options) {
             case 'H': //  cursor position
                 //self.row  = args[0] || 1;
                 //self.column   = args[1] || 1;
-                self.row = isNaN(args[0]) ? 1 : args[0];
-                self.column = isNaN(args[1]) ? 1 : args[1];
+                //  0 is the same as 1 (the first row, the first column)
+                self.row = isNaN(args[0]) ? 1 : Math.max(args[0], 1);
+                self.column = isNaN(args[1]) ? 1 : Math.max(args[1], 1);
                 //self.rowUpdated();
                 self.positionUpdated();
                 break;

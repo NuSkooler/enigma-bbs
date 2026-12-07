@@ -85,6 +85,34 @@ describe('ANSIEscapeParser two character escapes', () => {
     });
 });
 
+describe('ANSIEscapeParser restoring a position that scrolled away', () => {
+    it('puts the cursor on the first row and does not scroll', () => {
+        //  the save is on row 2; ESC [ 10 B scrolls the screen 7 rows
+        const { parser, out } = run(`${ESC}[2;1H${ESC}7${ESC}[10B${ESC}8`, {
+            termHeight: 5,
+        });
+        assert.deepEqual(ofType(out, 'scroll'), [[7]]);
+        assert.equal(parser.row, 1);
+        assert.equal(parser.column, 1);
+    });
+
+    it('a saved position that is still on the screen is restored as it was', () => {
+        const { parser, out } = run(`${ESC}[4;6H${ESC}7${ESC}[3B${ESC}8`, {
+            termHeight: 5,
+        });
+        assert.deepEqual(ofType(out, 'scroll'), [[2]]);
+        assert.equal(parser.row, 2);
+        assert.equal(parser.column, 6);
+    });
+
+    it('ESC [ 0 ; 0 H is the first row and column, and does not scroll', () => {
+        const { parser, out } = run(`${ESC}[3;3H${ESC}[0;0H`);
+        assert.deepEqual(ofType(out, 'scroll'), []);
+        assert.equal(parser.row, 1);
+        assert.equal(parser.column, 1);
+    });
+});
+
 describe('ANSIEscapeParser ESC [ E / ESC [ F', () => {
     it('E moves down by the count, to the first column', () => {
         const { parser } = run(`${ESC}[2;5H${ESC}[3E`);
