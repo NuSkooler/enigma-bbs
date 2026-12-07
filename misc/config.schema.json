@@ -2097,6 +2097,33 @@
                                         "address": {
                                             "type": "string",
                                             "default": "0.0.0.0"
+                                        },
+                                        "tls": {
+                                            "type": "object",
+                                            "properties": {
+                                                "certFile": {
+                                                    "description": "Path to the PEM certificate for the TLS listener.",
+                                                    "type": "string"
+                                                },
+                                                "enabled": {
+                                                    "description": "Also listen for BinkP sessions over TLS (binkps).",
+                                                    "type": "boolean"
+                                                },
+                                                "keyFile": {
+                                                    "description": "Path to the PEM private key for the TLS listener.",
+                                                    "type": "string"
+                                                },
+                                                "port": {
+                                                    "description": "Inbound BinkP TLS port; 24555 if unset. 0 listens on any free port (for testing).",
+                                                    "type": "number",
+                                                    "minimum": 0,
+                                                    "maximum": 65535
+                                                }
+                                            },
+                                            "patternProperties": {
+                                                "^_": true
+                                            },
+                                            "additionalProperties": false
                                         }
                                     },
                                     "patternProperties": {
