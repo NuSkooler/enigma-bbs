@@ -242,7 +242,7 @@ exports.FullScreenEditorModule =
                 editModeChangeSubject: (_formData, _extraArgs, cb) => {
                     this._changingSubject = true;
                     FormLifecycle.deactivate(this.viewControllers.body);
-                    this.viewControllers.header.switchFocus(MciViewIds.header.subject);
+                    this._activateHeaderAt(MciViewIds.header.subject);
                     return cb(null);
                 },
 
@@ -303,10 +303,19 @@ exports.FullScreenEditorModule =
                     return cb(null);
                 },
                 viewModeFind: (_formData, _extraArgs, cb) => {
-                    if (this.viewControllers.footerView) {
-                        FormLifecycle.deactivate(this.viewControllers.footerView);
+                    const footerView = this.viewControllers.footerView;
+                    if (footerView) {
+                        FormLifecycle.deactivate(footerView);
                     }
-                    return this.openFindPrompt(cb);
+                    return this.openFindPrompt(err => {
+                        //  no find prompt (e.g. its art failed to load): the
+                        //  footer gets its keys back, as the body does in edit
+                        //  mode (#1151)
+                        if (err && footerView && !this.hasLeftMenu()) {
+                            FormLifecycle.activate(footerView);
+                        }
+                        return cb(err);
+                    });
                 },
                 viewModeFindNext: (_formData, _extraArgs, cb) => {
                     this._bodyView.findNext();
@@ -496,7 +505,14 @@ exports.FullScreenEditorModule =
                     this.menuConfig.config.fileTransferProtocolSelection ||
                         'fileTransferProtocolSelection',
                     modOpts,
-                    cb
+                    err => {
+                        //  the transfer menu could not be opened: still on
+                        //  the menu, which gets the keys back (#1151)
+                        if (err && !this.hasLeftMenu()) {
+                            FormLifecycle.activate(menu);
+                        }
+                        return cb(err);
+                    }
                 );
             });
         }
@@ -626,7 +642,15 @@ exports.FullScreenEditorModule =
             }
             this.footerMode = this._prevFooterMode;
             this.switchFooter(err => {
-                if (err) return cb(err);
+                if (err) {
+                    //  the previous footer's art failed: the find field is
+                    //  covered already, so give the keys back all the same
+                    //  (#1151)
+                    if (!this.hasLeftMenu()) {
+                        this._returnFocusFromFind();
+                    }
+                    return cb(err);
+                }
                 if (query) {
                     if (this.isViewMode()) {
                         this._bodyView.setFindQuery(query);
@@ -636,13 +660,17 @@ exports.FullScreenEditorModule =
                 } else {
                     this._bodyView.clearFind();
                 }
-                if (this.isViewMode()) {
-                    this.viewControllers.footerView.switchFocus(1);
-                } else {
-                    this._returnFocusToBody();
-                }
+                this._returnFocusFromFind();
                 return cb(null);
             });
+        }
+
+        _returnFocusFromFind() {
+            if (this.isViewMode()) {
+                this.viewControllers.footerView.switchFocus(1);
+            } else {
+                this._returnFocusToBody();
+            }
         }
 
         getFooterName() {
@@ -1739,9 +1767,11 @@ exports.FullScreenEditorModule =
                     );
                 },
                 err => {
-                    if (err) return cb(err);
+                    //  even when the editor failed to redraw: the footer
+                    //  covered for help (the menus' ?) has no keys otherwise
+                    //  (#1151)
                     this.viewControllers[this.getFooterName()].setFocus(true);
-                    return cb(null);
+                    return cb(err || null);
                 }
             );
         }
@@ -1980,9 +2010,36 @@ exports.FullScreenEditorModule =
                             { error: err.message },
                             'Error displaying quote builder'
                         );
+                        if (!self.hasLeftMenu()) {
+                            self._quoteBuilderFailed();
+                        }
                     }
                 }
             );
+        }
+
+        //  The quote builder could not be shown (its art, its form or the
+        //  quote lines failed). The body and the menu were covered for it,
+        //  so nothing had the keys (#1151): redraw the editor and give the
+        //  menu it was opened from its keys back, as before it opened.
+        _quoteBuilderFailed() {
+            const vcs = this.viewControllers;
+            if (vcs.quoteBuilder instanceof ViewController) {
+                FormLifecycle.cover(vcs.quoteBuilder);
+            }
+            this.redrawScreen(() => {
+                if (this.hasLeftMenu()) {
+                    return;
+                }
+                //  shown again, still without keys (as under the menu)
+                if (vcs.body instanceof ViewController) {
+                    FormLifecycle.uncover(vcs.body);
+                }
+                const menu = vcs[this.getFooterName()];
+                if (menu instanceof ViewController) {
+                    FormLifecycle.activate(menu);
+                }
+            });
         }
 
         observeEditorEvents() {
@@ -2009,6 +2066,8 @@ exports.FullScreenEditorModule =
             this.footerMode = 'find';
             this.switchFooter(err => {
                 if (err) {
+                    //  the previous footer is still the one shown
+                    this.footerMode = this._prevFooterMode;
                     return cb(err);
                 }
                 const et1 = this.viewControllers.footerFind.getView(1);
@@ -2018,6 +2077,27 @@ exports.FullScreenEditorModule =
                 this.viewControllers.footerFind.switchFocus(1);
                 return cb(null);
             });
+        }
+
+        //  Give the header the keys with |viewId| focused, coming from the
+        //  body. Not through switchFocus(): it validates the header's focused
+        //  view as if the caller were leaving it, which they are not (as
+        //  #1144), and when that check fails it focuses the view without
+        //  attaching the header. The body's keys were gone already, so
+        //  nothing took them: a subject or To emptied, Escape back to the
+        //  body, then Ctrl-A (#1151). Leaving a header field (Enter, Tab)
+        //  still validates it, as before.
+        _activateHeaderAt(viewId) {
+            const header = this.viewControllers.header;
+            const view = header.getView(viewId);
+            if (view && view.acceptsFocus && header.focusedView !== view) {
+                const old = header.focusedView;
+                if (old && old.hasFocus) {
+                    header.setViewFocusWithEvents(old, false);
+                }
+                header.focusedView = view; //  activate() focuses it
+            }
+            FormLifecycle.activate(header);
         }
 
         switchToHeader() {
