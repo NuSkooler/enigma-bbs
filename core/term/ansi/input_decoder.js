@@ -44,6 +44,8 @@
 //      'key press', ch, key              a key; either may be undefined
 //      'cursor position report', [r, c]  CPR, before any home-position offset
 //      'device attributes', { termClient, version }    a DA reply we know
+//      'device attributes unknown', params   a DA reply naming no terminal
+//                                        we know (an xterm's ESC [ ? 64 ; ... c)
 //      'cterm capability response', { id, value }      CSI = Ps ; Pv n
 //      'cterm device attributes', caps   a CTDA reply, parsed
 //      'rip version', reply              the RIPscrip version reply, e.g.
@@ -276,6 +278,8 @@ function decode(data, host, emit) {
             const identified = getTermClientFromDeviceAttr(parts[1]);
             if (identified) {
                 emit('device attributes', identified);
+            } else {
+                emit('device attributes unknown', parts[1]);
             }
         } else if ((parts = RE_CTERM_CAP_RESPONSE_ANYWHERE.exec(s))) {
             emit('cterm capability response', {

@@ -115,6 +115,48 @@ describe('Device attributes window (#1248)', function () {
         assert.deepEqual(client.term.termCapabilities.ctda, [1, 2, 3]);
     });
 
+    it('a DA reply naming no terminal we know, during detection, still counts as the one', function () {
+        const k = keys();
+        const termClient = client.term.termClient;
+        send('\x1b[?64;1;2;6;9;15;18;21;22c'); //  an xterm's
+        assert.equal(client.term.termClient, termClient);
+        client.endTerminalDetection();
+        send(CTERM_DA);
+        assert.equal(client.term.termClient, termClient, 'no late reply taken');
+        assert.deepEqual(k, []);
+    });
+
+    it('takes a late first reply only shortly after detection', function () {
+        const realNow = Date.now;
+        try {
+            let now = realNow();
+            Date.now = () => now;
+            client.endTerminalDetection();
+            now += 10 * 1000 + 1;
+            send(CTERM_DA);
+            send('\x1b[<0;1;2;3c');
+            assert.notEqual(client.term.termClient, 'cterm');
+            assert.equal(client.term.termCapabilities.ctda, undefined);
+        } finally {
+            Date.now = realNow;
+        }
+    });
+
+    it('ending detection again does not reopen the late window', function () {
+        const realNow = Date.now;
+        try {
+            let now = realNow();
+            Date.now = () => now;
+            client.endTerminalDetection();
+            now += 10 * 1000 + 1;
+            client.endTerminalDetection();
+            send(CTERM_DA);
+            assert.notEqual(client.term.termClient, 'cterm');
+        } finally {
+            Date.now = realNow;
+        }
+    });
+
     it('connectEntry() ends detection only after the probes, before the first menu', function (done) {
         this.timeout(3000);
         const events = [];

@@ -89,6 +89,7 @@ function Client(/*input, output*/) {
     //  Client.prototype.endTerminalDetection
     this.terminalDetectionOpen = true;
     this.takenDeviceAttributes = new Set(); //  kinds of reply taken
+    this.terminalDetectionEnded = 0; //  Date.now() when it ended
     this.ignoredDeviceAttributes = new Set(); //  what was logged as ignored
 
     Object.defineProperty(this, 'currentTheme', {
@@ -179,6 +180,12 @@ function Client(/*input, output*/) {
                 cprArgs.reverse();
             }
             self.emit('cursor position report', cprArgs);
+        },
+
+        //  the terminal answered, though not as one we know: it has had its
+        //  say for this kind (see Client.prototype.takesDeviceAttributes)
+        'device attributes unknown': params => {
+            self.noteDeviceAttributes('device attributes', params);
         },
 
         'device attributes': identified => {
@@ -410,19 +417,37 @@ Client.prototype.restoreIdleLogoutSeconds = function () {
 //  query goes out first and a terminal answers in order, so its reply
 //  comes ahead of the cursor position replies the later probes wait for: a
 //  slow terminal's reply still comes in time. For one that answers later
-//  still, the first reply of each kind after detection is taken if none
-//  came during it. Any other one after detection (typed or pasted by the
-//  caller, or a terminal answering a query that reached it in text) is
-//  ignored, so the terminal type and its capabilities are settled once for
-//  the session. Each kind ignored is logged once, at debug level.
+//  still, the first reply of each kind in the DEVICE_ATTRIBUTES_LATE_MS
+//  after detection is taken if none came during it (one that names no
+//  terminal we know counts as having come). Any other one after detection
+//  (typed or pasted by the caller, or a terminal answering a query that
+//  reached it in text) is ignored, so the terminal type and its
+//  capabilities are settled once for the session. Each kind ignored is
+//  logged once, at debug level.
 //
+const DEVICE_ATTRIBUTES_LATE_MS = 10 * 1000;
+
 Client.prototype.endTerminalDetection = function () {
-    this.terminalDetectionOpen = false;
+    if (this.terminalDetectionOpen) {
+        this.terminalDetectionOpen = false;
+        this.terminalDetectionEnded = Date.now();
+    }
+};
+
+//  A reply of |kind| came: during detection, that kind has had its say
+Client.prototype.noteDeviceAttributes = function (kind) {
+    if (this.terminalDetectionOpen) {
+        this.takenDeviceAttributes.add(kind);
+    }
 };
 
 Client.prototype.takesDeviceAttributes = function (kind, reply) {
-    if (this.terminalDetectionOpen || !this.takenDeviceAttributes.has(kind)) {
-        if (!this.terminalDetectionOpen && this.log) {
+    const late =
+        !this.terminalDetectionOpen &&
+        !this.takenDeviceAttributes.has(kind) &&
+        Date.now() - this.terminalDetectionEnded <= DEVICE_ATTRIBUTES_LATE_MS;
+    if (this.terminalDetectionOpen || late) {
+        if (late && this.log) {
             this.log.debug(
                 { kind, reply },
                 'Device attributes reply after terminal detection taken (none came during it)'
