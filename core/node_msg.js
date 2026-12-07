@@ -10,7 +10,7 @@ const {
 } = require('./client_connections.js');
 const UserInterruptQueue = require('./user_interrupt_queue.js');
 const { InterruptType } = UserInterruptQueue;
-const { getThemeArt } = require('./theme.js');
+const Theme = require('./theme.js'); //  getThemeArt() looked up when called
 const { pipeToAnsi } = require('./color_codes.js');
 const stringFormat = require('./string_format.js');
 const { renderStringLength, stripTerminalControls } = require('./string_util.js');
@@ -208,7 +208,7 @@ exports.getModule = class NodeMessageModule extends MenuModule {
                 client: this.client,
                 random: false,
             };
-            getThemeArt(getArtOpts, (err, artInfo) => {
+            Theme.getThemeArt(getArtOpts, (err, artInfo) => {
                 //  ignore errors
                 return callback(artInfo ? artInfo.data : null);
             });

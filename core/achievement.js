@@ -19,7 +19,7 @@ const { InterruptType } = UserInterruptQueue;
 const { getConnectionByUserId } = require('./client_connections.js');
 const UserProps = require('./user_property.js');
 const { Errors, ErrorReasons } = require('./enig_error.js');
-const { getThemeArt } = require('./theme.js');
+const Theme = require('./theme.js'); //  getThemeArt() looked up when called
 const { pipeToAnsi, stripMciColorCodes } = require('./color_codes.js');
 const { stripTerminalControls } = require('./string_util.js');
 const stringFormat = require('./string_format.js');
@@ -725,7 +725,7 @@ class Achievements {
                 client: info.client,
                 random: false,
             };
-            getThemeArt(getArtOpts, (err, artInfo) => {
+            Theme.getThemeArt(getArtOpts, (err, artInfo) => {
                 //  ignore errors
                 return callback(artInfo ? artInfo.data : null);
             });
