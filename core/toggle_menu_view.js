@@ -33,7 +33,7 @@ class ToggleMenuView extends MenuView {
         for (let i = 0; i < 2; i++) {
             const item = this.items[i];
             const text = strUtil.stylizeString(
-                item.text,
+                this.drawnItemText(item),
                 i === this.focusedItemIndex && this.hasFocus
                     ? this.focusTextStyle
                     : this.textStyle

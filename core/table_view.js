@@ -700,7 +700,7 @@ class TableView extends MenuView {
         if (isEmptyValue(s)) {
             return '';
         }
-        return strUtil.stripRowControls(
+        return this.cleanRowText(
             pipeToAnsi(String(s).replace(LINE_CONTROLS, ' '), this.client)
         );
     }
@@ -2021,11 +2021,14 @@ class TableView extends MenuView {
         if (strUtil.renderStringLength(marker, ANSI_ONLY) > width) {
             marker = strUtil.renderSubstr(marker, 0, width, ANSI_ONLY);
         }
-        return strUtil.renderTruncate(text, {
-            length: width,
-            omission: marker,
-            dialect: 'ansi',
-        });
+        //  cut: cleaned again (a link cut short of its address goes)
+        return this.cleanRowText(
+            strUtil.renderTruncate(text, {
+                length: width,
+                omission: marker,
+                dialect: 'ansi',
+            })
+        );
     }
 
     _justifyFor(col) {
@@ -2121,7 +2124,8 @@ class TableView extends MenuView {
         if (width <= 0) {
             return [''];
         }
-        const lines = wrapRendered(text, width, col.maxLines);
+        //  a link cannot be carried across wrapped lines: its text stays
+        const lines = wrapRendered(strUtil.stripRowControls(text), width, col.maxLines);
         if (lines.length <= col.maxLines) {
             return lines;
         }
@@ -2163,7 +2167,7 @@ class TableView extends MenuView {
         if (len < width) {
             line += `${fillSGR}${this.fillChar.repeat(width - len)}`;
         } else if (len > width) {
-            line = line.slice(0, strUtil.renderSplitPos(line, width, false));
+            line = this.cleanRowText(strUtil.renderCut(line, width));
         }
         return this.clipToTerminalWidth(`${line}${this.getSGR()}`);
     }

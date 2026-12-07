@@ -57,6 +57,8 @@ exports.stripAnsiControlCodes = stripAnsiControlCodes;
 exports.stripAllControlCodes = stripAllControlCodes;
 exports.stripTerminalControls = stripTerminalControls;
 exports.stripRowControls = stripRowControls;
+exports.renderCut = renderCut;
+exports.stripEditControls = stripEditControls;
 exports.isAnsi = isAnsi;
 exports.isAnsiLine = isAnsiLine;
 exports.isFormattedLine = isFormattedLine;
@@ -707,7 +709,9 @@ function stripAllControlCodes(input, options) {
 //                  sequences ANSIEscapeParser replays onto its canvas (so
 //                  they never reach the terminal), and stops at SUB, where
 //                  the parser stops.
-//    singleLine    (false) CR and LF are removed, a TAB becomes a space.
+//    singleLine    (false) CR and LF are removed, a TAB becomes a space;
+//                  of an unterminated OSC, DCS, SOS, PM or APC only the
+//                  introducer is removed (the text after it stays).
 //    hyperlinks    (false) keep an OSC 8 hyperlink in the form
 //                  ansi.osc8Hyperlink() writes, when its scheme is http(s)
 //                  and the link shows where it goes: its text is the
@@ -1098,7 +1102,12 @@ function stripTerminalControls(input, options = {}) {
     };
 
     //  OSC, DCS, SOS, PM, APC: |j| is the index after the introducer
+    //  Unterminated (a line break or the end of the input before its end):
+    //  removed to the end of the line, as a terminal swallows it; in
+    //  singleLine mode, where the line is a view's row and what follows may
+    //  be the board's own columns, only the introducer is removed
     const controlString = j => {
+        const start = j;
         for (; j < n; ++j) {
             const c = s.charCodeAt(j);
             if (0x07 === c || 0x9c === c) {
@@ -1114,10 +1123,10 @@ function stripTerminalControls(input, options = {}) {
                 return j + 1;
             }
             if (0x0a === c || 0x0d === c) {
-                return j; //  unterminated: removed to the end of the line
+                return singleLine ? start : j; //  unterminated
             }
         }
-        return n;
+        return singleLine ? start : n;
     };
 
     //  ESC: |j| is the index of the ESC. Returns where GROUND goes on.
@@ -1248,21 +1257,83 @@ function stripTerminalControls(input, options = {}) {
 
 //
 //  Text a view draws in one row (TextView, menu items, TableView cells, the
-//  status bar, the ticker), once its pipe codes are rendered: it may hold
-//  text from elsewhere (a subject, a user or file name), and the view itself
+//  status bar), once its pipe codes are rendered: it may hold text from
+//  elsewhere (a subject, a user or file name), and the view itself
 //  positions every row. Colour stays; TAB becomes a space, a line break is
-//  removed; cursor forward becomes spaces (up to the 99 columns |CF99 moves);
-//  the board's own OSC 8 hyperlinks (a download link) are kept. Anything
-//  else that would move the cursor or change the screen is removed.
+//  removed; cursor forward becomes spaces (up to the 99 columns |CF99 moves).
+//  The board's own OSC 8 hyperlinks (a download link) are kept when
+//  |client| draws them (terminalSupports('osc8_hyperlink'), as the board
+//  asks before writing one); otherwise, or with no client, a link is
+//  removed and its text stays. Anything else that would move the cursor or
+//  change the screen is removed.
+//
+//  It is the last step: a view that cuts text it cleaned (to its width, to
+//  the terminal's edge) cleans the cut again, as a link cut short of its
+//  host no longer shows where it goes. Cleaning what is clean changes
+//  nothing.
 //
 const TC_ROW_OPTIONS = Object.freeze({
     singleLine: true,
-    hyperlinks: true,
+    hyperlinks: false,
     maxCufSpaces: 99,
 });
+const TC_ROW_OPTIONS_LINKS = Object.freeze(
+    Object.assign({}, TC_ROW_OPTIONS, { hyperlinks: true })
+);
 
-function stripRowControls(s) {
-    return stripTerminalControls(s, TC_ROW_OPTIONS);
+function clientDrawsLinks(client) {
+    return !!(
+        client &&
+        'function' === typeof client.terminalSupports &&
+        client.terminalSupports('osc8_hyperlink')
+    );
+}
+
+function stripRowControls(s, client) {
+    return stripTerminalControls(
+        s,
+        clientDrawsLinks(client) ? TC_ROW_OPTIONS_LINKS : TC_ROW_OPTIONS
+    );
+}
+
+//
+//  |str| (rendered: only ANSI escapes are codes) cut to |width| columns, as
+//  str.slice(0, renderSplitPos(str, width, false)) cuts it, except that an
+//  OSC 8 link the cut lands in is closed. Pass the result through
+//  stripRowControls() again: what is left of the link text may no longer
+//  show its address.
+//
+// eslint-disable-next-line no-control-regex
+const TC_OSC8_OPEN_AT = /\x1b\]8;[^;\x00-\x1f\x7f-\x9f]*;([^\x00-\x1f\x7f-\x9f]*)/y;
+const TC_OSC8_CLOSE = '\x1b]8;;\x1b\\';
+
+function renderCut(str, width) {
+    const pos = renderSplitPos(str, width, false);
+    let out = str.slice(0, pos);
+    if (pos < str.length) {
+        const at = out.lastIndexOf('\x1b]8;');
+        if (at >= 0) {
+            TC_OSC8_OPEN_AT.lastIndex = at;
+            const m = TC_OSC8_OPEN_AT.exec(out);
+            if (m && '' !== m[1]) {
+                out += TC_OSC8_CLOSE;
+            }
+        }
+    }
+    return out;
+}
+
+//
+//  Text set into a field the caller edits (an EditTextView, a mask field),
+//  such as a reply's subject: plain text only. No escape is kept, colour
+//  included, so the buffer never holds part of a sequence.
+//
+// eslint-disable-next-line no-control-regex
+const TC_SGR_ANY = /\x1b\[[0-9;]*m/g;
+
+function stripEditControls(s) {
+    const clean = stripTerminalControls(s, { singleLine: true });
+    return -1 === clean.indexOf('\x1b') ? clean : clean.replace(TC_SGR_ANY, '');
 }
 
 function isAnsiLine(line) {

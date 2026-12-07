@@ -210,7 +210,7 @@ class FullMenuView extends MenuView {
     //  focusItemFrames its widest frame as well, so no frame runs into the
     //  next column and a narrow frame covers a wide one
     columnItemWidth(item) {
-        const width = strUtil.renderStringLength(item.text, ANSI_ONLY);
+        const width = strUtil.renderStringLength(this.drawnItemText(item), ANSI_ONLY);
         return this.hasFocusItemFrames()
             ? Math.max(width, this.focusItemFrameWidth(item))
             : width;
@@ -238,7 +238,7 @@ class FullMenuView extends MenuView {
             frame = true;
         } else if (item.focused && this.hasFocusItems()) {
             const focusItem = this.focusItems[index];
-            text = focusItem ? focusItem.text : item.text;
+            text = focusItem ? focusItem.text : this.drawnItemText(item);
             sgr = '';
         } else if (this.complexItems) {
             text = this.renderItemFormat(
@@ -274,12 +274,14 @@ class FullMenuView extends MenuView {
         let textWidth = renderLength;
         if (relativeColumn + renderLength > this.dimens.width) {
             if (this.hasTextOverflow()) {
-                text = strUtil.renderTruncate(text, {
+                const cut = strUtil.renderTruncate(text, {
                     length:
                         this.dimens.width - (relativeColumn + this.textOverflow.length),
                     omission: this.textOverflow,
                     dialect: 'ansi',
                 });
+                //  cut: cleaned again (a link cut short of its address goes)
+                text = cut === text ? text : this.cleanRowText(cut);
                 textWidth = ANSI_ONLY;
             }
         }

@@ -198,11 +198,14 @@ function scanAnsi(s, i) {
 //  form ansi.osc8Hyperlink() writes around the text it links. It takes no
 //  cells: a width format ({webDlLink:<36.35}) measures and cuts the text,
 //  never the sequence, and a cut inside the link closes it (substr()).
-//  Other OSC strings are not codes here.
+//  Other OSC strings are not codes here. Its bytes follow what
+//  stripTerminalControls() keeps: no C0, DEL or C1 inside (C1 ST ends a
+//  string there).
 //
 const OSC = 93; //  ']'
 // eslint-disable-next-line no-control-regex
-const OSC8_STICKY = /\x1b\]8;[^;\x00-\x1f\x7f]*;([^\x00-\x1f\x7f]*)(?:\x1b\\|\x07)/y;
+const OSC8_STICKY =
+    /\x1b\]8;[^;\x00-\x1f\x7f-\x9f]*;([^\x00-\x1f\x7f-\x9f]*)(?:\x1b\\|\x07)/y;
 const OSC8_CLOSE = '\x1b]8;;\x1b\\';
 
 function scanOsc8(s, i) {

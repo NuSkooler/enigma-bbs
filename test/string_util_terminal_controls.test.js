@@ -865,8 +865,18 @@ describe('stripTerminalControls()', () => {
             );
         });
 
-        it('takes an unterminated string to the end of the input', () => {
-            assert.strictEqual(strip(`a${ESC}]0;t\r\nb`, { singleLine: true }), 'ab');
+        it('removes only the introducer of an unterminated string', () => {
+            //  the rest of a view's row (the board's own columns) stays
+            const S = { singleLine: true };
+            assert.strictEqual(strip(`a${ESC}]0;t\r\nb`, S), 'a0;tb');
+            assert.strictEqual(strip(`subj${ESC}]x      from`, S), 'subjx      from');
+            assert.strictEqual(strip(`subj\x90abc  from`, S), 'subjabc  from');
+            assert.strictEqual(strip(`subj${ESC}Pq  from`, S), 'subjq  from');
+            //  terminated, or cut by another escape: removed as before
+            assert.strictEqual(strip(`a${ESC}]0;t${BEL}b`, S), 'ab');
+            assert.strictEqual(strip(`a${ESC}]0;t${CSI}31mb`, S), `a${CSI}31mb`);
+            //  multi-line mode: to the end of the line, as before
+            assert.strictEqual(strip(`a${ESC}]0;t\r\nb`), 'a\r\nb');
         });
     });
 

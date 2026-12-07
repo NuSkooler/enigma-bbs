@@ -93,7 +93,7 @@ class VerticalMenuView extends MenuView {
             frame = true;
         } else if (item.focused && this.hasFocusItems()) {
             const focusItem = this.focusItems[index];
-            text = focusItem ? focusItem.text : item.text;
+            text = focusItem ? focusItem.text : this.drawnItemText(item);
             sgr = '';
         } else if (this.complexItems) {
             text = this.renderItemFormat(
@@ -116,11 +116,13 @@ class VerticalMenuView extends MenuView {
         }
 
         if (this.hasTextOverflow()) {
-            text = strUtil.renderTruncate(text, {
+            const cut = strUtil.renderTruncate(text, {
                 length: this.dimens.width,
                 omission: this.textOverflow,
                 dialect: 'ansi',
             });
+            //  cut: cleaned again (a link cut short of its address goes)
+            text = cut === text ? text : this.cleanRowText(cut);
         }
 
         //  a frame stops at the view's right edge

@@ -199,8 +199,13 @@ class TickerView extends View {
                 return addText(stripTerminalControls(raw, { singleLine: true }));
             }
             if ('m' === value.cmd && SGR_RE.test(raw)) {
-                currentColor = raw;
-                colored = true;
+                //  the colour parameters other views keep (an SGR with none
+                //  of them left changes nothing)
+                const sgr = stripTerminalControls(raw);
+                if ('' !== sgr) {
+                    currentColor = sgr;
+                    colored = true;
+                }
             } else if ('C' === value.cmd && '[' === raw[1]) {
                 //  ESC[C and ESC[;C move one column, ESC[0C none
                 const n = undefined === value.args ? 1 : parseInt(value.args, 10);

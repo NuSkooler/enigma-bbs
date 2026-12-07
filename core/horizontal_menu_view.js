@@ -82,7 +82,7 @@ class HorizontalMenuView extends MenuView {
         let sgr;
         if (item.focused && this.hasFocusItems()) {
             const focusItem = this.focusItems[index];
-            text = focusItem ? focusItem.text : item.text;
+            text = focusItem ? focusItem.text : this.drawnItemText(item);
             sgr = '';
         } else if (this.complexItems) {
             text = this.renderItemFormat(

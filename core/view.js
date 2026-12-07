@@ -9,7 +9,8 @@ const { getViewForm, isFormOfMenu, isFormPaused } = require('./form_state.js');
 const {
     renderFirstChar,
     renderStringLength,
-    renderSplitPos,
+    renderCut,
+    stripRowControls,
 } = require('./string_util.js');
 
 const ANSI_ONLY = { dialect: 'ansi' };
@@ -228,7 +229,15 @@ class View extends events.EventEmitter {
         if (!(available > 0) || renderStringLength(text, ANSI_ONLY) <= available) {
             return text;
         }
-        return text.slice(0, renderSplitPos(text, available, false)) + this.getSGR();
+        return this.cleanRowText(renderCut(text, available)) + this.getSGR();
+    }
+
+    //
+    //  Rendered text this view draws in a row, cleaned for its client: see
+    //  stripRowControls(). Also what a view runs again on text it has cut.
+    //
+    cleanRowText(text) {
+        return stripRowControls(text, this.client);
     }
 
     setPosition(pos) {

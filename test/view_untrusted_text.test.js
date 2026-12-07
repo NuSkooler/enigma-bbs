@@ -18,6 +18,7 @@ const { SpinnerMenuView } = require('../core/spinner_menu_view.js');
 const { TableView } = require('../core/table_view.js');
 const { StatusBarView } = require('../core/status_bar_view.js');
 const { TickerView } = require('../core/ticker_view.js');
+const { ToggleMenuView } = require('../core/toggle_menu_view.js');
 
 const ESC = '\x1b';
 const CSI = `${ESC}[`;
@@ -30,9 +31,11 @@ const HOSTILE =
     `\x08J\x0bK\x0cL${BEL}M${ESC}]0;t${BEL}N\x9b2JO${CSI}?1049hP${ESC}#8Q${CSI}1;31mR`;
 const HOSTILE_TEXT = 'ABCDEFGHIJKLMNOPQR';
 
-function makeClient(termWidth = 80) {
+//  |links|: a terminal that draws OSC 8 hyperlinks
+function makeClient(termWidth = 80, { links = false } = {}) {
     const writes = [];
     return {
+        terminalSupports: q => links && 'osc8_hyperlink' === q,
         term: {
             termWidth,
             termHeight: 25,
@@ -137,6 +140,35 @@ describe('Views: text from elsewhere (#1248)', function () {
             assert.ok(!CONTROL.test(view.getData().replace(VIEW_OWN, '')));
             assert.ok(view.getData().replace(VIEW_OWN, '').includes(HOSTILE_TEXT));
             assertOnlyText(client, 'EditTextView');
+        });
+    });
+
+    describe('EditTextView: plain text only', function () {
+        it('holds no escape, colour included, and a cut leaves no part of one', function () {
+            const client = makeClient();
+            const view = new EditTextView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 30 },
+                maxLength: 6,
+            });
+            view.setText(`RE: ${CSI}1;31mhello`);
+            assert.equal(view.getData(), 'RE: he');
+            view.setText(`ab${CSI}31mcd`);
+            assert.ok(!view.getData().includes(ESC));
+        });
+
+        it('a mask field takes a value with colour in it as its text', function () {
+            const client = makeClient();
+            const view = new MaskEditTextView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                maskPattern: '####',
+            });
+            view.setText(`${CSI}31m1990`);
+            assert.equal(view.getData(), '1990');
         });
     });
 
@@ -250,6 +282,33 @@ describe('Views: text from elsewhere (#1248)', function () {
             assert.ok(rest.includes(HOSTILE_TEXT), rest);
         });
 
+        it('ToggleMenuView: object items with their own text draw only text', function () {
+            const { client, view } = makeMenu(ToggleMenuView, {
+                dimens: { width: 30, height: 1 },
+            });
+            view.setItems([{ text: `A${CSI}2JB${CSI}5A` }, { text: 'two' }]);
+            client.writes.length = 0;
+            view.redraw();
+            const rest = assertOnlyText(client, 'ToggleMenuView');
+            assert.ok(rest.includes('AB'), rest);
+            //  the stored item is the caller's
+            assert.equal(view.getItem(0).text, `A${CSI}2JB${CSI}5A`);
+        });
+
+        for (const Cls of [VerticalMenuView, HorizontalMenuView, FullMenuView]) {
+            it(`${Cls.name}: an object item with no focus text draws only text`, function () {
+                const { client, view } = makeMenu(Cls);
+                view.setItems([{ text: 'one' }, { text: `A${CSI}2JB${ESC}]0;t${BEL}C` }]);
+                view.setFocusItems(['ONE']); //  fewer than the items
+                view.setFocus(true);
+                view.setFocusItemIndex(1);
+                client.writes.length = 0;
+                view.redraw();
+                const rest = assertOnlyText(client, Cls.name);
+                assert.ok(rest.includes('ABC'), rest);
+            });
+        }
+
         it('setFocusItems: draws only text and colour', function () {
             const { client, view } = makeMenu(VerticalMenuView);
             view.setItems(['one']);
@@ -327,18 +386,70 @@ describe('Views: text from elsewhere (#1248)', function () {
             client.writes.length = 0;
             view.redraw();
             assertOnlyText(client, 'ticker');
+            //  colour parameters as other views keep them
+            view.setText(`a${CSI}1;53mb${CSI}11mc`);
+            client.writes.length = 0;
+            view.redraw();
+            const all = client.writes.join('');
+            assert.ok(
+                !all.includes('53') && !all.includes(`${CSI}11m`),
+                JSON.stringify(all)
+            );
+            assert.ok(all.includes(`${CSI}1m`), JSON.stringify(all));
             view.destroy && view.destroy();
         });
     });
 
     describe("the board's own hyperlinks", function () {
         const { osc8Hyperlink } = require('../core/ansi_term.js');
+        const strUtil = require('../core/string_util.js');
         const CLOSE = `${ESC}]8;;${ESC}\\`;
         const SHORT = 'https://bbs.example/f/abc';
         const LONG = 'https://bbs.example/_f/abcdefghijklmnopqrstuvwxyz0123456789';
+        //  its first 20 columns name another host than the one it links to
+        const EVIL = 'https://bbs.good.net.evil.io/abcdefghijklmnopqrstuvwxyz';
+        const LINKS = { links: true };
 
-        function listRow(webDlLink) {
-            const client = makeClient();
+        //  every OSC 8 link opened in |out| is closed before anything else
+        //  is drawn after it, and shows (the start of) its own address
+        //  through its host
+        function assertLinksClosedAndHonest(out) {
+            const re = new RegExp(`${ESC}\\]8;[^;]*;([^${ESC}]*)${ESC}\\\\`, 'g');
+            let open = null;
+            let shown = '';
+            let m;
+            let last = 0;
+            while ((m = re.exec(out))) {
+                if (open !== null) {
+                    shown += out.slice(last, m.index).replace(VIEW_OWN, '');
+                }
+                if (m[1]) {
+                    assert.equal(
+                        open,
+                        null,
+                        `link opened inside a link: ${JSON.stringify(out)}`
+                    );
+                    open = m[1];
+                    shown = '';
+                } else if (open !== null) {
+                    assert.ok(
+                        open.startsWith(shown),
+                        `${JSON.stringify(shown)} for ${open}`
+                    );
+                    const hostEnd = open.indexOf('/', open.indexOf('//') + 2);
+                    assert.ok(
+                        shown === open || shown.length > hostEnd,
+                        `${JSON.stringify(shown)} stops before the host of ${open}`
+                    );
+                    open = null;
+                }
+                last = re.lastIndex;
+            }
+            assert.equal(open, null, `link left open: ${JSON.stringify(out)}`);
+        }
+
+        function listRow(webDlLink, clientOpts = LINKS) {
+            const client = makeClient(80, clientOpts);
             const view = new VerticalMenuView({
                 client,
                 id: 1,
@@ -351,6 +462,18 @@ describe('Views: text from elsewhere (#1248)', function () {
             client.writes.length = 0;
             view.redraw();
             return client.writes.join('');
+        }
+
+        function textView(width, clientOpts = LINKS, opts = {}) {
+            const client = makeClient(80, clientOpts);
+            const view = new TextView(
+                Object.assign(
+                    { client, id: 1, position: { row: 1, col: 1 }, dimens: { width } },
+                    opts
+                )
+            );
+            client.writes.length = 0;
+            return { client, view };
         }
 
         it('a link that fits is drawn whole, and the row goes on after it', function () {
@@ -368,8 +491,16 @@ describe('Views: text from elsewhere (#1248)', function () {
             );
         });
 
+        it('a terminal that does not draw links gets the text only', function () {
+            const out = listRow(osc8Hyperlink(SHORT, SHORT), {});
+            assert.ok(!out.includes(`${ESC}]`), JSON.stringify(out));
+            assert.ok(out.includes(`${SHORT}${' '.repeat(36 - SHORT.length)} f.zip`));
+            const { client, view } = textView(40, {});
+            view.setText(osc8Hyperlink(SHORT, SHORT));
+            assert.ok(!client.writes.join('').includes(`${ESC}]`));
+        });
+
         it('measures, cuts and truncates the text of a link, not the sequence', function () {
-            const strUtil = require('../core/string_util.js');
             const link = osc8Hyperlink(LONG, LONG);
             assert.equal(strUtil.renderStringLength(link), LONG.length);
             assert.equal(
@@ -381,36 +512,108 @@ describe('Views: text from elsewhere (#1248)', function () {
                 `${ESC}]8;;${LONG}${ESC}\\${LONG.slice(0, 10)}${CLOSE}...`
             );
             assert.equal(strUtil.renderSubstr(link, 0, 200), link);
+            assert.equal(
+                strUtil.renderCut(`ab${link}cd`, 12),
+                `ab${ESC}]8;;${LONG}${ESC}\\${LONG.slice(0, 10)}${CLOSE}`
+            );
         });
 
-        it('a TextView keeps the link, and closes it when cut to its width', function () {
-            const client = makeClient();
-            const view = new TextView({
-                client,
-                id: 1,
-                position: { row: 1, col: 1 },
-                dimens: { width: 20 },
-            });
+        it('a TextView keeps the link when its width shows the host', function () {
+            const { client, view } = textView(25);
             view.setText(osc8Hyperlink(LONG, LONG));
             const out = client.writes.join('');
             assert.ok(
-                out.includes(`${ESC}]8;;${LONG}${ESC}\\${LONG.slice(0, 20)}${CLOSE}`),
+                out.includes(`${ESC}]8;;${LONG}${ESC}\\${LONG.slice(0, 25)}${CLOSE}`),
                 JSON.stringify(out)
             );
         });
 
-        it('a link whose text is not its own address is removed, its text kept', function () {
-            const client = makeClient();
-            const view = new TextView({
+        it('a TextView narrower than the host shows the text, not the link', function () {
+            for (const opts of [{}, { maxLength: 20 }]) {
+                const { client, view } = textView(opts.maxLength ? 60 : 20, LINKS, opts);
+                view.setText(osc8Hyperlink(EVIL, EVIL));
+                const out = client.writes.join('');
+                assert.ok(!out.includes(`${ESC}]8`), JSON.stringify(out));
+                assert.ok(drawn(client).startsWith(EVIL.slice(0, 20)));
+            }
+        });
+
+        it('a horizontally scrolled TextView shows no link for a slice', function () {
+            const { client, view } = textView(20, LINKS, { horizScroll: true });
+            view.setText(osc8Hyperlink(LONG, LONG), false);
+            view.setFocus(true);
+            const out = client.writes.join('');
+            assert.ok(!out.includes(`${ESC}]8;;${LONG}`), JSON.stringify(out));
+            assertLinksClosedAndHonest(out);
+        });
+
+        it('a row clipped at the terminal edge closes or drops its link', function () {
+            for (const link of [osc8Hyperlink(LONG, LONG), osc8Hyperlink(EVIL, EVIL)]) {
+                const client = makeClient(30, LINKS);
+                const view = new VerticalMenuView({
+                    client,
+                    id: 1,
+                    position: { row: 1, col: 1 },
+                    dimens: { width: 70, height: 2 },
+                });
+                view.setItems([`see ${link} ok`, 'two']);
+                client.writes.length = 0;
+                view.redraw();
+                assertLinksClosedAndHonest(client.writes.join(''));
+            }
+        });
+
+        it('a focus item frame cut to the view closes or drops its link', function () {
+            const client = makeClient(80, LINKS);
+            const view = new VerticalMenuView({
                 client,
                 id: 1,
                 position: { row: 1, col: 1 },
-                dimens: { width: 40 },
+                dimens: { width: 20, height: 2 },
             });
+            const frame = view.clipFocusItemFrame(`x ${osc8Hyperlink(EVIL, EVIL)} y`, 20);
+            assertLinksClosedAndHonest(frame);
+            assert.ok(!frame.includes(EVIL + ESC), JSON.stringify(frame));
+        });
+
+        it('table cells: cut, wrapped and clipped rows close or drop their links', function () {
+            for (const cfg of [
+                { width: 20, maxLines: 3, pipeCodes: true },
+                { width: 20, pipeCodes: true },
+                { width: 20, pipeCodes: true, textOverflow: '...' },
+                { width: 60, pipeCodes: true },
+            ]) {
+                const client = makeClient(80, LINKS);
+                const view = new TableView({
+                    client,
+                    id: 1,
+                    position: { row: 1, col: 1 },
+                    dimens: { width: 50, height: 6 },
+                    columns: { subject: cfg, from: { width: 10 } },
+                });
+                view.setItems([
+                    { subject: `see ${osc8Hyperlink(EVIL, EVIL)} ok`, from: 'bob' },
+                    { subject: `see ${osc8Hyperlink(LONG, LONG)} ok`, from: 'al' },
+                ]);
+                client.writes.length = 0;
+                view.redraw();
+                assertLinksClosedAndHonest(client.writes.join(''));
+            }
+        });
+
+        it('a link whose text is not its own address is removed, its text kept', function () {
+            const { client, view } = textView(40);
             view.setText(`see ${osc8Hyperlink('https://other.example/', 'click here')}`);
             const out = client.writes.join('');
             assert.ok(!out.includes(`${ESC}]8`), JSON.stringify(out));
             assert.ok(drawn(client).includes('see click here'));
+        });
+
+        it('a C1 byte ends a link sequence for the measure as it does for the cleaner', function () {
+            const fmt = require('../core/string_format.js');
+            const X = `${ESC}]8;;${SHORT}\x9cVISIBLE-TEXT-THAT-IS-LONG${ESC}\\`;
+            const row = strUtil.stripRowControls(fmt('{s:<10.10}|next', { s: X }));
+            assert.ok(strUtil.renderStringLength(row) <= 15, JSON.stringify(row));
         });
     });
 });

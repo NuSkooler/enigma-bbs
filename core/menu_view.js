@@ -5,11 +5,7 @@ const { View } = require('./view.js');
 const miscUtil = require('./misc_util.js');
 const { pipeToAnsi } = require('./color_codes.js');
 const formatString = require('./string_format');
-const {
-    renderStringLength,
-    renderSplitPos,
-    stripRowControls,
-} = require('./string_util.js');
+const { renderStringLength, renderCut, stripRowControls } = require('./string_util.js');
 const FrameClock = require('./frame_clock.js');
 const {
     DEFAULT_FRAME_INTERVAL_MS,
@@ -26,20 +22,23 @@ const _ = require('lodash');
 // eslint-disable-next-line no-control-regex
 const LINE_CONTROLS = /[\t\r\n]/g;
 
+const lineText = text => (_.isString(text) ? text.replace(LINE_CONTROLS, ' ') : text);
+
 //  Item text drawn as it is: it may come from elsewhere (a subject, a user or
-//  file name), so once its pipe codes are rendered it keeps colour and
-//  nothing that moves the cursor (see stripRowControls())
-function itemDisplayText(text, client, disablePipe) {
-    const line = _.isString(text) ? text.replace(LINE_CONTROLS, ' ') : text;
+//  file name), so once its pipe codes are rendered (with |pipeClient|, unless
+//  |disablePipe|) it keeps colour and nothing that moves the cursor; links
+//  only for a |linkClient| that draws them (see stripRowControls())
+function itemDisplayText(text, pipeClient, disablePipe, linkClient) {
+    const line = lineText(text);
     let rendered = line;
     if (!disablePipe) {
         try {
-            rendered = pipeToAnsi(line, client);
+            rendered = pipeToAnsi(line, pipeClient);
         } catch (e) {
             rendered = line;
         }
     }
-    return stripRowControls(rendered);
+    return stripRowControls(rendered, linkClient);
 }
 
 //  Items are drawn already rendered: only ANSI escapes are codes.
@@ -175,7 +174,16 @@ class MenuView extends View {
     //  result is cleaned as itemDisplayText() cleans item text. The item
     //  itself is left as it is: callers read its fields back.
     renderItemFormat(format, item) {
-        return itemDisplayText(formatString(format, item));
+        return itemDisplayText(formatString(format, item), undefined, false, this.client);
+    }
+
+    //  An item's own text where it is drawn as it is (no item format: a
+    //  toggle, or an item with no focus text of its own). A complex item's
+    //  text is the caller's, stored as given; it is cleaned here, where it
+    //  is drawn. A string item's text is clean already (setItems()).
+    drawnItemText(item) {
+        const text = item ? item.text : '';
+        return this.cleanRowText(lineText(null == text ? '' : String(text)));
     }
 
     //  |item| rendered with |format| (default: the one drawn now)
@@ -201,7 +209,7 @@ class MenuView extends View {
         if (!(width > 0) || renderStringLength(text, ANSI_ONLY) <= width) {
             return text;
         }
-        return text.slice(0, renderSplitPos(text, width, false));
+        return this.cleanRowText(renderCut(text, width));
     }
 
     //  The render cache slot for |index|: one per frame for the focused item
@@ -504,17 +512,22 @@ class MenuView extends View {
             //
             //  Items can be formatted with 'itemFormat' and 'focusItemFormat'
             //
+            //  A string item's text is rendered and cleaned here; a complex
+            //  item is kept as given (its fields are read back) and cleaned
+            //  where it is drawn (renderItemFormat(), drawnItemText()).
             this.items = items.map(item => {
-                const stringItem = _.isString(item);
-                const text = stringItem
-                    ? item
-                    : (() => {
-                          if (!stringItem) this.complexItems = true;
-                          return item.text || '';
-                      })();
-
-                const displayText = itemDisplayText(text, this.client, this.disablePipe);
-                return Object.assign({}, { text: displayText }, stringItem ? {} : item);
+                if (_.isString(item)) {
+                    return {
+                        text: itemDisplayText(
+                            item,
+                            this.client,
+                            this.disablePipe,
+                            this.client
+                        ),
+                    };
+                }
+                this.complexItems = true;
+                return Object.assign({}, { text: '' }, item);
             });
 
             if (this.complexItems) {
@@ -675,7 +688,12 @@ class MenuView extends View {
         if (items) {
             this.focusItems = [];
             items.forEach(itemText => {
-                const text = itemDisplayText(itemText, this.client, this.disablePipe);
+                const text = itemDisplayText(
+                    itemText,
+                    this.client,
+                    this.disablePipe,
+                    this.client
+                );
                 this.focusItems.push({ text });
             });
         }

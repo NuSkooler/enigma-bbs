@@ -11,7 +11,6 @@ const {
     renderFirstChar,
     renderStringLength,
     stripAllLineFeeds,
-    stripRowControls,
 } = require('./string_util.js');
 const { pipeToAnsi } = require('./color_codes.js');
 const PipeCodes = require('./pipe_codes.js');
@@ -63,6 +62,9 @@ class TextView extends View {
         //
         let textToDraw;
         let renderLength;
+        //  Formatting, a text style or a cut can leave a link showing less
+        //  than its address: such text is cleaned again before it is drawn
+        let recheck = !!this.itemFormat;
         if (this.itemFormat) {
             ({ text: textToDraw, width: renderLength } = PipeCodes.renderWithWidth(
                 stringFormat(
@@ -83,6 +85,7 @@ class TextView extends View {
             textToDraw = _.isString(this.textMaskChar)
                 ? new Array(renderStringLength(s, ANSI_ONLY) + 1).join(this.textMaskChar)
                 : stylizeString(s, this.hasFocus ? this.focusTextStyle : this.textStyle);
+            recheck = textToDraw !== s;
             renderLength = renderStringLength(textToDraw, ANSI_ONLY);
         }
 
@@ -99,6 +102,7 @@ class TextView extends View {
                         ANSI_ONLY
                     );
                     drawnLength = ANSI_ONLY;
+                    recheck = true;
                 }
             } else {
                 const overflowLength = this.textOverflow
@@ -124,6 +128,15 @@ class TextView extends View {
                         ANSI_ONLY
                     );
                 }
+                drawnLength = ANSI_ONLY;
+                recheck = true;
+            }
+        }
+
+        if (recheck) {
+            const clean = this.cleanRowText(textToDraw);
+            if (clean !== textToDraw) {
+                textToDraw = clean;
                 drawnLength = ANSI_ONLY;
             }
         }
@@ -224,15 +237,19 @@ class TextView extends View {
         //  the text may come from elsewhere (a subject, a name): after its
         //  pipe codes are rendered it keeps colour, nothing that moves the
         //  cursor (|CF## becomes spaces)
-        this.text = stripRowControls(pipeToAnsi(stripAllLineFeeds(text), this.client));
+        this.text = this.cleanRowText(pipeToAnsi(stripAllLineFeeds(text), this.client));
         if (this.maxLength > 0) {
-            this.text = renderSubstr(this.text, 0, this.maxLength, ANSI_ONLY);
+            const cut = renderSubstr(this.text, 0, this.maxLength, ANSI_ONLY);
+            //  cut: cleaned again (a link cut short of its address goes)
+            this.text = cut === this.text ? cut : this.cleanRowText(cut);
         }
 
-        this.text = stylizeString(
+        const styled = stylizeString(
             this.text,
             this.hasFocus ? this.focusTextStyle : this.textStyle
         );
+        //  a style can change a link's text so it no longer shows its address
+        this.text = styled === this.text ? styled : this.cleanRowText(styled);
 
         if (redraw) {
             this.redraw();
