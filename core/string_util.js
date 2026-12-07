@@ -553,8 +553,13 @@ function formatCount(count, withAbbr = false, decimals = 2) {
 }
 
 //  :TODO: See notes in word_wrap.js about need to consolidate the various ANSI related RegExp's
-//const REGEXP_ANSI_CONTROL_CODES       = /(\x1b\x5b)([\?=;0-9]*?)([0-9A-ORZcf-npsu=><])/g;
-const REGEXP_ANSI_CONTROL_CODES = /(?:\x1b\x5b)([?=;0-9]*?)([A-ORZcf-npsu=><])/g; //  eslint-disable-line no-control-regex
+//
+//  A whole CSI sequence (ECMA-48): parameter bytes 0x30-0x3F (digits, ';',
+//  ':', and the private markers '<' '=' '>' '?'), intermediate bytes
+//  0x20-0x2F, and any final byte 0x40-0x7E. Group 1 is the parameters, group
+//  2 the final byte.
+//
+const REGEXP_ANSI_CONTROL_CODES = /\x1b\[([\x30-\x3f]*)[\x20-\x2f]*([\x40-\x7e])/g; //  eslint-disable-line no-control-regex
 const ANSI_OPCODES_ALLOWED_CLEAN = [
     //'A', 'B', //  up, down
     //'C', 'D', //  right, left
@@ -632,7 +637,9 @@ const MAX_CONTROL_CODE_STRIP_PASSES = 8;
 //  first matches nothing and leaves a live ESC once the pipe code goes;
 //  "|0\x1b[0m7" splits a pipe code with an SGR, which fails the other way
 //  round. Removing one family repairs the other, so iterate until stable --
-//  in practice two or three passes.
+//  in practice two or three passes. Pipe codes go first in each pass: '|' is
+//  a CSI final byte (any of 0x40-0x7E is), so stripping ANSI first would take
+//  "\x1b[1|" for a whole sequence and leave "07m" behind as text.
 //
 function stripAllControlCodes(input, options) {
     if (!input) {
@@ -650,12 +657,12 @@ function stripAllControlCodes(input, options) {
     for (let pass = 0; pass < MAX_CONTROL_CODE_STRIP_PASSES; ++pass) {
         const previous = result;
 
-        if (wantAnsi) {
-            result = stripAnsiControlCodes(result, { all: !allowAnsiClean });
-        }
-
         if (wantPipe) {
             result = PipeCodes.strip(result, EXPORT_PIPE_STRIP);
+        }
+
+        if (wantAnsi) {
+            result = stripAnsiControlCodes(result, { all: !allowAnsiClean });
         }
 
         if (result === previous) {

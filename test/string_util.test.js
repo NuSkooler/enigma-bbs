@@ -9,6 +9,7 @@ const {
     ansiRenderStringLength,
     renderSplitPos,
     stripAllControlCodes,
+    stripAnsiControlCodes,
     stylizeString,
 } = require('../core/string_util.js');
 
@@ -325,6 +326,39 @@ describe('stripAllControlCodes', () => {
                 '\x1b[1;32mx p'
             );
         });
+    });
+});
+
+// ─── stripAnsiControlCodes: every CSI final byte (#1248) ─────────────────────
+
+describe('stripAnsiControlCodes — any CSI', () => {
+    const CSI = '\x1b[';
+
+    it('removes CSI sequences with any final byte, keeping colour', () => {
+        for (const seq of ['5S', '2T', '5X', '3d', '8;1;1t', '2J', 'M', '5;10r', '!p']) {
+            assert.equal(
+                stripAnsiControlCodes(`a${CSI}1;31mb${CSI}${seq}c`),
+                `a${CSI}1;31mbc`,
+                seq
+            );
+        }
+    });
+
+    it('removes sequences with intermediates and private markers whole', () => {
+        for (const seq of ['0;40 D', '1 q', '>0c', '=5h', '?1049h', '<1;2;3M']) {
+            assert.equal(stripAnsiControlCodes(`a${CSI}${seq}b`), 'ab', seq);
+        }
+    });
+
+    it('all: true removes colour too', () => {
+        assert.equal(
+            stripAnsiControlCodes(`a${CSI}1;31mb${CSI}5Sc`, { all: true }),
+            'abc'
+        );
+    });
+
+    it('stripAllControlCodes() leaves nothing of them behind', () => {
+        assert.equal(stripAllControlCodes(`x ${CSI}5Sy${CSI}8;1;1t${CSI}=5h z`), 'x y z');
     });
 });
 
