@@ -439,21 +439,24 @@ describe('Views: text from elsewhere (#1248)', function () {
             assert.equal(fmtObj.subject, `Hi${ESC}]`, 'the fields are left as they are');
         });
 
-        it('a multi-line view gets the fields as they are', function () {
+        it('a multi-line view: fields cleaned with their line breaks, none taking the format', function () {
+            const client = makeClient();
+            const view = new MultiLineEditTextView({
+                client,
+                id: 10,
+                position: { row: 1, col: 1 },
+                dimens: { width: 60, height: 5 },
+                mode: 'preview',
+            });
+            view.infoFormat = '{subject}Ahoy by {from}';
             const mod = Object.create(MenuModule.prototype);
-            const view = Object.create(MultiLineEditTextView.prototype);
-            let got;
-            view.infoFormat = '{subject}';
-            view.setText = text => {
-                got = text;
-            };
-            view.redraw = () => {};
-            view.getData = () => '';
-            mod.client = makeClient();
-            mod.repositionCursorToFocusedView = () => {};
+            mod.client = client;
             mod.getCustomViewsWithFilter = () => [view];
-            mod.updateCustomViewTextsWithFilter('main', 10, { subject: `a\r\nb` });
-            assert.equal(got, 'a\r\nb');
+            mod.repositionCursorToFocusedView = () => {};
+            const fmtObj = { subject: `Hi${CSI}`, from: `mal\r\nlory${CSI}31m!` };
+            mod.updateCustomViewTextsWithFilter('main', 10, fmtObj);
+            assert.equal(view.getData(), `HiAhoy by mal\r\nlory${CSI}31m!`);
+            assert.equal(fmtObj.subject, `Hi${CSI}`, 'the fields are left as they are');
         });
     });
 
@@ -486,6 +489,21 @@ describe('Views: text from elsewhere (#1248)', function () {
                 stripRowFields(item, null, { lineSpaces: false }).subject,
                 'abc'
             );
+        });
+
+        it('multiLine: cleaned with the given options, line breaks and TABs kept', function () {
+            const out = stripRowFields(
+                { a: `l1\r\n\tl2${CSI}2J${CSI}31m.${CSI}` },
+                null,
+                { multiLine: {} }
+            );
+            assert.equal(out.a, `l1\r\n\tl2${CSI}31m.`);
+        });
+
+        it('an object with internal slots (a Date) is returned as it is', function () {
+            const d = new Date(0);
+            d.label = `x${BEL}`;
+            assert.equal(stripRowFields(d), d);
         });
 
         it('an own key over a getter-only prototype accessor', function () {

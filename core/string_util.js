@@ -1334,6 +1334,9 @@ function stripRowControls(s, client) {
 //  |options.lineSpaces| (true): TAB and line breaks become spaces first, as
 //  in a menu or table row; false: left to stripRowControls(), which removes
 //  line breaks, as a TextView does.
+//  |options.multiLine|: the stripTerminalControls() options of a multi-line
+//  view the text goes to (its _terminalControlOptions()); each field is
+//  cleaned with them instead, keeping its line breaks and TABs.
 //
 // eslint-disable-next-line no-control-regex
 const TC_ROW_LINE = /[\t\r\n]/g;
@@ -1342,10 +1345,22 @@ function stripRowFields(obj, client, options) {
     if (!obj || 'object' !== typeof obj) {
         return obj;
     }
+    //  a copy cannot carry internal slots (a Date's time, a Map's entries):
+    //  such an object is left to the row's cleaning
+    if (
+        !Array.isArray(obj) &&
+        '[object Object]' !== Object.prototype.toString.call(obj)
+    ) {
+        return obj;
+    }
     const lineSpaces = !(options && false === options.lineSpaces);
+    const multiLine = options && options.multiLine;
     const clean = value => {
         if ('string' !== typeof value) {
             return value;
+        }
+        if (multiLine) {
+            return stripTerminalControls(value, multiLine);
         }
         return stripRowControls(
             lineSpaces ? value.replace(TC_ROW_LINE, ' ') : value,

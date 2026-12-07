@@ -1461,14 +1461,22 @@ exports.MenuModule = class MenuModule extends PluginModule {
         const views = this.getCustomViewsWithFilter(formName, startId, options);
         let drawn = 0;
 
-        //  A one-row view cleans its text, but only once it is formatted: the
-        //  fields (subjects, names) are cleaned first, so a sequence begun
-        //  in one cannot take the format's own text up to the next with it.
-        //  A multi-line view gets them as they are and cleans them itself.
+        //  A view cleans its text, but only once it is formatted: the fields
+        //  (subjects, names) are cleaned first, so a sequence begun in one
+        //  cannot take the format's own text up to the next with it. For a
+        //  multi-line view they are cleaned as it cleans text, keeping their
+        //  line breaks.
         let rowFields;
+        let multiLineFields;
         const fieldsFor = view => {
             if (view instanceof MultiLineEditTextView) {
-                return fmtObj;
+                if (undefined === multiLineFields) {
+                    //  the options depend on the client only
+                    multiLineFields = stripRowFields(fmtObj, this.client, {
+                        multiLine: view._terminalControlOptions(),
+                    });
+                }
+                return multiLineFields;
             }
             if (undefined === rowFields) {
                 rowFields = stripRowFields(fmtObj, this.client, { lineSpaces: false });
