@@ -21,7 +21,7 @@ Unlike in the golden era of BBSing, modern Internet-connected systems are prone 
   ```
 * **Restrict the SSH private key itself** in the same way:
   ```bash
-  chmod 600 /path/to/enigma-bbs/config/ssh_private_key.pem
+  chmod 600 /path/to/enigma-bbs/config/security/ssh_private_key.pem
   ```
 * Do not commit `config.hjson` to version control. Add it to `.gitignore` if you track your configuration in git.
 * Limit OS-level read access to backup archives that include the config directory.
