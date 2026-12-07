@@ -215,6 +215,12 @@ describe('ansiPrep', () => {
             assert.ok(out.includes(`${CSI}0;40 D`), JSON.stringify(out));
         });
 
+        it('drops SyncTERM font selection from ASCII output (asciiMode)', async () => {
+            const out = await prep(`${CSI}0;40 Dart`, { ...AUTO, asciiMode: true });
+            assert.ok(!out.includes(ESC), JSON.stringify(out));
+            assert.ok(out.startsWith('art'), JSON.stringify(out));
+        });
+
         it('leaves its input as it is with stripControls: false', async () => {
             const out = await prep(`red${ESC}c after`, { ...AUTO, stripControls: false });
             assert.ok(out.includes(`${ESC}c`));

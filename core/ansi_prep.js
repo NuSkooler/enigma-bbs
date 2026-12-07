@@ -270,9 +270,10 @@ function prep(input, options, cb) {
         //  it was given; this makes that the contract rather than a property
         //  of the parser, and closes a font selection the canvas edge cut in
         //  two (whose remains would read the next row as parameters).
-        //  Before export mode adds its own cursor movement.
+        //  Before export mode adds its own cursor movement. ASCII output
+        //  (asciiMode: no SGR either) keeps no font selection.
         if (stripControls) {
-            output = stripTerminalControls(output, { fontSelect: true });
+            output = stripTerminalControls(output, { fontSelect: !options.asciiMode });
         }
 
         if (options.exportMode) {
