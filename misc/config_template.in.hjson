@@ -158,8 +158,8 @@
             //      -out ./config/security/ssh_private_key.pem -aes128 -traditional
             //
             //  (-traditional writes PKCS#1; without it OpenSSL 3 writes PKCS#8,
-            //  which is not supported. With OpenSSL 1.x, which writes PKCS#1,
-            //  leave it out, or use the older equivalent):
+            //  which is not supported. OpenSSL 1.x already writes PKCS#1: leave
+            //  -traditional out there, or use the older equivalent, 1.x only):
             //  > openssl genrsa -aes128 -out ./config/security/ssh_private_key.pem 2048
             //
             //  2 - Set 'privateKeyPass' to the password you used in step #1.
