@@ -52,6 +52,9 @@ function connectEntry(client, nextMenu) {
             Events.emit(Events.getSystemEvents().TermDetected, { client: client });
 
             setTimeout(() => {
+                //  the terminal type and its capabilities are settled: a
+                //  device attributes reply from now on is not taken
+                client.endTerminalDetection();
                 return client.menuStack.goto(nextMenu);
             }, 500);
         }

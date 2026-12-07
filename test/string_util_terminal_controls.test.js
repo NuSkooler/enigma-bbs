@@ -851,6 +851,56 @@ describe('stripTerminalControls()', () => {
         });
     });
 
+    describe('cursorForward: move', () => {
+        const M = { singleLine: true, maxCufSpaces: 99, cursorForward: 'move' };
+        const {
+            stripRowControls,
+            clampCursorForward,
+        } = require('../core/string_util.js');
+
+        it('keeps cursor forward as a move, capped; other cursor moves go', () => {
+            assert.strictEqual(strip(`a${CSI}3Cb`, M), `a${CSI}3Cb`);
+            assert.strictEqual(strip(`a${CSI}Cb${CSI}0Cc`, M), `a${CSI}1Cb${CSI}1Cc`);
+            assert.strictEqual(strip(`a${CSI}500Cb`, M), `a${CSI}99Cb`);
+            assert.strictEqual(strip(`a${CSI}2Ab${CSI}3Dc${CSI}4Bd`, M), 'abcd');
+            assert.strictEqual(stripRowControls(`a${CSI}3Cb`), `a${CSI}3Cb`);
+            //  idempotent
+            const once = strip(`a${CSI}500Cb${CSI}Cc`, M);
+            assert.strictEqual(strip(once, M), once);
+        });
+
+        it('the per-call budget holds for moves too', () => {
+            const out = strip(`${CSI}99C`.repeat(5000), M);
+            const total = [...out.matchAll(/\x1b\[(\d+)C/g)].reduce(
+                (t, m) => t + +m[1],
+                0
+            );
+            assert.ok(total <= 2000 + 2 * 5 * 5000 + 5000, String(total));
+        });
+
+        it('spaces stay the default (multi-line views, direct writes)', () => {
+            assert.strictEqual(strip(`a${CSI}3Cb`), 'a   b');
+            assert.strictEqual(strip(`a${CSI}3Cb`, { singleLine: true }), 'a   b');
+        });
+
+        it('clampCursorForward(): no move past the width; text left alone', () => {
+            assert.strictEqual(
+                clampCursorForward(`ab${CSI}10Ccd${CSI}5Ce`, 8),
+                `ab${CSI}6Ccde`
+            );
+            assert.strictEqual(clampCursorForward(`ab${CSI}10Ccd`, 20), `ab${CSI}10Ccd`);
+            assert.strictEqual(clampCursorForward(`abcdefgh${CSI}3Cx`, 5), 'abcdefghx');
+            assert.strictEqual(
+                clampCursorForward(`${CSI}1;31mab${CSI}Cc`, 2),
+                `${CSI}1;31mabc`
+            );
+            assert.strictEqual(clampCursorForward('plain', 2), 'plain');
+            assert.strictEqual(clampCursorForward(`a${CSI}5C`, undefined), `a${CSI}5C`);
+            //  a row that starts past the edge: no move
+            assert.strictEqual(clampCursorForward(`a${CSI}5Cb`, -3), 'ab');
+        });
+    });
+
     describe('singleLine', () => {
         it('removes CR and LF and turns TAB into a space', () => {
             assert.strictEqual(strip('a\r\nb\nc\rd\te', { singleLine: true }), 'abcd e');
@@ -865,8 +915,24 @@ describe('stripTerminalControls()', () => {
             );
         });
 
-        it('takes an unterminated string to the end of the input', () => {
-            assert.strictEqual(strip(`a${ESC}]0;t\r\nb`, { singleLine: true }), 'ab');
+        it('removes only the introducer of an unterminated string', () => {
+            //  the rest of a view's row (the board's own columns) stays
+            const S = { singleLine: true };
+            assert.strictEqual(strip(`a${ESC}]0;t\r\nb`, S), 'a0;tb');
+            assert.strictEqual(strip(`subj${ESC}]x      from`, S), 'subjx      from');
+            assert.strictEqual(strip(`subj\x90abc  from`, S), 'subjabc  from');
+            assert.strictEqual(strip(`subj${ESC}Pq  from`, S), 'subjq  from');
+            //  terminated, or cut by another escape: removed as before
+            assert.strictEqual(strip(`a${ESC}]0;t${BEL}b`, S), 'ab');
+            assert.strictEqual(strip(`a${ESC}]0;t${CSI}31mb`, S), `a${CSI}31mb`);
+            //  several introducers: each unterminated one goes alone; after
+            //  a line break a string can be terminated again
+            assert.strictEqual(strip('\x9da\x9db\x90c', S), 'abc');
+            assert.strictEqual(strip('\x9da\r\n\x9db', S), 'ab');
+            assert.strictEqual(strip(`\x9da\n\x9db${BEL}c`, S), 'ac');
+            assert.strictEqual(strip(`\x9da\x9db${BEL}c`, S), 'c');
+            //  multi-line mode: to the end of the line, as before
+            assert.strictEqual(strip(`a${ESC}]0;t\r\nb`), 'a\r\nb');
         });
     });
 
@@ -891,9 +957,21 @@ describe('stripTerminalControls()', () => {
             const text = 'https://example.com/';
             assert.strictEqual(strip(link(url, text), H), link(url, text));
             assert.strictEqual(
-                strip(link('HTTP://X.ORG/a', 'HTTP://X.ORG'), H),
-                link('HTTP://X.ORG/a', 'HTTP://X.ORG')
+                strip(link('HTTP://X.ORG/a', 'HTTP://X.ORG/'), H),
+                link('HTTP://X.ORG/a', 'HTTP://X.ORG/')
             );
+        });
+
+        it('drop a link whose text stops before the end of the host', () => {
+            //  what is shown names another host than the link goes to
+            for (const [u, text] of [
+                ['https://bank.example.net/', 'https://bank.example'],
+                ['https://bank.example/x', 'https://bank.example'],
+                ['https://bank.example:8443/', 'https://bank.example'],
+                ['https://bank.example', 'https://bank.ex'],
+            ]) {
+                assert.strictEqual(strip(link(u, text), H), text, u);
+            }
         });
 
         it('drop a link whose text is not the address', () => {
@@ -1049,6 +1127,14 @@ describe('stripTerminalControls()', () => {
                 'long SGR': `${CSI}${'1;'.repeat(MB / 2)}m`,
                 'SGR and text': `${CSI}1;31mab`.repeat(MB / 9),
                 'C1 CSI run': ch(0x9b).repeat(MB),
+                //  unterminated strings: single-line mode removes only the
+                //  introducer and reads on, so each is met again and again
+                'C1 OSC run': ch(0x9d).repeat(MB),
+                'C1 OSC and text': `${ch(0x9d)}abc `.repeat(MB / 5),
+                'C1 DCS, SOS, PM, APC run':
+                    `${ch(0x90)}${ch(0x98)}${ch(0x9e)}${ch(0x9f)}`.repeat(MB / 4),
+                'ESC ] run': `${ESC}]`.repeat(MB / 2),
+                'ESC P and text': `${ESC}Pabc `.repeat(MB / 6),
                 'parameters after intermediates': `${CSI} 1`.repeat(MB / 4),
                 'line breaks inside one CSI': `${CSI}1` + '\r\n'.repeat(MB / 2) + 'm',
                 'CSI split by line breaks': `${CSI}1;3\n1m`.repeat(MB / 8),
@@ -1068,7 +1154,13 @@ describe('stripTerminalControls()', () => {
                 'mixed controls': `ab${FF}${BEL}cd\r\n`.repeat(MB / 8),
             };
             for (const [name, input] of Object.entries(inputs)) {
-                for (const opts of [{}, CANVAS, { hyperlinks: true }]) {
+                for (const opts of [
+                    {},
+                    CANVAS,
+                    { hyperlinks: true },
+                    { singleLine: true },
+                    { singleLine: true, hyperlinks: true },
+                ]) {
                     const start = process.hrtime.bigint();
                     strip(input, opts);
                     const ms = Number(process.hrtime.bigint() - start) / 1e6;

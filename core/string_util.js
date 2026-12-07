@@ -56,6 +56,12 @@ exports.formatCount = formatCount;
 exports.stripAnsiControlCodes = stripAnsiControlCodes;
 exports.stripAllControlCodes = stripAllControlCodes;
 exports.stripTerminalControls = stripTerminalControls;
+exports.stripRowControls = stripRowControls;
+exports.stripRowFields = stripRowFields;
+exports.stripWrapControls = stripWrapControls;
+exports.clampCursorForward = clampCursorForward;
+exports.renderCut = renderCut;
+exports.stripEditControls = stripEditControls;
 exports.isAnsi = isAnsi;
 exports.isAnsiLine = isAnsiLine;
 exports.isFormattedLine = isFormattedLine;
@@ -706,15 +712,27 @@ function stripAllControlCodes(input, options) {
 //                  sequences ANSIEscapeParser replays onto its canvas (so
 //                  they never reach the terminal), and stops at SUB, where
 //                  the parser stops.
-//    singleLine    (false) CR and LF are removed, a TAB becomes a space.
+//    singleLine    (false) CR and LF are removed, a TAB becomes a space;
+//                  of an unterminated OSC, DCS, SOS, PM or APC only the
+//                  introducer is removed (the text after it stays).
 //    hyperlinks    (false) keep an OSC 8 hyperlink in the form
 //                  ansi.osc8Hyperlink() writes, when its scheme is http(s)
-//                  and the text shown is the address or the start of it.
+//                  and the link shows where it goes: its text is the
+//                  address, or the start of it (a view cut it to width)
+//                  through at least the '/' after the host. That is the
+//                  board's own link (a download link); one that shows
+//                  anything else is not kept, its text stays.
 //    maxCufSpaces  (80) sgr mode: cursor forward (ESC [ n C) becomes n
 //                  spaces, at most this many (a terminal stops the cursor
 //                  at its right margin). In all, cursor forward adds at
 //                  most 2000 + 2 * input length spaces per call; after
 //                  that each one is a single space.
+//    cursorForward ('spaces') sgr mode, 'move': cursor forward stays a
+//                  move, ESC [ n C with n as many as the spaces it would
+//                  have become (same cap, same budget), so the cursor skips
+//                  over what is on screen. For a single-row view, which
+//                  also keeps each move inside its width (see
+//                  clampCursorForward()).
 //    fontSelect    keep SyncTERM font selection (ESC [ n ; n SP D). Default:
 //                  on in canvas mode, off in sgr mode.
 //    pablodraw24bit (false) sgr mode: keep PabloDraw's 24-bit colour,
@@ -770,6 +788,22 @@ const TC_FAST_PATH_SINGLE_LINE = /[\x00\x07-\x0d\x1a\x1b\x80-\x9f]/;
 const TC_OSC8 = /\x1b\]8;;([\x21-\x7e]+)\x1b\\([^\x00-\x1f\x7f-\x9f]+)\x1b\]8;;\x1b\\/y;
 /* eslint-enable no-control-regex */
 const TC_OSC8_SCHEME = /^https?:\/\//i;
+
+//  An OSC 8 link the board writes shows its own address, |text| === |uri|.
+//  A view's width can cut that text (PipeCodes.substr() closes the link
+//  where it cuts), so the start of the address is taken too, but only once
+//  the whole host is shown: 'https://bbs.example' is no link to
+//  'https://bbs.example.net/'. |uri| has passed TC_OSC8_SCHEME.
+function tcLinkShowsAddress(uri, text) {
+    if (text === uri) {
+        return true;
+    }
+    if (!uri.startsWith(text)) {
+        return false;
+    }
+    const hostEnd = uri.indexOf('/', uri.indexOf('//') + 2);
+    return hostEnd >= 0 && text.length > hostEnd;
+}
 const TC_SGR_PARAMS = /^[0-9;]*$/;
 const TC_DIGITS = /^[0-9]*$/;
 const TC_CANVAS_PARAMS = /^[0-9;?=]*$/;
@@ -861,6 +895,7 @@ function stripTerminalControls(input, options = {}) {
         Number.isInteger(options.maxCufSpaces) && options.maxCufSpaces >= 0
             ? options.maxCufSpaces
             : 80;
+    const cufMove = 'move' === options.cursorForward;
 
     if (!(singleLine ? TC_FAST_PATH_SINGLE_LINE : TC_FAST_PATH).test(s)) {
         return s;
@@ -1057,6 +1092,9 @@ function stripTerminalControls(input, options = {}) {
                 } else {
                     cufBudget -= spaces;
                 }
+                if (cufMove) {
+                    return spaces > 0 ? `\x1b[${spaces}C` : '';
+                }
                 return ' '.repeat(spaces);
             }
             if ('t' === final && pablodraw24bit && !canvas && tcPabloDrawColour(params)) {
@@ -1077,7 +1115,23 @@ function stripTerminalControls(input, options = {}) {
     };
 
     //  OSC, DCS, SOS, PM, APC: |j| is the index after the introducer
+    //  Unterminated (a line break or the end of the input before its end):
+    //  removed to the end of the line, as a terminal swallows it; in
+    //  singleLine mode, where the line is a view's row and what follows may
+    //  be the board's own columns, only the introducer is removed.
+    //
+    //  In singleLine mode GROUND then reads on from just after the
+    //  introducer, and may meet another one before the place the scan
+    //  stopped. A scan from there would cross the same characters, none of
+    //  them an end, so it is unterminated too: |unterminatedTo| (where the
+    //  last unterminated scan stopped) answers that at once, and each part
+    //  of the input is scanned once however many introducers it holds.
+    let unterminatedTo = -1;
     const controlString = j => {
+        const start = j;
+        if (j <= unterminatedTo) {
+            return start; //  singleLine only: unterminatedTo is set there
+        }
         for (; j < n; ++j) {
             const c = s.charCodeAt(j);
             if (0x07 === c || 0x9c === c) {
@@ -1093,8 +1147,16 @@ function stripTerminalControls(input, options = {}) {
                 return j + 1;
             }
             if (0x0a === c || 0x0d === c) {
-                return j; //  unterminated: removed to the end of the line
+                if (singleLine) {
+                    unterminatedTo = j;
+                    return start; //  unterminated
+                }
+                return j;
             }
+        }
+        if (singleLine) {
+            unterminatedTo = n;
+            return start;
         }
         return n;
     };
@@ -1126,7 +1188,11 @@ function stripTerminalControls(input, options = {}) {
                 if (hyperlinks && esc === j - 1) {
                     TC_OSC8.lastIndex = esc;
                     const m = TC_OSC8.exec(s);
-                    if (m && TC_OSC8_SCHEME.test(m[1]) && m[1].startsWith(m[2])) {
+                    if (
+                        m &&
+                        TC_OSC8_SCHEME.test(m[1]) &&
+                        tcLinkShowsAddress(m[1], m[2])
+                    ) {
                         out += m[0];
                         return esc + m[0].length;
                     }
@@ -1219,6 +1285,252 @@ function stripTerminalControls(input, options = {}) {
     }
 
     return out;
+}
+
+//
+//  Text a view draws in one row (TextView, menu items, TableView cells, the
+//  status bar), once its pipe codes are rendered: it may hold text from
+//  elsewhere (a subject, a user or file name), and the view itself
+//  positions every row. Colour stays; TAB becomes a space, a line break is
+//  removed; cursor forward stays a move of up to the 99 columns |CF99 moves
+//  (the view keeps it inside its row: see clampCursorForward()).
+//  The board's own OSC 8 hyperlinks (a download link) are kept when
+//  |client| draws them (terminalSupports('osc8_hyperlink'), as the board
+//  asks before writing one); otherwise, or with no client, a link is
+//  removed and its text stays. Anything else that would move the cursor or
+//  change the screen is removed.
+//
+//  It is the last step: a view that cuts text it cleaned (to its width, to
+//  the terminal's edge) cleans the cut again, as a link cut short of its
+//  host no longer shows where it goes. Cleaning what is clean changes
+//  nothing.
+//
+const TC_ROW_OPTIONS = Object.freeze({
+    singleLine: true,
+    hyperlinks: false,
+    maxCufSpaces: 99,
+    cursorForward: 'move',
+});
+const TC_ROW_OPTIONS_LINKS = Object.freeze(
+    Object.assign({}, TC_ROW_OPTIONS, { hyperlinks: true })
+);
+//  for text a view word-wraps: the wrap counts characters, so cursor
+//  forward is the spaces it moves over, and links go (a wrap would cut one)
+const TC_WRAP_OPTIONS = Object.freeze(
+    Object.assign({}, TC_ROW_OPTIONS, { cursorForward: 'spaces' })
+);
+
+function clientDrawsLinks(client) {
+    return !!(
+        client &&
+        'function' === typeof client.terminalSupports &&
+        client.terminalSupports('osc8_hyperlink')
+    );
+}
+
+function stripRowControls(s, client) {
+    return stripTerminalControls(
+        s,
+        clientDrawsLinks(client) ? TC_ROW_OPTIONS_LINKS : TC_ROW_OPTIONS
+    );
+}
+
+function stripWrapControls(s) {
+    return stripTerminalControls(s, TC_WRAP_OPTIONS);
+}
+
+//
+//  |str| (rendered, cleaned) drawn in a row |width| columns wide: each
+//  cursor forward is shortened to what is left of the row, or removed when
+//  nothing is, so none moves the cursor past the row's right edge (the
+//  board's own |CF## skips over art inside the view; one in text from
+//  elsewhere stays inside its field). Text is not cut: that is the view's.
+//
+// eslint-disable-next-line no-control-regex
+const TC_CUF_SEQ = /\x1b\[(\d*)C/g;
+const TC_ANSI_ONLY = { dialect: 'ansi' };
+
+function clampCursorForward(str, width) {
+    if (
+        'string' !== typeof str ||
+        -1 === str.indexOf('C') ||
+        -1 === str.indexOf('\x1b[')
+    ) {
+        return str;
+    }
+    if ('number' !== typeof width || Number.isNaN(width)) {
+        return str; //  no width known: nothing to keep it inside
+    }
+    const limit = Math.max(0, width); //  past the edge already: no move at all
+    let out = '';
+    let last = 0;
+    let col = 0;
+    let m;
+    TC_CUF_SEQ.lastIndex = 0;
+    while ((m = TC_CUF_SEQ.exec(str))) {
+        const before = str.slice(last, m.index);
+        col += renderStringLength(before, TC_ANSI_ONLY);
+        //  as measured: ESC [ C is one column, ESC [ 0 C none
+        const n = '' === m[1] ? 1 : parseInt(m[1], 10);
+        const keep = Math.max(0, Math.min(n, limit - col));
+        out += before + (keep > 0 ? `\x1b[${keep}C` : '');
+        col += keep;
+        last = TC_CUF_SEQ.lastIndex;
+    }
+    if (0 === last) {
+        return str;
+    }
+    out += str.slice(last);
+    return out === str ? str : out;
+}
+
+//
+//  The fields a row format (a menu's itemFormat, a table's column format, a
+//  custom view's info format) is filled from, each cleaned as
+//  stripRowControls() cleans the row. Cleaning the row only after it is
+//  formatted lets a sequence begun in one field run on to an end in a
+//  later one and take the board's text in between with it (" by {from} ").
+//
+//  Only |obj|'s own string fields are cleaned (a dotted path's value is
+//  left to the row). |obj| itself is never changed: when a field needs
+//  cleaning a copy is returned, built from |obj|'s own property
+//  descriptors (same prototype; an array stays an array), so nothing is
+//  assigned through a setter. An own getter is not called here: the copy's
+//  getter calls it when the format reads it, once, and cleans what it
+//  returns.
+//
+//  |options.lineSpaces| (true): TAB and line breaks become spaces first, as
+//  in a menu or table row; false: left to stripRowControls(), which removes
+//  line breaks, as a TextView does.
+//  |options.multiLine|: the stripTerminalControls() options of a multi-line
+//  view the text goes to (its _terminalControlOptions()); each field is
+//  cleaned with them instead, keeping its line breaks and TABs.
+//
+// eslint-disable-next-line no-control-regex
+const TC_ROW_LINE = /[\t\r\n]/g;
+
+function stripRowFields(obj, client, options) {
+    if (!obj || 'object' !== typeof obj) {
+        return obj;
+    }
+    //  a copy cannot carry internal slots (a Date's time, a Map's entries):
+    //  such an object is left to the row's cleaning
+    if (
+        !Array.isArray(obj) &&
+        '[object Object]' !== Object.prototype.toString.call(obj)
+    ) {
+        return obj;
+    }
+    const lineSpaces = !(options && false === options.lineSpaces);
+    const multiLine = options && options.multiLine;
+    const clean = value => {
+        if ('string' !== typeof value) {
+            return value;
+        }
+        if (multiLine) {
+            return stripTerminalControls(value, multiLine);
+        }
+        return stripRowControls(
+            lineSpaces ? value.replace(TC_ROW_LINE, ' ') : value,
+            client
+        );
+    };
+
+    const descriptors = Object.getOwnPropertyDescriptors(obj);
+    let changed = false;
+    for (const key of Object.keys(descriptors)) {
+        const d = descriptors[key];
+        if ('function' === typeof d.get) {
+            const get = d.get;
+            let read = false;
+            let value;
+            descriptors[key] = {
+                get: () => {
+                    if (!read) {
+                        value = clean(get.call(obj)); //  throws as |obj| would
+                        read = true;
+                    }
+                    return value;
+                },
+                enumerable: d.enumerable,
+                configurable: true,
+            };
+            changed = true;
+        } else if ('string' === typeof d.value) {
+            const value = clean(d.value);
+            if (value !== d.value) {
+                descriptors[key] = {
+                    value,
+                    writable: true,
+                    enumerable: d.enumerable,
+                    configurable: true,
+                };
+                changed = true;
+            }
+        }
+    }
+    if (!changed) {
+        return obj;
+    }
+    if (Array.isArray(obj)) {
+        const out = Object.defineProperties([], descriptors);
+        if (Object.getPrototypeOf(obj) !== Array.prototype) {
+            Object.setPrototypeOf(out, Object.getPrototypeOf(obj));
+        }
+        return out;
+    }
+    return Object.create(Object.getPrototypeOf(obj), descriptors);
+}
+
+//
+//  |str| (rendered: only ANSI escapes are codes) cut to |width| columns, as
+//  str.slice(0, renderSplitPos(str, width, false)) cuts it, except that an
+//  OSC 8 link the cut lands in is closed. Pass the result through
+//  stripRowControls() again: what is left of the link text may no longer
+//  show its address.
+//
+// eslint-disable-next-line no-control-regex
+const TC_OSC8_OPEN_AT = /\x1b\]8;[^;\x00-\x1f\x7f-\x9f]*;([^\x00-\x1f\x7f-\x9f]*)/y;
+const TC_OSC8_CLOSE = '\x1b]8;;\x1b\\';
+
+// eslint-disable-next-line no-control-regex
+const TC_CUF_AT = /\x1b\[(\d*)C/y;
+
+function renderCut(str, width) {
+    const pos = renderSplitPos(str, width, false);
+    let out = str.slice(0, pos);
+    if (pos < str.length) {
+        //  a cursor forward that crosses the cut: shortened to what is left
+        TC_CUF_AT.lastIndex = pos;
+        if (TC_CUF_AT.test(str)) {
+            const room = width - renderStringLength(out, TC_ANSI_ONLY);
+            if (room > 0) {
+                out += `\x1b[${room}C`;
+            }
+        }
+        const at = out.lastIndexOf('\x1b]8;');
+        if (at >= 0) {
+            TC_OSC8_OPEN_AT.lastIndex = at;
+            const m = TC_OSC8_OPEN_AT.exec(out);
+            if (m && '' !== m[1]) {
+                out += TC_OSC8_CLOSE;
+            }
+        }
+    }
+    return out;
+}
+
+//
+//  Text set into a field the caller edits (an EditTextView, a mask field),
+//  such as a reply's subject: plain text only. No escape is kept, colour
+//  included, so the buffer never holds part of a sequence.
+//
+// eslint-disable-next-line no-control-regex
+const TC_SGR_ANY = /\x1b\[[0-9;]*m/g;
+
+function stripEditControls(s) {
+    const clean = stripTerminalControls(s, { singleLine: true });
+    return -1 === clean.indexOf('\x1b') ? clean : clean.replace(TC_SGR_ANY, '');
 }
 
 function isAnsiLine(line) {

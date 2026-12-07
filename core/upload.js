@@ -20,7 +20,8 @@ const { safeRecvFileName, checkRecvFileName } = require('./file_util.js');
 const Log = require('./logger.js').log;
 const { Errors, ErrorCodes } = require('./enig_error.js');
 const FileEntry = require('./file_entry.js');
-const isAnsi = require('./string_util.js').isAnsi;
+const { isAnsi, stripTerminalControls } = require('./string_util.js');
+const { pipeToAnsi } = require('./color_codes.js');
 const Events = require('./events.js');
 const UploadTempDir = require('./upload_temp_dir.js');
 const FileScanner = require('./file_scanner.js');
@@ -442,7 +443,13 @@ exports.getModule = class UploadModule extends MenuModule {
                 );
             }
         } else {
-            this.client.term.pipeWrite(fmtObj.stepIndicatorText);
+            //  the file name is the uploader's
+            this.client.term.write(
+                //  rendered as pipeWrite() renders it
+                stripTerminalControls(
+                    pipeToAnsi(fmtObj.stepIndicatorText, this.client.term)
+                )
+            );
         }
     }
 
@@ -855,9 +862,16 @@ exports.getModule = class UploadModule extends MenuModule {
                         );
                         dupeListView.redraw();
                     } else {
+                        //  file names may come from elsewhere
                         dupes.forEach(dupe => {
-                            self.client.term.pipeWrite(
-                                `${stringFormat(dupeInfoFormat, dupe)}\n`
+                            self.client.term.write(
+                                `${stripTerminalControls(
+                                    pipeToAnsi(
+                                        stringFormat(dupeInfoFormat, dupe),
+                                        self.client.term
+                                    ),
+                                    { singleLine: true }
+                                )}\n`
                             );
                         });
                     }

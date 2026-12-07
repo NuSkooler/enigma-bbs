@@ -4,8 +4,6 @@
 const { MenuView } = require('./menu_view.js');
 const ansi = require('./ansi_term.js');
 const strUtil = require('./string_util.js');
-const formatString = require('./string_format');
-const { pipeToAnsi } = require('./color_codes.js');
 
 //  Items are drawn already rendered: only ANSI escapes are codes.
 const ANSI_ONLY = { dialect: 'ansi' };
@@ -95,16 +93,14 @@ class VerticalMenuView extends MenuView {
             frame = true;
         } else if (item.focused && this.hasFocusItems()) {
             const focusItem = this.focusItems[index];
-            text = focusItem ? focusItem.text : item.text;
+            text = focusItem ? focusItem.text : this.drawnItemText(item);
             sgr = '';
         } else if (this.complexItems) {
-            text = pipeToAnsi(
-                formatString(
-                    item.focused && this.focusItemFormat
-                        ? this.focusItemFormat
-                        : this.itemFormat,
-                    item
-                )
+            text = this.renderItemFormat(
+                item.focused && this.focusItemFormat
+                    ? this.focusItemFormat
+                    : this.itemFormat,
+                item
             );
             sgr = this.focusItemFormat
                 ? ''
@@ -112,7 +108,7 @@ class VerticalMenuView extends MenuView {
                   ? this.getFocusSGR()
                   : this.getSGR();
         } else {
-            text = strUtil.stylizeString(
+            text = this.styledItemText(
                 item.text,
                 item.focused ? this.focusTextStyle : this.textStyle
             );
@@ -120,17 +116,22 @@ class VerticalMenuView extends MenuView {
         }
 
         if (this.hasTextOverflow()) {
-            text = strUtil.renderTruncate(text, {
+            const cut = strUtil.renderTruncate(text, {
                 length: this.dimens.width,
                 omission: this.textOverflow,
                 dialect: 'ansi',
             });
+            //  cut: cleaned again (a link cut short of its address goes)
+            text = cut === text ? text : this.cleanRowText(cut);
         }
 
         //  a frame stops at the view's right edge
         if (frame) {
             text = this.clipFocusItemFrame(text, this.dimens.width);
         }
+
+        //  a cursor forward stays inside the view
+        text = this.keepInRow(text, this.rowWidth());
 
         text = this.clipToTerminalWidth(
             `${sgr}${strUtil.pad(

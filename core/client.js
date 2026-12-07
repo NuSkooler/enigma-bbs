@@ -85,6 +85,12 @@ function Client(/*input, output*/) {
     this.freeTimeDepth = 0; //  > 0 => the 1m tick does not bill time; see beginFreeTime()
     this.interruptQueue = new UserInterruptQueue(this);
     this.clientEnded = false; //  end() teardown runs once; see Client.prototype.end
+    //  DA and CTDA replies are taken until the connect probes are done; see
+    //  Client.prototype.endTerminalDetection
+    this.terminalDetectionOpen = true;
+    this.takenDeviceAttributes = new Set(); //  kinds of reply taken
+    this.terminalDetectionEnded = null; //  process.hrtime.bigint() when it ended
+    this.ignoredDeviceAttributes = new Set(); //  what was logged as ignored
 
     Object.defineProperty(this, 'currentTheme', {
         get: () => {
@@ -176,7 +182,16 @@ function Client(/*input, output*/) {
             self.emit('cursor position report', cprArgs);
         },
 
+        //  the terminal answered, though not as one we know: it has had its
+        //  say for this kind (see Client.prototype.takesDeviceAttributes)
+        'device attributes unknown': params => {
+            self.noteDeviceAttributes('device attributes', params);
+        },
+
         'device attributes': identified => {
+            if (!self.takesDeviceAttributes('device attributes', identified)) {
+                return;
+            }
             self.term.termClientVersion = identified.version;
             self.term.termClient = identified.termClient;
             if ('cterm' === identified.termClient) {
@@ -189,6 +204,9 @@ function Client(/*input, output*/) {
         },
 
         'cterm device attributes': caps => {
+            if (!self.takesDeviceAttributes('cterm device attributes', caps)) {
+                return;
+            }
             Object.assign(self.term.termCapabilities, caps);
             if (self.log) {
                 self.log.debug(
@@ -387,6 +405,76 @@ Client.prototype.overrideIdleLogoutSeconds = function (seconds) {
 
 Client.prototype.restoreIdleLogoutSeconds = function () {
     delete this.idleLogoutSecondsOverride;
+};
+
+//
+//  A device attributes reply (DA: which terminal this is; CTDA: what a CTerm
+//  can do) answers the queries the connect probes send. The input decoder
+//  takes one out of the input whenever it comes, so no part of it reaches a
+//  menu as keys, but it only counts while terminal detection is going on:
+//  from the connection until the probes are done and the first menu is
+//  about to start (core/connect.js calls endTerminalDetection()). The DA
+//  query goes out first and a terminal answers in order, so its reply
+//  comes ahead of the cursor position replies the later probes wait for: a
+//  slow terminal's reply still comes in time. For one that answers later
+//  still, the first reply of each kind in the DEVICE_ATTRIBUTES_LATE_MS
+//  after detection is taken if none came during it (one that names no
+//  terminal we know counts as having come, then too). The window is timed
+//  on the monotonic clock, so a change to the system time does not move
+//  it. Any other one after detection
+//  (typed or pasted by the caller, or a terminal answering a query that
+//  reached it in text) is ignored, so the terminal type and its
+//  capabilities are settled once for the session. Each kind ignored is
+//  logged once, at debug level.
+//
+const DEVICE_ATTRIBUTES_LATE_MS = 10 * 1000;
+const DEVICE_ATTRIBUTES_LATE_NS = BigInt(DEVICE_ATTRIBUTES_LATE_MS) * 1000000n;
+
+Client.prototype.endTerminalDetection = function () {
+    if (this.terminalDetectionOpen) {
+        this.terminalDetectionOpen = false;
+        this.terminalDetectionEnded = process.hrtime.bigint();
+    }
+};
+
+//  Detection is over, but a first reply of a kind is still taken
+Client.prototype.inLateDeviceAttributesWindow = function () {
+    return (
+        !this.terminalDetectionOpen &&
+        null !== this.terminalDetectionEnded &&
+        process.hrtime.bigint() - this.terminalDetectionEnded <= DEVICE_ATTRIBUTES_LATE_NS
+    );
+};
+
+//  A reply of |kind| came, one naming no terminal we know: while a reply of
+//  that kind would be taken, it has had its say
+Client.prototype.noteDeviceAttributes = function (kind) {
+    if (this.terminalDetectionOpen || this.inLateDeviceAttributesWindow()) {
+        this.takenDeviceAttributes.add(kind);
+    }
+};
+
+Client.prototype.takesDeviceAttributes = function (kind, reply) {
+    const late =
+        !this.takenDeviceAttributes.has(kind) && this.inLateDeviceAttributesWindow();
+    if (this.terminalDetectionOpen || late) {
+        if (late && this.log) {
+            this.log.debug(
+                { kind, reply },
+                'Device attributes reply after terminal detection taken (none came during it)'
+            );
+        }
+        this.takenDeviceAttributes.add(kind);
+        return true;
+    }
+    if (!this.ignoredDeviceAttributes.has(kind) && this.log) {
+        this.ignoredDeviceAttributes.add(kind);
+        this.log.debug(
+            { kind, reply, termClient: this.term && this.term.termClient },
+            'Device attributes reply after terminal detection ignored'
+        );
+    }
+    return false;
 };
 
 //

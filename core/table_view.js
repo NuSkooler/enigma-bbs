@@ -693,12 +693,17 @@ class TableView extends MenuView {
     }
 
     //  Text to draw: tabs and line breaks become spaces (they would move the
-    //  cursor and break the layout), then pipe codes are rendered
+    //  cursor and break the layout), then pipe codes are rendered; what may
+    //  have come from elsewhere keeps colour and cursor forward (cut with
+    //  the cell and the row), nothing else that moves the cursor
+    //  (strUtil.stripRowControls())
     _pipe(s) {
         if (isEmptyValue(s)) {
             return '';
         }
-        return pipeToAnsi(String(s).replace(LINE_CONTROLS, ' '), this.client);
+        return this.cleanRowText(
+            pipeToAnsi(String(s).replace(LINE_CONTROLS, ' '), this.client)
+        );
     }
 
     //  A fill spec may carry its own colour: '|08─'. Returns { sgr, ch }.
@@ -1923,8 +1928,14 @@ class TableView extends MenuView {
         return out;
     }
 
+    //  Each of |obj|'s fields is cleaned before it is filled in, then the
+    //  row (see strUtil.stripRowFields())
     _format(fmt, obj) {
-        return this._pipe(formatString(fmt, obj, { client: this.client }));
+        return this._pipe(
+            formatString(fmt, strUtil.stripRowFields(obj, this.client), {
+                client: this.client,
+            })
+        );
     }
 
     _dateFormat(col) {
@@ -2017,11 +2028,14 @@ class TableView extends MenuView {
         if (strUtil.renderStringLength(marker, ANSI_ONLY) > width) {
             marker = strUtil.renderSubstr(marker, 0, width, ANSI_ONLY);
         }
-        return strUtil.renderTruncate(text, {
-            length: width,
-            omission: marker,
-            dialect: 'ansi',
-        });
+        //  cut: cleaned again (a link cut short of its address goes)
+        return this.cleanRowText(
+            strUtil.renderTruncate(text, {
+                length: width,
+                omission: marker,
+                dialect: 'ansi',
+            })
+        );
     }
 
     _justifyFor(col) {
@@ -2117,7 +2131,9 @@ class TableView extends MenuView {
         if (width <= 0) {
             return [''];
         }
-        const lines = wrapRendered(text, width, col.maxLines);
+        //  a link cannot be carried across wrapped lines: its text stays;
+        //  the wrap counts characters, so a cursor forward is its spaces
+        const lines = wrapRendered(strUtil.stripWrapControls(text), width, col.maxLines);
         if (lines.length <= col.maxLines) {
             return lines;
         }
@@ -2159,7 +2175,7 @@ class TableView extends MenuView {
         if (len < width) {
             line += `${fillSGR}${this.fillChar.repeat(width - len)}`;
         } else if (len > width) {
-            line = line.slice(0, strUtil.renderSplitPos(line, width, false));
+            line = this.cleanRowText(strUtil.renderCut(line, width));
         }
         return this.clipToTerminalWidth(`${line}${this.getSGR()}`);
     }
@@ -2212,10 +2228,13 @@ class TableView extends MenuView {
 
         let text = this._format(fmt, this._formatFields(item));
         if (!this.complexItems) {
-            text = strUtil.stylizeString(
+            //  a style that changes the text can leave a kept link's text
+            //  unlike its address: cleaned again
+            const styled = strUtil.stylizeString(
                 text,
                 focused ? this.focusTextStyle : this.textStyle
             );
+            text = styled === text ? text : this.cleanRowText(styled);
         }
 
         const base = focused

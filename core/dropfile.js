@@ -401,7 +401,7 @@ module.exports = class DropFile {
                 'Y', //  "Page Bell      - Y=On  N=Off             (Default to Y)"
                 'Y', //  "Caller Alarm   - Y=On  N=Off             (Default to Y)"
                 fullName, //  "User Full Name"
-                prop[UserProps.Location] || 'Anywhere', //  "Calling From"
+                bbsDevField(prop[UserProps.Location], 'Anywhere'), //  "Calling From"
                 '123-456-7890', //  "Home Phone"
                 '123-456-7890', //  "Work/Data Phone"
                 'NOPE', //  "Password" (Note: this is never given out or even stored plaintext)
@@ -524,7 +524,7 @@ module.exports = class DropFile {
                 '0', //  "The number "0""
                 userName, //  "The current user's name, up to the first space."
                 userName, //  "The current user's name, following the first space."
-                location || '', //  "Where the user lives, or a blank line if unknown."
+                bbsDevField(location), //  "Where the user lives, or a blank line if unknown."
                 '2', //  0=TTY, 1=IBM high-bit chars, 2=ANSI color (RBBS standard; TW2002 requires 2)
                 secLevel, //  "The number 5 for problem users, 30 for regular users, 80 for Aides, and 100 for Sysops."
                 this.timeLeftMinutes.toString(), //  "The number of minutes left in the current user's account, limited to 546 to keep from overflowing other software."

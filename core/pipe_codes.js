@@ -89,6 +89,7 @@ let tVal = 0; //  COLOR n / MOVE n / LEGACY family
 let tDir = 0; //  MOVE direction char code (F B U D)
 let aCmd = 0; //  ANSI final char code
 let aN = -1; //  ANSI first numeric argument, -1 when absent
+let aLink = 0; //  OSC 8 (aCmd OSC): 1 opens a link, 0 closes one
 
 const isDigit = c => c >= 48 && c <= 57;
 const isUpper = c => c >= 65 && c <= 90;
@@ -154,7 +155,11 @@ for (const ch of 'ABCDEFGHIJKLMNORZcfghijklmnpqrsuy=><') {
 //  (greedy) attempt matches with the same split, so the result is identical.
 //  Anything else goes to the regex.
 function scanAnsi(s, i) {
-    if (91 === s.charCodeAt(i + 1)) {
+    const c1 = s.charCodeAt(i + 1);
+    if (OSC === c1) {
+        return scanOsc8(s, i);
+    }
+    if (91 === c1) {
         let j = i + 2;
         let c = s.charCodeAt(j);
         let n = -1;
@@ -186,6 +191,33 @@ function scanAnsi(s, i) {
         }
     }
     return scanAnsiSlow(s, i);
+}
+
+//
+//  OSC 8 hyperlink, ESC ] 8 ; params ; URI ST (ST is ESC \ or BEL), the
+//  form ansi.osc8Hyperlink() writes around the text it links. It takes no
+//  cells: a width format ({webDlLink:<36.35}) measures and cuts the text,
+//  never the sequence, and a cut inside the link closes it (substr()).
+//  Other OSC strings are not codes here. Its bytes follow what
+//  stripTerminalControls() keeps: no C0, DEL or C1 inside (C1 ST ends a
+//  string there).
+//
+const OSC = 93; //  ']'
+// eslint-disable-next-line no-control-regex
+const OSC8_STICKY =
+    /\x1b\]8;[^;\x00-\x1f\x7f-\x9f]*;([^\x00-\x1f\x7f-\x9f]*)(?:\x1b\\|\x07)/y;
+const OSC8_CLOSE = '\x1b]8;;\x1b\\';
+
+function scanOsc8(s, i) {
+    OSC8_STICKY.lastIndex = i;
+    const m = OSC8_STICKY.exec(s);
+    if (!m) {
+        return -1;
+    }
+    aCmd = OSC;
+    aN = -1;
+    aLink = m[1].length > 0 ? 1 : 0;
+    return OSC8_STICKY.lastIndex;
 }
 
 function scanAnsiSlow(s, i) {
@@ -1133,10 +1165,13 @@ let cutStop = 0;
 let cutCol = 0;
 //  With |deferEscape|: the literal pipes substrCut() did not escape yet.
 let cutLit = null;
+//  substrCut() stopped inside an OSC 8 link: the link was not closed
+let cutLinkOpen = false;
 
 function substrCut(s, start, length, opts, colorsAfterCut, deferEscape) {
     cutStop = 0;
     cutCol = 0;
+    cutLinkOpen = false;
     if (!s) {
         return '';
     }
@@ -1155,6 +1190,7 @@ function substrCut(s, start, length, opts, colorsAfterCut, deferEscape) {
     let out = '';
     let i = 0;
     let runStart = true; //  the next text character starts a text run
+    let linkOpen = false; //  inside an OSC 8 link
     //  literal pipes emitted, for escapePipes(): [offset in out, source code
     //  the pipe starts ('' for a lone pipe)]
     const lit = esc ? [] : null;
@@ -1254,6 +1290,9 @@ function substrCut(s, start, length, opts, colorsAfterCut, deferEscape) {
         }
         if (T.ANSI === type) {
             w = ansiCellWidth();
+            if (OSC === aCmd) {
+                linkOpen = 1 === aLink;
+            }
         } else {
             const isMove = T.MOVE === type;
             const dir = tDir;
@@ -1343,7 +1382,11 @@ function substrCut(s, start, length, opts, colorsAfterCut, deferEscape) {
     }
     cutStop = i;
     cutCol = col;
+    cutLinkOpen = linkOpen && i < len;
     if (colorsAfterCut && i < len) {
+        if (cutLinkOpen) {
+            out += OSC8_CLOSE; //  the link ends where its text was cut
+        }
         out = withColorsAfter(out, colorsAfter(s, i, f), f);
     }
     if (deferEscape) {
@@ -1484,9 +1527,10 @@ function truncate(s, opts) {
     const omission = 'string' === typeof opts.omission ? opts.omission : '...';
     //  cut first; only the rest is measured to know whether it all fits
     const omissionWidth = '...' === omission ? 3 : width(omission, opts);
-    const cut = substrCut(s, 0, Math.max(0, len - omissionWidth), opts, false, true);
+    let cut = substrCut(s, 0, Math.max(0, len - omissionWidth), opts, false, true);
     const stop = cutStop;
     const lit = cutLit;
+    const linkOpen = cutLinkOpen;
     if (cutCol + (stop < s.length ? width(s.slice(stop), opts) : 0) <= len) {
         return s;
     }
@@ -1495,6 +1539,9 @@ function truncate(s, opts) {
     let f = flagsOf(opts);
     if (!(f & F_ANSIONLY) && false !== opts.ansi) {
         f |= F_ESC;
+    }
+    if (linkOpen) {
+        cut += OSC8_CLOSE; //  the omission is not part of the link
     }
     const out = withColorsAfter(
         cut + omission,
@@ -1674,9 +1721,14 @@ function walk(s, opts, onToken) {
             e = scanAnsi(s, i);
             if (e > 0) {
                 tType = T.ANSI;
-                ANSI_STICKY.lastIndex = i;
-                const m = ANSI_STICKY.exec(s);
-                value = { args: m[1], cmd: m[2] };
+                if (OSC === aCmd) {
+                    OSC8_STICKY.lastIndex = i;
+                    value = { args: OSC8_STICKY.exec(s)[1], cmd: ']' };
+                } else {
+                    ANSI_STICKY.lastIndex = i;
+                    const m = ANSI_STICKY.exec(s);
+                    value = { args: m[1], cmd: m[2] };
+                }
             }
         } else if (legacy && isLegacyStart(c)) {
             e = scanLegacy(s, i, c);

@@ -9,7 +9,9 @@ const { getViewForm, isFormOfMenu, isFormPaused } = require('./form_state.js');
 const {
     renderFirstChar,
     renderStringLength,
-    renderSplitPos,
+    renderCut,
+    stripRowControls,
+    clampCursorForward,
 } = require('./string_util.js');
 
 const ANSI_ONLY = { dialect: 'ansi' };
@@ -228,7 +230,36 @@ class View extends events.EventEmitter {
         if (!(available > 0) || renderStringLength(text, ANSI_ONLY) <= available) {
             return text;
         }
-        return text.slice(0, renderSplitPos(text, available, false)) + this.getSGR();
+        return this.cleanRowText(renderCut(text, available)) + this.getSGR();
+    }
+
+    //
+    //  Rendered text this view draws in a row, cleaned for its client: see
+    //  stripRowControls(). Also what a view runs again on text it has cut.
+    //
+    cleanRowText(text) {
+        return stripRowControls(text, this.client);
+    }
+
+    //  Rendered text this view is about to write in a row |width| columns
+    //  wide: a cursor forward in it (the board's |CF##, kept as a move)
+    //  never takes the cursor past the row's right edge (see
+    //  clampCursorForward()). Text past the edge is left to the view.
+    keepInRow(text, width) {
+        return clampCursorForward(text, width);
+    }
+
+    //  The columns a row of this view may move the cursor over: its width,
+    //  or, when it has none (0 or unset: a %TL or %HM from art with no
+    //  width, a status bar), what is left of the terminal row from |col|.
+    //  undefined when neither is known.
+    rowWidth(col = this.position.col) {
+        const width = this.dimens && this.dimens.width;
+        if (width > 0) {
+            return width;
+        }
+        const termWidth = this.client && this.client.term && this.client.term.termWidth;
+        return termWidth > 0 && col > 0 ? Math.max(0, termWidth - col + 1) : undefined;
     }
 
     setPosition(pos) {
