@@ -7,7 +7,12 @@ const FileEntry = require('./file_entry.js');
 const FileArea = require('./file_base_area.js');
 const Config = require('./config.js').get;
 const { Errors } = require('./enig_error.js');
-const { splitTextAtTerms, isAnsi, stripAnsiControlCodes } = require('./string_util.js');
+const {
+    splitTextAtTerms,
+    isAnsi,
+    stripAnsiControlCodes,
+    stripTerminalControls,
+} = require('./string_util.js');
 const AnsiPrep = require('./ansi_prep.js');
 const Log = require('./logger.js').log;
 
@@ -243,7 +248,9 @@ function exportFileList(filterCriteria, options, cb) {
                                         indent: descIndent,
                                     },
                                     (err, desc) => {
-                                        if (desc) {
+                                        //  '' is a result (nothing but
+                                        //  control sequences)
+                                        if (!err) {
                                             formatObj.fileDesc = desc;
                                             return appendFileInfo();
                                         }
@@ -251,7 +258,7 @@ function exportFileList(filterCriteria, options, cb) {
                                         //  not rendered: the description without
                                         //  its escape sequences, as any other
                                         formatObj.fileDesc = stripAnsiControlCodes(
-                                            formatObj.fileDesc,
+                                            stripTerminalControls(formatObj.fileDesc),
                                             { all: true }
                                         );
                                         return plainDesc();

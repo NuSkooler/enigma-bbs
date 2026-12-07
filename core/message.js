@@ -18,6 +18,7 @@ const {
     splitTextAtTerms,
     renderSubstr,
     stripAnsiControlCodes,
+    stripTerminalControls,
 } = require('./string_util.js');
 
 const ansiPrep = require('./ansi_prep.js');
@@ -1300,7 +1301,14 @@ module.exports = class Message {
                     forceLineTerm: true,
                 },
                 (err, prepped) => {
-                    prepped = prepped || this.message;
+                    //  '' is a result (nothing but controls); if rendering
+                    //  failed, the text as it is, cleaned as the canvas
+                    //  output would be
+                    if (err) {
+                        prepped = stripTerminalControls(this.message, {
+                            fontSelect: true,
+                        });
+                    }
 
                     let lastSgr = '';
                     const split = splitTextAtTerms(prepped);
@@ -1373,8 +1381,9 @@ module.exports = class Message {
 
             const isBlank = line => 0 === line.trim().length;
 
-            let input = this.message
-                .replace(/\x08/g, '') //  eslint-disable-line no-control-regex
+            //  terminal controls other than colour (BS among them) are
+            //  removed first; tabs and line ends stay
+            let input = stripTerminalControls(this.message)
                 .replace(/\r\n/g, '\n')
                 .trimEnd();
 

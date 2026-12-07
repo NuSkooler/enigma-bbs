@@ -547,3 +547,74 @@ describe('Packet.read — malformed input invokes completion (never hangs)', () 
         }
     });
 });
+
+//  #1248: an ANSI body is rendered for export; one that renders to nothing,
+//  or whose rendering fails, is not exported as it is
+describe('FTN export of an ANSI body that renders to nothing, or fails (#1248)', () => {
+    const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
+    const { parserThrowsOn } = require('./helpers/parser_throws.js');
+    const ESC = String.fromCharCode(0x1b);
+    const BEL = String.fromCharCode(0x07);
+
+    function bodyOf(text, cb) {
+        const message = {
+            toUserName: 'All',
+            fromUserName: 'Someone',
+            subject: 'Art',
+            message: text,
+            modTimestamp: moment(),
+            meta: {
+                FtnProperty: {
+                    ftn_orig_node: 1,
+                    ftn_dest_node: 2,
+                    ftn_orig_network: 3,
+                    ftn_dest_network: 4,
+                    ftn_attr_flags: 0,
+                    ftn_cost: 0,
+                },
+                FtnKludge: {},
+            },
+        };
+        new Packet().getMessageEntryBuffer(message, { encoding: 'cp437' }, (err, buf) => {
+            assert.ifError(err);
+            //  header (34) and three NUL terminated strings, then the body
+            let at = 34;
+            for (let i = 0; i < 3; ++i) {
+                at = buf.indexOf(0, at) + 1;
+            }
+            return cb(iconv.decode(buf.slice(at, buf.length - 1), 'cp437'));
+        });
+    }
+
+    it('a body of only control sequences exports no text', done => {
+        bodyOf(`${ESC}[1;5r`.repeat(4) + `${ESC}]0;title${BEL}`, body => {
+            assert.ok(!body.includes('title'), JSON.stringify(body));
+            assert.ok(!body.includes(BEL) && !body.includes(ESC), JSON.stringify(body));
+            done();
+        });
+    });
+
+    it('a body whose rendering fails exports only what the canvas would take', done => {
+        const restore = parserThrowsOn(ANSIEscapeParser, 'm');
+        bodyOf(
+            `${ESC}[1mbold ${ESC}[31mred ${ESC}]0;title${BEL}${ESC}c${ESC}[2J${ESC}[0mend`,
+            body => {
+                restore();
+                assert.ok(
+                    body.includes('bold') && body.includes('end'),
+                    JSON.stringify(body)
+                );
+                assert.ok(
+                    !body.includes('title') && !body.includes(BEL),
+                    JSON.stringify(body)
+                );
+                assert.ok(!body.includes(`${ESC}c`), JSON.stringify(body));
+                assert.ok(
+                    body.includes(`${ESC}[1m`),
+                    'colour kept for the receiving board'
+                );
+                done();
+            }
+        );
+    });
+});

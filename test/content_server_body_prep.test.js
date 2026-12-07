@@ -149,3 +149,59 @@ describe('NNTP prepareMessageBody()', function () {
         });
     });
 });
+
+//
+//  #1248: an ANSI body made of nothing but control sequences renders to '',
+//  and a body whose rendering fails falls back to its text: neither may hand
+//  the reader the body as it is (an OSC title would leave "]0;title" and a
+//  BEL behind once its ESC goes).
+//
+describe('Gopher and NNTP: an ANSI body that renders to nothing, or fails (#1248)', function () {
+    const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
+    const { parserThrowsOn } = require('./helpers/parser_throws.js');
+    const { NNTPServer } = require('../core/servers/content/nntp.js');
+    const gopher = Object.create(GopherModule.prototype);
+    const nntp = Object.create(NNTPServer.prototype);
+
+    const BEL = String.fromCharCode(7);
+    const ONLY_CONTROLS = `${ESC}[1;5r`.repeat(4) + `${ESC}]0;title${BEL}`;
+    const WITH_TEXT = `${ESC}[1mbold${ESC}[0m ${ESC}]0;title${BEL}${ESC}[2J${ESC}[1;1Hend`;
+
+    const viaGopher = (body, cb) => gopher.prepareMessageBody(body, cb);
+    const viaNntp = (body, cb) => {
+        const message = { message: body };
+        nntp.prepareMessageBody(message, () => cb(message.preparedBody));
+    };
+
+    for (const [name, via] of [
+        ['Gopher', viaGopher],
+        ['NNTP', viaNntp],
+    ]) {
+        it(`${name}: a body of only control sequences gives no text`, done => {
+            assert.equal(isAnsi(ONLY_CONTROLS), true);
+            via(ONLY_CONTROLS, out => {
+                assert.ok(!out.includes('title'), JSON.stringify(out));
+                assert.ok(!out.includes(BEL), JSON.stringify(out));
+                assert.ok(!out.includes(']'), JSON.stringify(out));
+                done();
+            });
+        });
+
+        it(`${name}: a body whose rendering fails keeps its text, not its controls`, done => {
+            const restore = parserThrowsOn(ANSIEscapeParser, 'm');
+            via(WITH_TEXT, out => {
+                restore();
+                assert.ok(
+                    out.includes('bold') && out.includes('end'),
+                    JSON.stringify(out)
+                );
+                assert.ok(
+                    !out.includes('title') && !out.includes(BEL),
+                    JSON.stringify(out)
+                );
+                assert.ok(!out.includes(ESC), JSON.stringify(out));
+                done();
+            });
+        });
+    }
+});

@@ -296,7 +296,16 @@ function buildMessageBodyText(message, options, cb) {
         ansiPrep(
             message.message,
             { cols: 80, rows: 'auto', forceLineTerm: true, exportMode: true },
-            (err, preppedMsg) => finishBody(preppedMsg || message.message)
+            //  '' is a result; if rendering failed, the body as it is, with
+            //  only what the canvas would have taken from it
+            (err, preppedMsg) =>
+                finishBody(
+                    err
+                        ? strUtil.stripTerminalControls(message.message, {
+                              mode: 'canvas',
+                          })
+                        : preppedMsg
+                )
         );
     } else {
         return finishBody(message.message);
