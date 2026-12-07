@@ -688,12 +688,12 @@ module.exports = () => {
                 ],
             },
             XDMS2Desc: {
-                //  http://manpages.ubuntu.com/manpages/trusty/man1/xdms.1.html
+                //  https://manpages.ubuntu.com/manpages/noble/man1/xdms.1.html
                 cmd: 'xdms',
                 args: ['d', '{filePath}'],
             },
             XDMS2LongDesc: {
-                //  http://manpages.ubuntu.com/manpages/trusty/man1/xdms.1.html
+                //  https://manpages.ubuntu.com/manpages/noble/man1/xdms.1.html
                 cmd: 'xdms',
                 args: ['f', '{filePath}'],
             },
