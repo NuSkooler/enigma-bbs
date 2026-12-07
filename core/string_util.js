@@ -753,6 +753,8 @@ for (const ch of '78DEHM') {
 }
 
 const TC_MAX_PARAMS = 128;
+//  how far past a C0 control inside a CSI the sequence is read
+const TC_MAX_SPLIT = 256;
 const TC_CUF_BUDGET_BASE = 2000;
 const TC_CUF_BUDGET_PER_CHAR = 2;
 const TC_MAX_INTERMEDIATES = 4;
@@ -884,13 +886,25 @@ function stripTerminalControls(input, options = {}) {
     //
     //  A C0 control inside the sequence is executed by a terminal, which
     //  then carries on with the sequence (a colour split by a line break,
-    //  as an FTN message wrapped mid-sequence has it, still applies). So
-    //  here: CR and LF (and TAB) are written out first, as GROUND writes
-    //  them, the other C0 controls are dropped, and the sequence goes on.
-    //  The sequence follows the line break whole, so in canvas mode the
-    //  parser sees a proper one.
+    //  as an FTN message wrapped mid-sequence has it, still applies). Here
+    //  the sequence is read on to its final byte, and:
+    //    - if it is one that is kept (see rejoins()), CR and LF (and TAB)
+    //      are written out first, as GROUND writes them, the other C0
+    //      controls are dropped, and the sequence follows the line break
+    //      whole, so in canvas mode the parser sees a proper one;
+    //    - otherwise what came before the first C0 control is dropped and
+    //      GROUND goes on from that control: the text after the break,
+    //      final byte included, is shown as text. A terminal would read
+    //      the first character after the break as the end of a sequence it
+    //      then ignores; a letter lost from the text is worse.
+    //  Read on at most TC_MAX_SPLIT past the first C0 control (further than
+    //  that, it is not kept), so GROUND reads no part of the input more
+    //  than twice. Cut short (ESC, a character >= 0x80, CAN, SUB, the end
+    //  of the input), the CR, LF and TAB met are written out and the rest
+    //  is dropped.
     const csi = (j, escIntroduced) => {
         const start = j;
+        let firstExec = -1; //  index of the first C0 control met
         let paramCount = 0;
         let intermediateStart = -1; //  index of the first intermediate
         let intermediateCount = 0;
@@ -936,6 +950,9 @@ function stripTerminalControls(input, options = {}) {
         };
 
         for (; j < n; ++j) {
+            if (firstExec >= 0 && j - firstExec > TC_MAX_SPLIT) {
+                return firstExec;
+            }
             const c = s.charCodeAt(j);
             if (c >= 0x30 && c <= 0x3f) {
                 if (intermediateCount > 0 || ++paramCount > TC_MAX_PARAMS) {
@@ -953,13 +970,21 @@ function stripTerminalControls(input, options = {}) {
                     intermediates += s[j];
                 }
             } else if (c >= 0x40 && c <= 0x7e) {
-                if (!ignore) {
-                    collectFrom(j);
-                    out += executed() + csiFinal(params, intermediates, s[j]);
-                } else {
-                    out += executed();
+                if (firstExec < 0) {
+                    if (!ignore) {
+                        collectFrom(j);
+                        out += csiFinal(params, intermediates, s[j]);
+                    }
+                    return j + 1;
                 }
-                return j + 1;
+                if (!ignore && rejoins(intermediates, s[j])) {
+                    const kept = csiFinal(params, intermediates, s[j]);
+                    if ('' !== kept) {
+                        out += executed() + kept;
+                        return j + 1;
+                    }
+                }
+                return firstExec;
             } else if (TC_DEL === c) {
                 collectFrom(j); //  ignored inside a sequence, as terminals do
             } else if (TC_CAN === c || TC_SUB === c) {
@@ -968,6 +993,9 @@ function stripTerminalControls(input, options = {}) {
                 return j + 1;
             } else if (c < 0x20 && TC_ESC !== c) {
                 collectFrom(j);
+                if (firstExec < 0) {
+                    firstExec = j;
+                }
                 const action = TC_C0_ACTION[c];
                 if (TC_LINE === action) {
                     if (!singleLine) {
@@ -988,6 +1016,16 @@ function stripTerminalControls(input, options = {}) {
         out += executed();
         return n;
     };
+
+    //  Whether a sequence split by a C0 control is read whole (when
+    //  csiFinal() also keeps it): colour (SGR, and PabloDraw's 24-bit
+    //  colour) and font selection, in both modes. Not cursor
+    //  sequences, even those the canvas keeps: their finals are capital
+    //  letters, as the first letter of a line so often is, and in real
+    //  messages a split one is text after a colour cut short (ESC [ 0, LF,
+    //  'S' then punctuation), not a scroll.
+    const rejoins = (intermediates, final) =>
+        '' !== intermediates || 'm' === final || ('t' === final && !canvas);
 
     const csiFinal = (params, intermediates, final) => {
         if ('' === intermediates) {

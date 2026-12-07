@@ -179,8 +179,8 @@ describe('stripTerminalControls()', () => {
 
         it('removes the RIPscrip query ESC[! at the end of the text', () => {
             assert.strictEqual(strip(`a${CSI}!`), 'a');
-            //  a terminal runs the line break and reads 'b' as the final byte
-            assert.strictEqual(strip(`a${CSI}!\r\nb`), 'a\r\n');
+            //  ESC[!b would not be kept: the line break runs and 'b' shows
+            assert.strictEqual(strip(`a${CSI}!\r\nb`), 'a\r\nb');
             assert.strictEqual(strip(`a${CSI}!\r\n${CSI}1mb`), `a\r\n${CSI}1mb`);
         });
 
@@ -229,10 +229,10 @@ describe('stripTerminalControls()', () => {
     });
 
     describe('malformed sequences', () => {
-        it('runs a line break inside a CSI and carries on with the sequence', () => {
-            //  'b' is the final byte: ESC[12b is not kept, the line break is
-            assert.strictEqual(strip(`a${CSI}12\r\nbc`), 'a\r\nc');
-            assert.strictEqual(strip(`a${CSI}12${FF}bc`), 'ac');
+        it('runs a line break inside a CSI that is not kept, and shows what follows', () => {
+            //  ESC[12b would not be kept: the line break is, and 'b' shows
+            assert.strictEqual(strip(`a${CSI}12\r\nbc`), 'a\r\nbc');
+            assert.strictEqual(strip(`a${CSI}12${FF}bc`), 'abc');
         });
 
         it('drops a CSI cut short by ESC, which starts a new sequence', () => {
@@ -451,8 +451,6 @@ describe('stripTerminalControls()', () => {
                 strip(`a${CSI}0;1;3${CR}${LF}7mwhite`, CANVAS),
                 `a${CR}${LF}${CSI}0;1;37mwhite`
             );
-            //  a parser-replayed sequence too
-            assert.strictEqual(strip(`a${CSI}1${LF}0Cb`, CANVAS), `a${LF}${CSI}10Cb`);
         });
 
         it('takes several breaks inside one sequence', () => {
@@ -466,11 +464,15 @@ describe('stripTerminalControls()', () => {
             );
         });
 
-        it('keeps the break of a sequence that is dropped, and nothing else of it', () => {
-            assert.strictEqual(strip(`a${CSI}2${CR}${LF}Jb`), `a${CR}${LF}b`);
-            assert.strictEqual(strip(`a${CSI}8;1${LF};1tb`), `a${LF}b`);
-            assert.strictEqual(strip(`a${CSI}5${LF}db`, CANVAS), `a${LF}b`);
-            assert.strictEqual(strip(`a${CSI}?10${LF}49hb`), `a${LF}b`);
+        it('drops what came before the break of a sequence that is not kept, and shows the rest', () => {
+            assert.strictEqual(strip(`a${CSI}2${CR}${LF}Jb`), `a${CR}${LF}Jb`);
+            assert.strictEqual(strip(`a${CSI}8;1${LF};1tb`), `a${LF};1tb`);
+            assert.strictEqual(strip(`a${CSI}5${LF}db`, CANVAS), `a${LF}db`);
+            assert.strictEqual(strip(`a${CSI}?10${LF}49hb`), `a${LF}49hb`);
+            //  an SGR with nothing allow-listed in it is not kept either
+            assert.strictEqual(strip(`a${CSI}99${LF}mb`), `a${LF}mb`);
+            //  C1 CSI is never kept
+            assert.strictEqual(strip(`a${ch(0x9b)}1${LF}mb`), `a${LF}mb`);
         });
 
         it('keeps the break when the sequence is cut short or never ends', () => {
@@ -525,6 +527,157 @@ describe('stripTerminalControls()', () => {
                     assert.ok(
                         second.replace(SGR_RE, '').startsWith('blue'),
                         'no stray parameter text'
+                    );
+                    return done();
+                }
+            );
+        });
+    });
+
+    describe('a split CSI is read whole only when it is kept (#1248 round 4)', () => {
+        const CR = '\r';
+        const LF = '\n';
+        const SINGLE = { singleLine: true };
+
+        it('renders the one census colour split by LF, in both modes', () => {
+            for (const opts of [{}, CANVAS]) {
+                assert.strictEqual(
+                    strip(`top${CSI}1;3${LF}4mblue`, opts),
+                    `top${LF}${CSI}1;34mblue`
+                );
+            }
+            assert.strictEqual(
+                strip(`top${CSI}1;3${LF}4mblue`, SINGLE),
+                `top${CSI}1;34mblue`
+            );
+        });
+
+        it('shows the letter after the break in the census shapes', () => {
+            //  ESC[1;3 LF S... and the like: canvas S (14), M (6), T (1), t (1)
+            for (const final of ['S', 'M', 'T', 't']) {
+                assert.strictEqual(
+                    strip(`a${CSI}1;3${LF}${final}ysop`, CANVAS),
+                    `a${LF}${final}ysop`,
+                    final
+                );
+            }
+            //  sgr mode: t (7), | (2), R, [, \\ (1 each)
+            for (const final of ['t', '|', 'R', '[', '\\']) {
+                assert.strictEqual(
+                    strip(`a${CSI}0${CR}${final}he`),
+                    `a${CR}${final}he`,
+                    final
+                );
+            }
+            assert.strictEqual(strip(`a${CSI}0${CR}the`, CANVAS), `a${CR}the`);
+        });
+
+        it('shows what follows the first break when several are inside a sequence', () => {
+            assert.strictEqual(
+                strip(`a${CSI}1${CR}${LF};3${LF}Sysop`),
+                `a${CR}${LF};3${LF}Sysop`
+            );
+            assert.strictEqual(
+                strip(`a${CSI}1${CR}${LF};3${LF}Sysop`, CANVAS),
+                `a${CR}${LF};3${LF}Sysop`
+            );
+            assert.strictEqual(
+                strip(`a${CSI}1${CR}${LF};3${LF}Sysop`, SINGLE),
+                'a;3Sysop'
+            );
+            //  and reads it whole when it is kept
+            assert.strictEqual(
+                strip(`a${CSI}1${CR}${LF};3${LF}1mred`, SINGLE),
+                `a${CSI}1;31mred`
+            );
+        });
+
+        it('goes on from the first C0 control, whatever it is', () => {
+            assert.strictEqual(strip(`a${CSI}1;3${BEL}${LF}Sy`), `a${LF}Sy`);
+            assert.strictEqual(strip(`a${CSI}1;3\tSy`), 'a\tSy');
+            assert.strictEqual(strip(`a${CSI}1;3\tSy`, SINGLE), 'a Sy');
+            //  a glyph position is text again
+            assert.strictEqual(strip(`a${CSI}1;3${ch(0x10)}Sy`), `a${ch(0x10)}Sy`);
+        });
+
+        it('leaves a fragment cut short by ESC as it was', () => {
+            for (const opts of [{}, CANVAS]) {
+                assert.strictEqual(
+                    strip(`a${CSI}1;3${LF}${CSI}32mb`, opts),
+                    `a${LF}${CSI}32mb`
+                );
+                assert.strictEqual(
+                    strip(`a${CSI}1;3${LF}4;5${CSI}0mb`, opts),
+                    `a${LF}${CSI}0mb`
+                );
+            }
+            assert.strictEqual(strip(`a${CSI}1;3${LF}${CSI}32mb`, SINGLE), `a${CSI}32mb`);
+        });
+
+        it('sgr mode: a cursor forward split by a break is not read whole', () => {
+            assert.strictEqual(strip(`a${CSI}5${LF}Cars`), `a${LF}Cars`);
+        });
+
+        it('canvas mode: a cursor sequence split by a break is not read whole', () => {
+            //  as Xibalba has it: ESC[0, LF, 'S' then punctuation is text,
+            //  not a scroll
+            assert.strictEqual(strip(`a${CSI}0${LF}S) b`, CANVAS), `a${LF}S) b`);
+            assert.strictEqual(strip(`a${CSI}${LF}S: b`, CANVAS), `a${LF}S: b`);
+            for (const seq of [
+                '5\nCb',
+                '10;\n5Hb',
+                '0\nKb',
+                '\nsb',
+                '2\nMb',
+                '?25\nhb',
+            ]) {
+                const [before, after] = seq.split('\n');
+                assert.strictEqual(
+                    strip(`a${CSI}${before}${LF}${after}`, CANVAS),
+                    `a${LF}${after}`
+                );
+            }
+            //  whole, the canvas keeps them as before
+            assert.strictEqual(strip(`a${CSI}0Sb`, CANVAS), `a${CSI}0Sb`);
+            assert.strictEqual(strip(`a${CSI}5Cb`, CANVAS), `a${CSI}5Cb`);
+        });
+
+        it('reads font selection whole where it is kept', () => {
+            assert.strictEqual(
+                strip(`a${CSI}0;3${LF}9 Db`, CANVAS),
+                `a${LF}${CSI}0;39 Db`
+            );
+            assert.strictEqual(strip(`a${CSI}0;3${LF}9 Db`), `a${LF}9 Db`);
+            assert.strictEqual(
+                strip(`a${CSI}0;3${LF}9 Db`, { fontSelect: true }),
+                `a${LF}${CSI}0;39 Db`
+            );
+        });
+
+        it('reads at most 256 past the first C0 control', () => {
+            const near = LF.repeat(255);
+            assert.strictEqual(strip(`a${CSI}1${near}mb`), `a${near}${CSI}1mb`);
+            const far = LF.repeat(300);
+            assert.strictEqual(strip(`a${CSI}1${far}mb`), `a${far}mb`);
+        });
+
+        it('through ansiPrep, the letter after the break is on the canvas', done => {
+            const ansiPrep = require('../core/ansi_prep.js');
+            ansiPrep(
+                `${CSI}0;1;33mtop${CSI}1;3${LF}Sysop`,
+                {
+                    termWidth: 80,
+                    termHeight: 25,
+                    cols: 40,
+                    rows: 'auto',
+                    forceLineTerm: true,
+                },
+                (err, out) => {
+                    assert.ifError(err);
+                    const second = out.split('\r\n')[1];
+                    assert.ok(
+                        second.replace(SGR_RE, '').startsWith('Sysop'),
+                        JSON.stringify(out)
                     );
                     return done();
                 }
@@ -841,6 +994,15 @@ describe('stripTerminalControls()', () => {
                 'parameters after intermediates': `${CSI} 1`.repeat(MB / 4),
                 'line breaks inside one CSI': `${CSI}1` + '\r\n'.repeat(MB / 2) + 'm',
                 'CSI split by line breaks': `${CSI}1;3\n1m`.repeat(MB / 8),
+                'split CSIs not kept': `${CSI}1;3\nSysop `.repeat(MB / 12),
+                'split CSIs read to the limit': (
+                    `${CSI}1` +
+                    '\n'.repeat(255) +
+                    'S'
+                ).repeat(MB / 259),
+                'split CSIs past the limit': (`${CSI}1` + '\n'.repeat(300) + 'm').repeat(
+                    MB / 304
+                ),
                 'parameters and line breaks alternating':
                     `${CSI}` + '\n1'.repeat(MB / 2) + 'm',
                 'cursor forward run': `${CSI}80C`.repeat(MB / 5),
