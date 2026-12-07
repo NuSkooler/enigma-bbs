@@ -23,6 +23,22 @@ const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
 const { attachRipLayer } = require('../core/term/select.js');
 const Rip = require('../core/term/rip');
 
+//  The parser no longer throws on any sequence; make it throw when it reports
+//  the control sequence with |opCode|, to test what happens around a parse that
+//  fails. Returns a function that restores it.
+function parserThrowsOn(ANSIEscapeParser, opCode) {
+    const orig = ANSIEscapeParser.prototype.emit;
+    ANSIEscapeParser.prototype.emit = function (name, seq, op, ...rest) {
+        if ('control' === name && opCode === op) {
+            throw new Error(`parse failed at ${JSON.stringify(seq)}`);
+        }
+        return orig.call(this, name, seq, op, ...rest);
+    };
+    return () => {
+        ANSIEscapeParser.prototype.emit = orig;
+    };
+}
+
 //  Late bound: art.js captures config.js's |get| at require time
 let art;
 
@@ -994,12 +1010,17 @@ describe('RIPscrip art (.rip, #989)', function () {
             }
 
             it('is set when the first command is sent, not when the display completes', async function () {
-                //  ESC 7 makes the parser throw after the command went out
+                //  a parse that fails at ESC 7, after the command went out
                 const { s, info } = await ripArt('!|1K\r\n\x1b7');
                 assert.equal(marked(s), false);
-                assert.throws(() =>
-                    art.display(s.client, info.data, { rip: info.rip }, () => {})
-                );
+                const restore = parserThrowsOn(ANSIEscapeParser, '7');
+                try {
+                    assert.throws(() =>
+                        art.display(s.client, info.data, { rip: info.rip }, () => {})
+                    );
+                } finally {
+                    restore();
+                }
                 assert.ok(s.sent().includes('!|1K'));
                 assert.equal(marked(s), true);
                 s.clear();

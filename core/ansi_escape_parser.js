@@ -128,6 +128,11 @@ function ANSIEscapeParser(options) {
     };
 
     self.restoreCursorPosition = function () {
+        //  nothing saved: nothing to restore
+        if (!self.savedPosition) {
+            return;
+        }
+
         self.row = self.savedPosition.row;
         self.column = self.savedPosition.column;
         delete self.savedPosition;
@@ -404,7 +409,12 @@ function ANSIEscapeParser(options) {
                 }
 
                 opCode = match[2];
-                args = match[1].split(';').map(v => parseInt(v, 10)); //  convert to array of ints
+                //  convert to array of ints; two character escapes (ESC 7) have no
+                //  parameter group
+                args =
+                    undefined === match[1]
+                        ? []
+                        : match[1].split(';').map(v => parseInt(v, 10));
 
                 // Handle the case where there is no bracket
                 if (match[3] != null) {
@@ -515,9 +525,9 @@ function ANSIEscapeParser(options) {
             // line feed
             case 'E':
                 arg = isNaN(args[0]) ? 1 : args[0];
-                if (this.row + arg > this.termHeight) {
-                    this.emit('scroll', arg - (this.termHeight - this.row));
-                    self.moveCursor(0, this.termHeight);
+                if (self.row + arg > self.termHeight) {
+                    self.emit('scroll', arg - (self.termHeight - self.row));
+                    self.moveCursor(0, self.termHeight - self.row);
                 } else {
                     self.moveCursor(0, arg);
                 }
@@ -526,9 +536,9 @@ function ANSIEscapeParser(options) {
             // reverse line feed
             case 'F':
                 arg = isNaN(args[0]) ? 1 : args[0];
-                if (this.row - arg < 1) {
-                    this.emit('scroll', -(arg - this.row));
-                    self.moveCursor(0, 1 - this.row);
+                if (self.row - arg < 1) {
+                    self.emit('scroll', -(arg - (self.row - 1)));
+                    self.moveCursor(0, 1 - self.row);
                 } else {
                     self.moveCursor(0, -arg);
                 }
