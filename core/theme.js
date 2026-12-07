@@ -812,10 +812,12 @@ function setClientTheme(client, themeId) {
 //  theme suits the session's emulation -- which on an ANSI-only board is
 //  always, including an id that names no theme (looked up, missed, and the
 //  default theme used, as before). Reading |client.currentTheme| instead
-//  would change two things on such a board: art for a disabled or broken
-//  theme still in a user's profile comes from that theme's directory today,
-//  and the "already logged in" screen shows art from the theme of the user
-//  who tried to log in. Neither is touched here.
+//  would change that on such a board: art for a disabled or broken theme
+//  still in a user's profile comes from that theme's directory today, and
+//  that is not touched here. (A login refused as already logged in leaves
+//  the caller nobody, with the theme id from before it, so its screen's art
+//  is that theme's, not the refused user's; see resetLogin() in
+//  core/user_login.js, #1252.)
 //
 //  Only when the property names a theme of another emulation -- the session
 //  was given its emulation's default instead (see setClientTheme()) -- does

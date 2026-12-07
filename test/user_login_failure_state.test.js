@@ -1,0 +1,690 @@
+'use strict';
+
+//
+//  A login whose credentials check out but that is then not one leaves the
+//  client as it was before it:
+//
+//  - refused as already logged in on another node: on the telnet/menu path
+//    the client's User stayed filled in and authenticated while the caller
+//    was shown the "already logged in" menu. It is now reset in place, as
+//    for a failed setup (#1182), so the client's ACS stays on it (#1252).
+//
+//  - any failure after the credentials checked out (already logged in, its
+//    setup or recording it failed): the client kept the user's theme, a
+//    logger tagged with their name, and a failed login attempt count that
+//    had started again. These are now applied once the login has completed;
+//    a 2FA login, which applies them at the end of its first factor as it
+//    always has, has them put back if recording it fails after the second
+//    (#1253).
+//
+
+const { strict: assert } = require('assert');
+const Module = require('module');
+
+const User = require('../core/user.js');
+const ACS = require('../core/acs.js');
+const UserProps = require('../core/user_property.js');
+const { ErrorReasons } = require('../core/enig_error.js');
+
+const PreLoginThemeId = 'pre_login_theme';
+const UserThemeId = 'users_theme';
+
+function makeLog(fields = {}) {
+    const log = { fields, child: childFields => makeLog(childFields) };
+    ['trace', 'debug', 'info', 'warn', 'error', 'fatal'].forEach(level => {
+        log[level] = () => true;
+    });
+    return log;
+}
+
+//  loads |path| with |stubs| for the requires made from it, and puts back
+//  the module cache entry it replaces, so other test files keep theirs
+function loadWithStubs(path, stubs) {
+    const originalLoad = Module._load;
+    Module._load = function (request, parent, isMain) {
+        const fromModule = parent && parent.filename && parent.filename === path;
+        if (fromModule && Object.prototype.hasOwnProperty.call(stubs, request)) {
+            return stubs[request];
+        }
+        return originalLoad(request, parent, isMain);
+    };
+
+    const savedCacheEntry = require.cache[path];
+    delete require.cache[path];
+    try {
+        return require(path);
+    } finally {
+        Module._load = originalLoad;
+        if (savedCacheEntry) {
+            require.cache[path] = savedCacheEntry;
+        } else {
+            delete require.cache[path];
+        }
+    }
+}
+
+describe('userLogin(): a login that fails once the credentials check out (#1252, #1253)', () => {
+    let loginModule;
+    let userLogin;
+    let loginFactor2_OTP;
+    let systemMenuLogin;
+    const connections = [];
+    let persistErr;
+    let statErr;
+    let recorded;
+    let themeSetWhenRecorded;
+
+    const loginModulePath = require.resolve('../core/user_login.js');
+    const otpModulePath = require.resolve('../core/user_2fa_otp.js');
+    const smmPath = require.resolve('../core/system_menu_method.js');
+
+    //  recordLogin()'s writes; |statErr| makes the system login count fail
+    const stat =
+        (fails = false) =>
+        (...args) => {
+            recorded = true;
+            const cb = args[args.length - 1];
+            if ('function' === typeof cb) {
+                return cb(fails && statErr ? statErr : null);
+            }
+        };
+
+    const STUBS = {
+        './theme.js': {
+            setClientTheme: (client, themeId) => {
+                themeSetWhenRecorded = recorded;
+                client.currentTheme = { info: { themeId } };
+            },
+        },
+        //  read once, as user_login.js loads
+        './client_connections.js': { clientConnections: connections },
+        './logger.js': { log: { child: fields => makeLog(fields) } },
+        './events.js': {
+            getSystemEvents: () => ({ UserLogin: 'user login' }),
+            emit: () => {},
+        },
+        './user.js': { AuthFactor1Types: { Password: 'password' } },
+        //  postLoginPrep() moves the caller to a suitable area (the stored
+        //  one is not configured), which is a write; |persistErr| fails it
+        './message_area.js': {
+            getMessageConferenceByTag: () => ({}),
+            getMessageAreaByTag: () => null,
+            getSuitableMessageConfAndAreaTags: () => ['local', 'local_general'],
+        },
+        './file_base_area.js': {
+            getFileAreaByTag: () => ({}),
+            getDefaultFileAreaTag: () => '',
+        },
+        './stat_log.js': {
+            setUserStat: stat(),
+            incrementUserStat: stat(),
+            incrementSystemStat: stat(true),
+            incrementNonPersistentSystemStat: stat(),
+            setNonPersistentSystemStat: stat(),
+            appendSystemLogEntry: stat(),
+            now: new Date().toISOString(),
+            KeepType: { Max: 'max' },
+        },
+        './config.js': {
+            get: () => ({
+                users: { badUserNames: [], failedLogin: { disconnect: 5 } },
+                statLog: { systemEvents: { loginHistoryMax: 10 } },
+            }),
+        },
+    };
+
+    before(() => {
+        loginModule = loadWithStubs(loginModulePath, STUBS);
+        userLogin = loginModule.userLogin;
+        loginFactor2_OTP = loadWithStubs(otpModulePath, {
+            './user.js': {
+                AuthFactors: User.AuthFactors,
+                refreshLockProperties: (userId, props) => props,
+                accountStatusError: () => null,
+                loadLockProperties: () => ({}),
+            },
+            './config.js': STUBS['./config.js'],
+            './user_login.js': loginModule,
+        }).loginFactor2_OTP;
+        systemMenuLogin = loadWithStubs(smmPath, {
+            './user_login.js': loginModule,
+        }).login;
+    });
+
+    beforeEach(() => {
+        connections.length = 0;
+        persistErr = null;
+        statErr = null;
+        recorded = false;
+        themeSetWhenRecorded = null;
+    });
+
+    //
+    //  A client before login, with a real User and ACS on it, two failed
+    //  login attempts already, and the pre-login theme. |twoFactor|: the
+    //  password checks out, and a second factor is to come. Whose password
+    //  checks out is |state.identity|, which a test can change between
+    //  logins on the same client.
+    //
+    function makeClient({ twoFactor = false } = {}) {
+        const identity = {
+            userId: 42,
+            username: 'somebody',
+            themeId: UserThemeId,
+            twoFactor,
+        };
+        const client = {
+            clientEnded: false,
+            log: makeLog({ nodeId: 1, sessionId: 'session-1' }),
+            session: { uniqueId: 'session-1' },
+            remoteAddress: '192.0.2.20',
+            friendlyRemoteAddress: () => '192.0.2.20',
+            sessionFailedLoginAttempts: 2,
+            currentTheme: { info: { themeId: PreLoginThemeId } },
+        };
+
+        const user = new User();
+        user.properties[UserProps.ThemeId] = PreLoginThemeId;
+        user.authenticateFactor1 = (authInfo, cb) => {
+            user.userId = identity.userId;
+            user.username = identity.username;
+            user.properties = {
+                [UserProps.ThemeId]: identity.themeId,
+                [UserProps.MessageConfTag]: 'gone',
+                [UserProps.MessageAreaTag]: 'gone_too',
+            };
+            user.authFactor = User.AuthFactors.Factor1;
+            if (identity.twoFactor) {
+                delete user.authenticated;
+            } else {
+                user.authenticated = true;
+            }
+            return setImmediate(() => cb(null));
+        };
+        user.persistProperties = (props, cb) => {
+            if (persistErr) {
+                return cb(persistErr);
+            }
+            Object.assign(user.properties, props);
+            return cb(null);
+        };
+        user.clearFailedLogins = cb => cb(null);
+        //  a wrong second factor; see loginFactor2_OTP()
+        user.processFailedLogin = (userId, cb) => cb(null);
+
+        client.user = user;
+        client.acs = new ACS({ client, user });
+        client.acs.hasMessageConfRead = () => true;
+        client.acs.hasMessageAreaRead = () => true;
+        client.acs.hasFileAreaRead = () => true;
+
+        return {
+            identity,
+            client,
+            user,
+            acs: client.acs,
+            log: client.log,
+            theme: client.currentTheme,
+        };
+    }
+
+    function login(client) {
+        return new Promise(resolve =>
+            userLogin(client, 'somebody', 'secret', err => resolve(err))
+        );
+    }
+
+    //  somebody (user 42, unless |userId|) on another node
+    function alreadyOnline(userId = 42) {
+        connections.push({ node: 2, user: { userId } });
+    }
+
+    //
+    //  the client as it was before the login; |failedLoginAttempts|: the
+    //  two from before it, plus any counted since
+    //
+    function assertAsBefore(state, failedLoginAttempts = 2) {
+        const { client, user, acs, log, theme } = state;
+        assert.equal(client.currentTheme, theme, 'the pre-login theme');
+        assert.equal(client.log, log, 'the pre-login logger');
+        assert.equal(
+            client.sessionFailedLoginAttempts,
+            failedLoginAttempts,
+            'the count kept'
+        );
+        assert.equal(client.user, user, 'the same User');
+        assert.equal(client.acs, acs, 'the same ACS');
+        assert.equal(client.acs.subject.user, client.user, 'the ACS is on that User');
+        assert.equal(user.userId, 0);
+        assert.equal(user.username, '');
+        assert.equal(user.isAuthenticated(), false);
+        assert.equal(user.authFactor, User.AuthFactors.None);
+        assert.equal(user.sessionId, undefined);
+        assert.deepEqual(user.properties, { [UserProps.ThemeId]: PreLoginThemeId });
+        assert.equal(client.preLoginState, undefined, 'nothing left over');
+    }
+
+    //
+    //  The second factor: a right code, unless |right| is false (a wrong
+    //  one, refused and counted). The user's secret is made on first use.
+    //
+    function secondFactor(client, right = true) {
+        const authenticator = require('otplib/authenticator');
+        authenticator.options = { crypto: require('crypto') };
+        const props = client.user.properties;
+        if (!props[UserProps.AuthFactor2OTPSecret]) {
+            Object.assign(props, {
+                [UserProps.AuthFactor2OTP]: 'googleAuth',
+                [UserProps.AuthFactor2OTPSecret]: authenticator.generateSecret(),
+            });
+        }
+        const token = right
+            ? authenticator.generate(props[UserProps.AuthFactor2OTPSecret])
+            : 'not-a-code';
+        return new Promise(resolve => loginFactor2_OTP(client, token, resolve));
+    }
+
+    describe('already logged in on another node (#1252)', () => {
+        it('the menu path: the "already logged in" menu is shown to nobody', async () => {
+            const state = makeClient();
+            alreadyOnline();
+
+            let atTooNodeMenu;
+            const calls = [];
+            const callingMenu = {
+                client: state.client,
+                menuConfig: { config: { tooNodeMenu: 'loginTooNode' } },
+                gotoMenu: (name, cb) => {
+                    calls.push(name);
+                    atTooNodeMenu = {
+                        user: state.client.user,
+                        userId: state.client.user.userId,
+                        authenticated: state.client.user.isAuthenticated(),
+                        acsUser: state.client.acs.subject.user,
+                    };
+                    return cb(null);
+                },
+                prevMenu: cb => calls.push('prevMenu') && cb(null),
+                nextMenu: cb => calls.push('nextMenu') && cb(null),
+            };
+
+            const err = await new Promise(resolve =>
+                systemMenuLogin(
+                    callingMenu,
+                    { value: { username: 'somebody', password: 'secret' } },
+                    {},
+                    resolve
+                )
+            );
+            assert.ifError(err);
+            assert.deepEqual(calls, ['loginTooNode']);
+            assert.equal(atTooNodeMenu.user, state.user, 'the same User');
+            assert.equal(atTooNodeMenu.userId, 0);
+            assert.equal(atTooNodeMenu.authenticated, false);
+            assert.equal(atTooNodeMenu.acsUser, state.user, 'the ACS on that User');
+            assertAsBefore(state);
+        });
+
+        it('the error, and the client as it was before the login', async () => {
+            const state = makeClient();
+            alreadyOnline();
+            const err = await login(state.client);
+            assert.equal(err.reasonCode, ErrorReasons.AlreadyLoggedIn);
+            assert.equal(recorded, false, 'not recorded');
+            assertAsBefore(state);
+        });
+    });
+
+    describe("the client is the user's only once the login has completed (#1253)", () => {
+        it('setup fails: the pre-login theme, logger and failed attempt count', async () => {
+            persistErr = new Error('SQLITE_FULL');
+            const state = makeClient();
+            const err = await login(state.client);
+            assert.equal(err, persistErr);
+            assertAsBefore(state);
+        });
+
+        it('recording the login fails: the pre-login theme, logger and failed attempt count', async () => {
+            statErr = new Error('SQLITE_IOERR');
+            const state = makeClient();
+            const err = await login(state.client);
+            assert.equal(err, statErr);
+            assertAsBefore(state);
+        });
+
+        it("a login that completes: the user's theme, logger and count, set once it is recorded", async () => {
+            const state = makeClient();
+            const err = await login(state.client);
+            assert.ifError(err);
+            assert.equal(themeSetWhenRecorded, true, 'the theme set once recorded');
+            assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
+            assert.notEqual(state.client.log, state.log);
+            assert.equal(state.client.log.fields.username, 'somebody');
+            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+            assert.equal(state.client.preLoginState, undefined);
+            assert.equal(state.user.userId, 42);
+        });
+
+        describe('a 2FA login', () => {
+            it('recording fails after the second factor: put back as before the login', async () => {
+                const state = makeClient({ twoFactor: true });
+                const err = await login(state.client);
+                assert.ifError(err);
+
+                //  the end of the first factor, as always: the user's theme
+                //  for the prompt, their logger, the count started again
+                assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
+                assert.equal(state.client.log.fields.username, 'somebody');
+                assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+
+                statErr = new Error('SQLITE_IOERR');
+                const err2 = await secondFactor(state.client);
+                assert.equal(err2, statErr);
+                assertAsBefore(state);
+            });
+
+            it('failed attempts since the first factor are kept, on top of those before', async () => {
+                const state = makeClient({ twoFactor: true });
+                assert.ifError(await login(state.client));
+
+                //  a wrong code, counted (see transformLoginError())
+                state.client.sessionFailedLoginAttempts = 1;
+
+                statErr = new Error('SQLITE_IOERR');
+                const err2 = await secondFactor(state.client);
+                assert.equal(err2, statErr);
+                assert.equal(state.client.sessionFailedLoginAttempts, 3);
+                assert.equal(state.client.currentTheme, state.theme);
+                assert.equal(state.client.log, state.log);
+            });
+        });
+    });
+
+    //
+    //  A 2FA login made the client the user's at the end of its first
+    //  factor (see applyLogin()). Until it completes, what that replaced is
+    //  kept: a later login on the same client that fails puts back the
+    //  client from before the first one.
+    //
+    describe('a 2FA login left at its first factor', () => {
+        //  as a 2FA user: the client is theirs, waiting for the code
+        async function pendingSecondFactor() {
+            const state = makeClient({ twoFactor: true });
+            assert.ifError(await login(state.client));
+            assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
+            assert.equal(state.client.log.fields.username, 'somebody');
+            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+            return state;
+        }
+
+        //  the caller then logs in as another user, who has no 2FA
+        function asAnotherUser(state) {
+            Object.assign(state.identity, {
+                userId: 43,
+                username: 'another',
+                themeId: 'another_theme',
+                twoFactor: false,
+            });
+        }
+
+        [
+            {
+                what: 'already logged in',
+                arrange: () => alreadyOnline(43),
+                check: err => assert.equal(err.reasonCode, ErrorReasons.AlreadyLoggedIn),
+            },
+            {
+                what: 'its setup fails',
+                arrange: () => (persistErr = new Error('SQLITE_FULL')),
+                check: err => assert.equal(err, persistErr),
+            },
+        ].forEach(({ what, arrange, check }) => {
+            it(`a wrong code, then another user's login that fails (${what}): as before the first login`, async () => {
+                const state = await pendingSecondFactor();
+
+                const wrong = await secondFactor(state.client, false);
+                assert.equal(wrong.reasonCode, ErrorReasons.Invalid2FA);
+                assert.equal(state.client.sessionFailedLoginAttempts, 1, 'counted');
+
+                asAnotherUser(state);
+                arrange();
+                check(await login(state.client));
+
+                //  the two from before the first login, and the wrong code
+                assertAsBefore(state, 3);
+            });
+        });
+
+        it('a 2FA user refused as already logged in at the first factor: as before the login', async () => {
+            const state = makeClient({ twoFactor: true });
+            alreadyOnline();
+            const err = await login(state.client);
+            assert.equal(err.reasonCode, ErrorReasons.AlreadyLoggedIn);
+            assertAsBefore(state);
+        });
+
+        it('logging in again, now already logged in elsewhere: as before the first login', async () => {
+            const state = await pendingSecondFactor();
+            alreadyOnline();
+            const err = await login(state.client);
+            assert.equal(err.reasonCode, ErrorReasons.AlreadyLoggedIn);
+            assertAsBefore(state);
+        });
+
+        it('two wrong codes, then the right one: the login completes, nothing kept to put back', async () => {
+            const state = await pendingSecondFactor();
+            for (let n = 0; n < 2; ++n) {
+                const wrong = await secondFactor(state.client, false);
+                assert.equal(wrong.reasonCode, ErrorReasons.Invalid2FA);
+            }
+
+            assert.ifError(await secondFactor(state.client));
+            assert.equal(state.user.userId, 42);
+            assert.equal(state.user.isAuthenticated(), true);
+            assert.equal(state.user.authFactor, User.AuthFactors.Factor2);
+            assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
+            assert.equal(state.client.log.fields.username, 'somebody');
+            //  as before: the wrong codes since the first factor still count
+            assert.equal(state.client.sessionFailedLoginAttempts, 2);
+            assert.equal(state.client.preLoginState, undefined);
+        });
+    });
+});
+
+//
+//  The same refusal with the real password check (User.authenticateFactor1()
+//  on an in-memory user database), which fills in the User from the stored
+//  account: the refused account's theme id, groups and the rest do not stay
+//  on the client's User; only the theme id it had before the login does.
+//
+describe('userLogin() with the real password check: a refused login keeps nothing of the account (#1252)', function () {
+    this.timeout(15000);
+
+    const Database = require('better-sqlite3');
+    const configModule = require('../core/config.js');
+    const configDefault = require('../core/config_default.js');
+    const dbModule = require('../core/database.js');
+
+    const FreshPaths = ['../core/user_group.js', '../core/user.js'].map(p =>
+        require.resolve(p)
+    );
+    const loginModulePath = require.resolve('../core/user_login.js');
+    const connections = [];
+    const Password = 'right-pass';
+
+    let saved;
+    let previousConfig;
+    let db;
+    let FreshUser;
+    let userLogin;
+    let account;
+
+    before(done => {
+        previousConfig = configModule._pushTestConfig(
+            Object.assign(configDefault(), {
+                debug: { assertsEnabled: false },
+            })
+        );
+        const config = configModule.get();
+        config.users.failedLogin.disconnect = 0;
+        config.users.failedLogin.lockAccount = 0;
+
+        db = new Database(':memory:');
+        db.exec(`
+            CREATE TABLE user (
+                id          INTEGER PRIMARY KEY,
+                user_name   VARCHAR NOT NULL,
+                UNIQUE(user_name)
+            );
+            CREATE TABLE user_property (
+                user_id     INTEGER NOT NULL,
+                prop_name   VARCHAR NOT NULL,
+                prop_value  VARCHAR,
+                UNIQUE(user_id, prop_name)
+            );
+            CREATE TABLE user_group_member (
+                group_name  VARCHAR NOT NULL,
+                user_id     INTEGER NOT NULL,
+                UNIQUE(group_name, user_id)
+            );
+        `);
+
+        saved = {
+            modules: FreshPaths.map(p => require.cache[p]),
+            userDb: dbModule.dbs.user,
+        };
+        dbModule.dbs.user = db;
+        FreshPaths.forEach(p => delete require.cache[p]);
+        require(FreshPaths[0]);
+        FreshUser = require(FreshPaths[1]);
+
+        const noop = () => {};
+        const stat = (...args) => {
+            const cb = args[args.length - 1];
+            if ('function' === typeof cb) {
+                return cb(null);
+            }
+        };
+        userLogin = loadWithStubs(loginModulePath, {
+            './theme.js': {
+                setClientTheme: (client, themeId) => {
+                    client.currentTheme = { info: { themeId } };
+                },
+            },
+            './client_connections.js': { clientConnections: connections },
+            './logger.js': { log: { child: fields => makeLog(fields) } },
+            './events.js': {
+                getSystemEvents: () => ({ UserLogin: 'user login' }),
+                emit: noop,
+            },
+            './message_area.js': {
+                getMessageConferenceByTag: () => ({}),
+                getMessageAreaByTag: () => ({}),
+                getSuitableMessageConfAndAreaTags: () => [],
+            },
+            './file_base_area.js': {
+                getFileAreaByTag: () => ({}),
+                getDefaultFileAreaTag: () => '',
+            },
+            './stat_log.js': {
+                setUserStat: stat,
+                incrementUserStat: stat,
+                incrementSystemStat: stat,
+                incrementNonPersistentSystemStat: stat,
+                setNonPersistentSystemStat: stat,
+                appendSystemLogEntry: stat,
+                now: new Date().toISOString(),
+                KeepType: { Max: 'max' },
+            },
+        }).userLogin;
+
+        FreshUser.generatePasswordDerivedKeyAndSalt(Password, (err, info) => {
+            if (err) {
+                return done(err);
+            }
+            const username = 'refused_user';
+            const userId = Number(
+                db.prepare('INSERT INTO user (user_name) VALUES (?)').run(username)
+                    .lastInsertRowid
+            );
+            const stmt = db.prepare(
+                'INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, ?, ?)'
+            );
+            Object.entries({
+                [UserProps.AccountStatus]: String(FreshUser.AccountStatus.active),
+                [UserProps.PassPbkdf2Salt]: info.salt,
+                [UserProps.PassPbkdf2Dk]: info.dk,
+                [UserProps.PassHashParams]: JSON.stringify(FreshUser.PBKDF2),
+                [UserProps.ThemeId]: UserThemeId,
+            }).forEach(([name, value]) => stmt.run(userId, name, value));
+            db.prepare(
+                'INSERT INTO user_group_member (group_name, user_id) VALUES (?, ?)'
+            ).run('users', userId);
+            account = { userId, username };
+            return done();
+        });
+    });
+
+    after(() => {
+        FreshPaths.forEach((p, i) => {
+            if (saved.modules[i]) {
+                require.cache[p] = saved.modules[i];
+            } else {
+                delete require.cache[p];
+            }
+        });
+        dbModule.dbs.user = saved.userDb;
+        configModule._popTestConfig(previousConfig);
+        db.close();
+    });
+
+    it('already logged in: the User is nobody, with only the pre-login theme id', async () => {
+        const client = {
+            clientEnded: false,
+            log: makeLog({ nodeId: 1, sessionId: 'session-1' }),
+            session: { uniqueId: 'session-1' },
+            remoteAddress: '192.0.2.21',
+            friendlyRemoteAddress: () => '192.0.2.21',
+            currentTheme: { info: { themeId: PreLoginThemeId } },
+        };
+        const user = new FreshUser();
+        user.properties[UserProps.ThemeId] = PreLoginThemeId;
+        client.user = user;
+        client.acs = new ACS({ client, user });
+
+        connections.length = 0;
+        connections.push({ node: 2, user: { userId: account.userId } });
+
+        //  the password checks out: the User is filled in from the account
+        let filledIn;
+        const authenticateFactor1 = user.authenticateFactor1;
+        user.authenticateFactor1 = (authInfo, cb) =>
+            authenticateFactor1.call(user, authInfo, err => {
+                filledIn = {
+                    userId: user.userId,
+                    themeId: user.properties[UserProps.ThemeId],
+                    groups: user.groups.slice(),
+                };
+                return cb(err);
+            });
+
+        const err = await new Promise(resolve =>
+            userLogin(client, account.username, Password, resolve)
+        );
+        assert.equal(err.reasonCode, ErrorReasons.AlreadyLoggedIn);
+        assert.deepEqual(filledIn, {
+            userId: account.userId,
+            themeId: UserThemeId,
+            groups: ['users'],
+        });
+
+        assert.equal(client.user, user, 'the same User');
+        assert.equal(client.acs.subject.user, user, 'the ACS on that User');
+        assert.equal(user.userId, 0);
+        assert.equal(user.username, '');
+        assert.equal(user.isAuthenticated(), false);
+        assert.deepEqual(user.groups, []);
+        assert.deepEqual(user.properties, { [UserProps.ThemeId]: PreLoginThemeId });
+        assert.equal(client.currentTheme.info.themeId, PreLoginThemeId);
+    });
+});
