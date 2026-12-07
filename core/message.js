@@ -1169,20 +1169,24 @@ module.exports = class Message {
         //  checks and always word-wrap, regardless of non-ASCII characters.
         const skipFormattedCheck = options.quotePrefix !== undefined;
 
-        function getWrapped(text, extraPrefix) {
-            extraPrefix = extraPrefix ? ` ${extraPrefix}` : '';
+        //  |text| wrapped to fit, each line prefixed with |quotePrefix| and
+        //  |linePrefix| (the text's own quote prefix, if any)
+        function getWrapped(text, linePrefix = '') {
+            const width = options.cols - (quotePrefix.length + linePrefix.length);
+            if (width < 10) {
+                //  no room left to wrap in (a long run of nested prefixes)
+                return [getFormattedLine(`${linePrefix}${text}`)];
+            }
 
             const wrapOpts = {
-                width: options.cols - (quotePrefix.length + extraPrefix.length),
+                width,
                 tabHandling: 'expand',
                 tabWidth: 4,
             };
 
-            return wordWrapText(text, wrapOpts).wrapped.map((w, i) => {
-                return i === 0
-                    ? `${quotePrefix}${w}`
-                    : `${quotePrefix}${extraPrefix}${w}`;
-            });
+            return wordWrapText(text, wrapOpts).wrapped.map(
+                w => `${quotePrefix}${linePrefix}${w}`
+            );
         }
 
         function getFormattedLine(line) {
@@ -1253,98 +1257,185 @@ module.exports = class Message {
                 }
             );
         } else {
-            const QUOTE_RE = /^ ((?:[A-Za-z0-9]{1,2}> )+(?:[A-Za-z0-9]{1,2}>)*) */;
+            //
+            //  Plain text is reflowed: consecutive lines of prose are joined
+            //  and rewrapped to fit. Lines that are not prose stay on lines
+            //  of their own:
+            //
+            //  - lines already quoted ("XX> ", "> ", " XX>> ", ...) keep their
+            //    own prefix; an overlong one wraps with that prefix, its end
+            //    running on into the next line quoted the same way
+            //  - tear lines ("---"), origin lines (" * Origin: ...") and the
+            //    signature delimiter ("-- "), and the signature lines below it
+            //  - list items ("- ", "* ", "1. ", ...) each start a new line
+            //  - pre-formatted lines (pipe codes, indented text, ...) at the
+            //    start of a paragraph are kept as they are
+            //
+            //  The tear line and origin at the end of the message are left out
+            //  of the quote, as they always have been.
+            //
+            //  initials need a space (or nothing) after them, so "x>5" is prose
+            const QUOTE_LINE_RE =
+                /^( {0,2})((?:(?:[A-Za-z0-9_]{1,4}>+(?!\S)|>+)[ \t]*)+)/;
+            const TEAR_LINE_RE = /^---(?:[ \t].*)?$/; //  "---", "--- ", "--- text"
+            const ORIGIN_LINE_RE = /^ {0,2}\* Origin: /;
+            const SIG_DELIMITER_RE = /^-- ?$/;
+            const OWN_LINE_RE = /^(?:---(?!-)| {0,2}\* Origin: )/;
+            const LIST_ITEM_RE = /^\s*(?:[-*+]|[0-9]{1,3}[.)])\s+\S/;
+
+            const isBlank = line => 0 === line.trim().length;
+
+            let input = this.message
+                .replace(/\x08/g, '') //  eslint-disable-line no-control-regex
+                .replace(/\r\n/g, '\n')
+                .trimEnd();
+
+            //  find *last* tearline; it and anything after it are left out
+            const tearLinePos = Message.getTearLinePosition(input);
+            if (tearLinePos > -1) {
+                input = input.slice(0, tearLinePos).trimEnd();
+            }
+
+            const lines = input.split('\n');
+
+            const dropTrailingBlankLines = () => {
+                while (lines.length > 0 && isBlank(lines[lines.length - 1])) {
+                    lines.pop();
+                }
+            };
+
+            if (-1 === tearLinePos) {
+                //  A tear line without text ("---", "--- ") and an origin line
+                //  without a tear line are only recognised at the very end,
+                //  where FTN software puts them.
+                if (lines.length > 0 && ORIGIN_LINE_RE.test(lines[lines.length - 1])) {
+                    lines.pop();
+                    dropTrailingBlankLines();
+                }
+                if (lines.length > 0 && TEAR_LINE_RE.test(lines[lines.length - 1])) {
+                    lines.pop();
+                    dropTrailingBlankLines();
+                }
+            }
+
+            //  leading blank lines quote as nothing
+            while (lines.length > 0 && isBlank(lines[0])) {
+                lines.shift();
+            }
+
             const quoted = [];
-            const input = this.message.trimEnd().replace(/\x08/g, ''); //  eslint-disable-line no-control-regex
+            let buf = '';
+            let inSignature = false;
+            //  The end of an existing quote line too long to fit: it runs on
+            //  into the next line with the same prefix, so a quoted paragraph
+            //  is rewrapped rather than left with a short line after each one.
+            let carry = null;
 
-            //  find *last* tearline
-            let tearLinePos = Message.getTearLinePosition(input);
-            tearLinePos = -1 === tearLinePos ? input.length : tearLinePos; //  we just want the index or the entire string
+            const flush = () => {
+                if (buf.length > 0) {
+                    quoted.push(...getWrapped(buf));
+                    buf = '';
+                }
+                if (carry) {
+                    quoted.push(...getWrapped(carry.text, carry.linePrefix));
+                    carry = null;
+                }
+            };
 
-            input
-                .slice(0, tearLinePos)
-                .split(/\r\n\r\n|\n\n/)
-                .forEach(paragraph => {
-                    //
-                    //  For each paragraph, a state machine:
-                    //  - New line - line
-                    //  - New (pre)quoted line - quote_line
-                    //  - Continuation of new/quoted line
-                    //
-                    //  Also:
-                    //  - Detect pre-formatted lines & try to keep them as-is
-                    //
-                    let state;
-                    let buf = '';
-                    let quoteMatch;
+            const startsOwnLine = text =>
+                OWN_LINE_RE.test(text) ||
+                SIG_DELIMITER_RE.test(text) ||
+                LIST_ITEM_RE.test(text);
 
-                    if (quoted.length > 0) {
-                        //
-                        //  Preserve paragraph separation.
-                        //
-                        //  FSC-0032 states something about leaving blank lines fully blank
-                        //  (without a prefix) but it seems nicer (and more consistent with other systems)
-                        //  to put 'em in.
-                        //
-                        quoted.push(quotePrefix);
+            const pushOwnLine = line => {
+                if (!skipFormattedCheck && isFormattedLine(line)) {
+                    quoted.push(getFormattedLine(line));
+                } else {
+                    quoted.push(...getWrapped(line));
+                }
+            };
+
+            lines.forEach(rawLine => {
+                //  trailing space would only wrap into a line of its own
+                const line = rawLine.trimEnd();
+
+                if (isBlank(line)) {
+                    //  FSC-0032 states something about leaving blank lines fully
+                    //  blank (without a prefix) but it seems nicer (and more
+                    //  consistent with other systems) to put 'em in.
+                    flush();
+                    return quoted.push(quotePrefix);
+                }
+
+                const quoteMatch = line.match(QUOTE_LINE_RE);
+                if (quoteMatch) {
+                    //  the line's own prefix, less one leading space: " AB> " -> "AB> "
+                    let linePrefix = quoteMatch[1].slice(1) + quoteMatch[2];
+                    let text = line.slice(quoteMatch[0].length);
+
+                    if (
+                        carry &&
+                        carry.linePrefix.trimEnd() === linePrefix.trimEnd() &&
+                        !isBlank(text) &&
+                        !startsOwnLine(text)
+                    ) {
+                        text = `${carry.text.trimEnd()} ${text}`;
+                        linePrefix = carry.linePrefix;
+                        carry = null;
+                    } else {
+                        flush();
                     }
 
-                    paragraph.split(/\r?\n/).forEach(line => {
-                        if (0 === line.trim().length) {
-                            //  see blank line notes above
-                            return quoted.push(quotePrefix);
-                        }
+                    const wrapped = getWrapped(text, linePrefix);
+                    if (wrapped.length > 1) {
+                        quoted.push(...wrapped.slice(0, -1));
+                        carry = {
+                            linePrefix,
+                            text: wrapped[wrapped.length - 1].slice(
+                                quotePrefix.length + linePrefix.length
+                            ),
+                        };
+                    } else {
+                        quoted.push(...wrapped);
+                    }
+                    return;
+                }
 
-                        quoteMatch = line.match(QUOTE_RE);
+                if (carry) {
+                    flush();
+                }
 
-                        switch (state) {
-                            case 'line':
-                                if (quoteMatch) {
-                                    if (!skipFormattedCheck && isFormattedLine(line)) {
-                                        quoted.push(
-                                            getFormattedLine(line.replace(/\s/, ''))
-                                        );
-                                    } else {
-                                        quoted.push(...getWrapped(buf, quoteMatch[1]));
-                                        state = 'quote_line';
-                                        buf = line;
-                                    }
-                                } else {
-                                    buf += ` ${line}`;
-                                }
-                                break;
+                if (SIG_DELIMITER_RE.test(line)) {
+                    flush();
+                    inSignature = true;
+                    return quoted.push(`${quotePrefix}${rawLine}`); //  "-- " keeps its space
+                }
 
-                            case 'quote_line':
-                                if (quoteMatch) {
-                                    const rem = line.slice(quoteMatch[0].length);
-                                    if (!buf.startsWith(quoteMatch[0])) {
-                                        quoted.push(...getWrapped(buf, quoteMatch[1]));
-                                        buf = rem;
-                                    } else {
-                                        buf += ` ${rem}`;
-                                    }
-                                } else {
-                                    quoted.push(...getWrapped(buf));
-                                    buf = line;
-                                    state = 'line';
-                                }
-                                break;
+                if (inSignature || OWN_LINE_RE.test(line)) {
+                    flush();
+                    return pushOwnLine(line);
+                }
 
-                            default:
-                                if (!skipFormattedCheck && isFormattedLine(line)) {
-                                    quoted.push(getFormattedLine(line));
-                                } else {
-                                    state = quoteMatch ? 'quote_line' : 'line';
-                                    buf =
-                                        'line' === state ? line : line.replace(/\s/, ''); //  trim *first* leading space, if any
-                                }
-                                break;
-                        }
-                    });
+                if (LIST_ITEM_RE.test(line)) {
+                    flush();
+                }
 
-                    quoted.push(...getWrapped(buf, quoteMatch ? quoteMatch[1] : null));
-                });
+                if (0 === buf.length) {
+                    //  start of a paragraph or list item
+                    if (!skipFormattedCheck && isFormattedLine(line)) {
+                        return quoted.push(getFormattedLine(line));
+                    }
+                    buf = line;
+                } else {
+                    buf += ` ${line}`;
+                }
+            });
 
+            flush();
+
+            if (0 === quoted.length) {
+                quoted.push(quotePrefix);
+            }
             return cb(null, quoted, null, false);
         }
     }
