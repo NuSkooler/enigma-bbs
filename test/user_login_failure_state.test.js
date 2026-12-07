@@ -25,9 +25,45 @@ const User = require('../core/user.js');
 const ACS = require('../core/acs.js');
 const UserProps = require('../core/user_property.js');
 const { ErrorReasons } = require('../core/enig_error.js');
+const ConfigLoader = require('../core/config_loader.js');
 
 const PreLoginThemeId = 'pre_login_theme';
 const UserThemeId = 'users_theme';
+
+//
+//  The available themes, as the theme manager keeps them: a ConfigLoader per
+//  theme, whose get() is the theme's current contents. setClientTheme()
+//  stores the loader, not the contents.
+//
+const availableThemes = new Map();
+function themeConfig(themeId) {
+    if (!availableThemes.has(themeId)) {
+        const loader = new ConfigLoader({ hotReload: false });
+        loader.current = { info: { themeId } };
+        availableThemes.set(themeId, loader);
+    }
+    return availableThemes.get(themeId);
+}
+
+//  as setClientTheme() does, on the theme given
+function setTheme(client, themeId) {
+    client.currentTheme = themeConfig(themeId);
+}
+
+//
+//  client.currentTheme as a real Client has it (see core/client.js): it
+//  reads the theme's contents, and a value set is kept as the theme itself
+//
+function withThemeAccessor(client) {
+    client.currentThemeConfig = themeConfig(PreLoginThemeId);
+    Object.defineProperty(client, 'currentTheme', {
+        get: () => client.currentThemeConfig.get(),
+        set: theme => {
+            client.currentThemeConfig = theme;
+        },
+    });
+    return client;
+}
 
 function makeLog(fields = {}) {
     const log = { fields, child: childFields => makeLog(childFields) };
@@ -68,6 +104,8 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
     let userLogin;
     let loginFactor2_OTP;
     let systemMenuLogin;
+    let Client;
+    const realClients = [];
     const connections = [];
     let persistErr;
     let statErr;
@@ -93,7 +131,7 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
         './theme.js': {
             setClientTheme: (client, themeId) => {
                 themeSetWhenRecorded = recorded;
-                client.currentTheme = { info: { themeId } };
+                setTheme(client, themeId);
             },
         },
         //  read once, as user_login.js loads
@@ -149,6 +187,19 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
         systemMenuLogin = loadWithStubs(smmPath, {
             './user_login.js': loginModule,
         }).login;
+        Client = require('../core/client.js').Client;
+    });
+
+    afterEach(() => {
+        const Events = require('../core/events.js');
+        realClients
+            .splice(0)
+            .forEach(client =>
+                Events.removeListener(
+                    Events.getSystemEvents().ThemeChanged,
+                    client.themeChangedListener
+                )
+            );
     });
 
     beforeEach(() => {
@@ -166,22 +217,36 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
     //  checks out is |state.identity|, which a test can change between
     //  logins on the same client.
     //
-    function makeClient({ twoFactor = false } = {}) {
+    //  |realClient|: on a real Client (core/client.js), not a mock of one
+    function makeClient({ twoFactor = false, realClient = false } = {}) {
         const identity = {
             userId: 42,
             username: 'somebody',
             themeId: UserThemeId,
             twoFactor,
         };
-        const client = {
-            clientEnded: false,
+        const fields = {
             log: makeLog({ nodeId: 1, sessionId: 'session-1' }),
             session: { uniqueId: 'session-1' },
             remoteAddress: '192.0.2.20',
-            friendlyRemoteAddress: () => '192.0.2.20',
             sessionFailedLoginAttempts: 2,
-            currentTheme: { info: { themeId: PreLoginThemeId } },
         };
+        let client;
+        if (realClient) {
+            client = Object.assign(new Client(), fields);
+            realClients.push(client);
+            setTheme(client, PreLoginThemeId);
+        } else {
+            client = withThemeAccessor(
+                Object.assign(
+                    {
+                        clientEnded: false,
+                        friendlyRemoteAddress: () => '192.0.2.20',
+                    },
+                    fields
+                )
+            );
+        }
 
         const user = new User();
         user.properties[UserProps.ThemeId] = PreLoginThemeId;
@@ -383,6 +448,43 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
                 assertAsBefore(state);
             });
 
+            //
+            //  client.currentTheme reads the theme's contents; setting it
+            //  keeps the value as the theme itself. Put back from a copy of
+            //  what it read, every later read of it throws.
+            //
+            it('on a real Client: the theme put back can still be read, and reloaded', async () => {
+                const state = makeClient({ twoFactor: true, realClient: true });
+                assert.ifError(await login(state.client));
+                assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
+
+                statErr = new Error('SQLITE_IOERR');
+                assert.equal(await secondFactor(state.client), statErr);
+
+                assert.equal(
+                    state.client.currentThemeConfig,
+                    themeConfig(PreLoginThemeId)
+                );
+                assert.equal(state.client.currentTheme.info.themeId, PreLoginThemeId);
+
+                //  a theme reloaded: the client's listener reads it too, and
+                //  takes the reloaded theme from the available ones
+                const Events = require('../core/events.js');
+                const theme = require('../core/theme.js');
+                const getAvailableThemes = theme.getAvailableThemes;
+                theme.getAvailableThemes = () => availableThemes;
+                try {
+                    assert.doesNotThrow(() =>
+                        Events.emit(Events.getSystemEvents().ThemeChanged, {
+                            themeId: PreLoginThemeId,
+                        })
+                    );
+                } finally {
+                    theme.getAvailableThemes = getAvailableThemes;
+                }
+                assert.equal(state.client.currentTheme.info.themeId, PreLoginThemeId);
+            });
+
             it('failed attempts since the first factor are kept, on top of those before', async () => {
                 const state = makeClient({ twoFactor: true });
                 assert.ifError(await login(state.client));
@@ -468,6 +570,58 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             alreadyOnline();
             const err = await login(state.client);
             assert.equal(err.reasonCode, ErrorReasons.AlreadyLoggedIn);
+            assertAsBefore(state);
+        });
+
+        it('a wrong code twice, then the first factor again: the count is exact once put back', async () => {
+            const state = await pendingSecondFactor();
+            for (let n = 0; n < 2; ++n) {
+                const wrong = await secondFactor(state.client, false);
+                assert.equal(wrong.reasonCode, ErrorReasons.Invalid2FA);
+            }
+            assert.equal(state.client.sessionFailedLoginAttempts, 2);
+
+            //  the password again: the count is cleared again, as on master
+            assert.ifError(await login(state.client));
+            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+
+            statErr = new Error('SQLITE_IOERR');
+            assert.equal(await secondFactor(state.client), statErr);
+
+            //  the two from before the first login, and the two wrong codes
+            assertAsBefore(state, 4);
+        });
+
+        //
+        //  Two logins on one client, the first still checking its password
+        //  while the second (a 2FA user) passes its first factor. The first
+        //  then fails: what the second kept is what is put back.
+        //
+        it('a login that started first and fails last: the state the 2FA login kept is put back', async () => {
+            const state = makeClient({ twoFactor: true });
+            const user = state.user;
+            const authenticateFactor1 = user.authenticateFactor1;
+
+            let release;
+            user.authenticateFactor1 = (authInfo, cb) => {
+                release = () => {
+                    user.userId = 43;
+                    user.username = 'another';
+                    user.properties = { [UserProps.ThemeId]: 'another_theme' };
+                    user.authFactor = User.AuthFactors.Factor1;
+                    user.authenticated = true;
+                    return cb(null);
+                };
+            };
+            const first = login(state.client);
+
+            user.authenticateFactor1 = authenticateFactor1;
+            assert.ifError(await login(state.client));
+            assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
+
+            alreadyOnline(43);
+            release();
+            assert.equal((await first).reasonCode, ErrorReasons.AlreadyLoggedIn);
             assertAsBefore(state);
         });
 
@@ -567,9 +721,7 @@ describe('userLogin() with the real password check: a refused login keeps nothin
         };
         userLogin = loadWithStubs(loginModulePath, {
             './theme.js': {
-                setClientTheme: (client, themeId) => {
-                    client.currentTheme = { info: { themeId } };
-                },
+                setClientTheme: setTheme,
             },
             './client_connections.js': { clientConnections: connections },
             './logger.js': { log: { child: fields => makeLog(fields) } },
@@ -645,8 +797,8 @@ describe('userLogin() with the real password check: a refused login keeps nothin
             session: { uniqueId: 'session-1' },
             remoteAddress: '192.0.2.21',
             friendlyRemoteAddress: () => '192.0.2.21',
-            currentTheme: { info: { themeId: PreLoginThemeId } },
         };
+        withThemeAccessor(client);
         const user = new FreshUser();
         user.properties[UserProps.ThemeId] = PreLoginThemeId;
         client.user = user;

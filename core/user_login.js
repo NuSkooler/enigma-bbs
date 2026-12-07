@@ -73,7 +73,7 @@ function userLogin(client, username, password, options, cb) {
     //  still waiting for its second factor has kept its own: the client as
     //  it was before that one.
     //
-    const preLogin = client.preLoginState || {
+    const entryPreLogin = client.preLoginState || {
         themeId: _.get(loginUser, ['properties', UserProps.ThemeId]),
     };
 
@@ -143,15 +143,24 @@ function userLogin(client, username, password, options, cb) {
         }
 
         //
+        //  From here on the login can still fail (see resetLogin()): the
+        //  client is put back as it was before it. A state another login
+        //  kept meanwhile (one waiting for its second factor) is the
+        //  earlier one, and is kept. resetLogin() and completeLogin() both
+        //  remove it, so it never outlives the login it is for.
+        //
+        client.preLoginState = client.preLoginState || entryPreLogin;
+
+        //
         //  Nor if the caller gave up on this login for another (the SSH
         //  server answers one request at a time, and a keyboard-interactive
         //  request can be replaced while its password is checked; see
         //  options.isAbandoned in core/servers/login/ssh.js). The User the
-        //  check filled in goes back to nobody, in place, so the client and
-        //  its ACS stay in step. A failure above is counted as any is.
+        //  check filled in goes back to nobody (see resetLogin()). A failure
+        //  above is counted as any is.
         //
         if (_.isFunction(options.isAbandoned) && options.isAbandoned()) {
-            loginUser.reset();
+            resetLogin(client, loginUser);
             return cb(
                 abandonLogin(
                     client,
@@ -164,12 +173,6 @@ function userLogin(client, username, password, options, cb) {
         }
 
         const user = client.user;
-
-        //
-        //  From here on the login can still fail (see resetLogin()): the
-        //  client is put back as it was before it.
-        //
-        client.preLoginState = preLogin;
 
         //
         //  Ensure this user is not already logged in.
@@ -225,10 +228,20 @@ function userLogin(client, username, password, options, cb) {
             //  the login fails after the second factor (#1253).
             //
             if (!user.authenticated) {
-                if (!preLogin.applied) {
+                //  as kept above, unless another login has since removed it
+                const preLogin = client.preLoginState || entryPreLogin;
+                client.preLoginState = preLogin;
+                if (preLogin.applied) {
+                    //  a login still waiting made the client the user's
+                    //  before: its logger stays the one to put back, and the
+                    //  attempts counted since are added to those before, as
+                    //  the count is cleared again now
+                    preLogin.applied.failedLoginAttempts =
+                        (preLogin.applied.failedLoginAttempts || 0) +
+                        (client.sessionFailedLoginAttempts || 0);
+                } else {
                     preLogin.applied = {
                         log: client.log,
-                        currentTheme: client.currentTheme,
                         failedLoginAttempts: client.sessionFailedLoginAttempts,
                     };
                 }
@@ -366,6 +379,12 @@ function failLogin(client, user, err, why) {
 //  its theme and logger are put back too, and the failed login attempts on
 //  the connection are those from before the login, plus any since (#1253).
 //
+//  The theme is set again from that id, as before the login (see
+//  prepareClient() in core/login_server_module.js), not from a copy of
+//  client.currentTheme: that reads the theme's current contents, not the
+//  theme itself (see Client), and a theme reloaded or disabled meanwhile is
+//  then resolved as it is now.
+//
 function resetLogin(client, user) {
     const preLogin = client.preLoginState || {};
     delete client.preLoginState;
@@ -378,7 +397,7 @@ function resetLogin(client, user) {
     const applied = preLogin.applied;
     if (applied) {
         client.log = applied.log;
-        client.currentTheme = applied.currentTheme;
+        setClientTheme(client, preLogin.themeId);
         const failedLoginAttempts =
             (applied.failedLoginAttempts || 0) + (client.sessionFailedLoginAttempts || 0);
         if (failedLoginAttempts > 0) {
