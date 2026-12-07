@@ -111,11 +111,41 @@ describe('Views: text from elsewhere (#1248)', function () {
             assert.ok(drawn(client).startsWith('x'));
         });
 
-        it('a cursor forward code becomes spaces', function () {
+        it('a cursor forward code stays a move', function () {
             const { client, view } = makeTextView();
             view.setText('a|CF03b');
-            assert.ok(!client.writes.join('').includes(`${CSI}3C`));
-            assert.ok(drawn(client).startsWith('a   b'), drawn(client));
+            assert.ok(client.writes.join('').includes(`a${CSI}3Cb`), drawn(client));
+        });
+
+        it('a cursor forward in text from elsewhere stops at the right edge', function () {
+            const { client, view } = makeTextView(10);
+            view.setText('ab|CF99cd');
+            const all = client.writes.join('');
+            assert.ok(all.includes(`ab${CSI}8C`), JSON.stringify(all));
+            assert.ok(!all.includes(`${CSI}99C`), JSON.stringify(all));
+            //  focused without horizScroll: nothing cuts the text, the
+            //  move is still kept inside the view
+            const fixed = makeTextView(10, { horizScroll: false });
+            fixed.view.setText('ab|CF09cd|CF09ef');
+            fixed.view.setFocus(true);
+            fixed.client.writes.length = 0;
+            fixed.view.redraw();
+            const out = fixed.client.writes.join('');
+            const n = [...out.matchAll(/\x1b\[(\d+)C/g)].map(m => +m[1]);
+            assert.deepEqual(n, [8], JSON.stringify(out));
+        });
+
+        it('a cursor forward across a width cut is shortened', function () {
+            const { client, view } = makeTextView(6);
+            view.setText('ab|CF09cd');
+            assert.ok(client.writes.join('').includes(`ab${CSI}4C`), drawn(client));
+            const strUtil = require('../core/string_util.js');
+            assert.equal(strUtil.renderCut(`ab${CSI}9Ccd`, 6), `ab${CSI}4C`);
+            assert.equal(strUtil.renderCut(`ab${CSI}9Ccd`, 2), 'ab');
+            assert.equal(
+                strUtil.renderSubstr(`ab${CSI}9Ccd`, 4, 4, { dialect: 'ansi' }),
+                `${CSI}4C`
+            );
         });
 
         it('a TAB is a space', function () {
@@ -252,15 +282,38 @@ describe('Views: text from elsewhere (#1248)', function () {
             assert.ok(drawn(client).includes('ab  cd ef'), drawn(client));
         });
 
-        it('VerticalMenuView: string items with cursor codes do not move', function () {
+        it('VerticalMenuView: cursor up goes, cursor forward stays a move', function () {
             const { client, view } = makeMenu(VerticalMenuView);
             view.setItems(['|CU03up', 'a|CF03b']);
             client.writes.length = 0;
             view.redraw();
             const all = client.writes.join('');
-            assert.ok(!all.includes(`${CSI}3A`) && !all.includes(`${CSI}3C`), all);
-            assert.ok(drawn(client).includes('a   b'));
+            assert.ok(!all.includes(`${CSI}3A`), all);
+            assert.ok(all.includes(`a${CSI}3Cb`), all);
         });
+
+        for (const Cls of [
+            VerticalMenuView,
+            HorizontalMenuView,
+            SpinnerMenuView,
+            FullMenuView,
+        ]) {
+            it(`${Cls.name}: a cursor forward stops at the view's right edge`, function () {
+                const { client, view } = makeMenu(Cls, {
+                    dimens: { width: 12, height: 2 },
+                });
+                view.setItems(['ab|CF99cd', 'x']);
+                view.setFocus(true);
+                client.writes.length = 0;
+                view.redraw();
+                const all = client.writes.join('');
+                const moves = [...all.matchAll(/\x1b\[(\d+)C/g)].map(m => +m[1]);
+                assert.ok(moves.length > 0, JSON.stringify(all));
+                moves.forEach(n =>
+                    assert.ok(n <= 10, `${Cls.name}: ${JSON.stringify(all)}`)
+                );
+            });
+        }
 
         it('a focus item frame renders only text and colour', function () {
             const { view } = makeMenu(VerticalMenuView, { itemFormat: '{subject}' });
@@ -368,6 +421,81 @@ describe('Views: text from elsewhere (#1248)', function () {
             const rest = assertOnlyText(client, 'TableView');
             assert.ok(rest.includes('Subj'), rest);
             assert.ok(rest.includes('xy'), rest);
+        });
+    });
+
+    describe('cursor forward in tables and the ticker', function () {
+        const moves = out => [...out.matchAll(/\x1b\[(\d+)C/g)].map(m => +m[1]);
+
+        it('TableView: a cell keeps the move, cut to the cell', function () {
+            const client = makeClient();
+            const view = new TableView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 30, height: 2 },
+                columns: { subject: { width: 8, pipeCodes: true }, from: { width: 6 } },
+            });
+            view.setItems([{ subject: 'ab|CF99cd', from: 'bob' }]);
+            client.writes.length = 0;
+            view.redraw();
+            const all = client.writes.join('');
+            assert.ok(all.includes(`ab${CSI}6C`), JSON.stringify(all));
+            assert.deepEqual(moves(all), [6]);
+        });
+
+        it('TableView: a wrapped cell gets spaces (the wrap counts characters)', function () {
+            const client = makeClient();
+            const view = new TableView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 30, height: 3 },
+                columns: { subject: { width: 8, maxLines: 2, pipeCodes: true } },
+            });
+            view.setItems([{ subject: 'ab|CF03cd' }]);
+            client.writes.length = 0;
+            view.redraw();
+            const all = client.writes.join('');
+            assert.deepEqual(moves(all), []);
+            assert.ok(drawn(client).includes('ab   cd'), drawn(client));
+        });
+
+        it('TableView: a row format keeps the move inside the view', function () {
+            const client = makeClient();
+            const view = new TableView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 10, height: 2 },
+                itemFormat: '{subject}',
+            });
+            view.setItems([{ subject: 'ab|CF99cd' }]);
+            client.writes.length = 0;
+            view.redraw();
+            moves(client.writes.join('')).forEach(n => assert.ok(n <= 8));
+        });
+
+        it('TickerView: a cursor forward is drawn as a move, inside the view', function () {
+            const client = makeClient();
+            const view = new TickerView({
+                client,
+                id: 1,
+                position: { row: 1, col: 1 },
+                dimens: { width: 10, height: 1 },
+                text: '',
+                motion: 'none',
+            });
+            view.setText('ab|CF03cd');
+            client.writes.length = 0;
+            view.redraw();
+            assert.ok(client.writes.join('').includes(`ab${CSI}3Ccd`), drawn(client));
+            view.setText('ab|CF99cd');
+            client.writes.length = 0;
+            view.redraw();
+            const all = client.writes.join('');
+            assert.deepEqual(moves(all), [8]);
+            view.destroy && view.destroy();
         });
     });
 

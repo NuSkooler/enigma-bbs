@@ -295,6 +295,12 @@ class FullMenuView extends MenuView {
             textWidth = ANSI_ONLY;
             padLength = Math.min(padLength, room);
         }
+        //  a cursor forward stays inside the view
+        const kept = this.keepInRow(text, Math.max(0, room));
+        if (kept !== text) {
+            text = kept;
+            textWidth = ANSI_ONLY;
+        }
         if (frame) {
             //  the padding after the frame in the normal SGR, as before it
             text = `${text}${this.getSGR()}`;

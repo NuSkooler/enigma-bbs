@@ -104,6 +104,9 @@ class HorizontalMenuView extends MenuView {
             sgr = index === this.focusedItemIndex ? this.getFocusSGR() : this.getSGR();
         }
 
+        //  a cursor forward stays inside the view
+        text = this.keepInRow(text, this.dimens.width - (item.col - this.position.col));
+
         const textWidth = strUtil.renderStringLength(text, ANSI_ONLY);
         //  with focusItemFrames, every item fills its slot, so it covers the
         //  wider frame drawn there while it was focused

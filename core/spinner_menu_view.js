@@ -72,6 +72,9 @@ class SpinnerMenuView extends MenuView {
             sgr = this.hasFocus ? this.getFocusSGR() : this.getSGR();
         }
 
+        //  a cursor forward stays inside the view
+        text = this.keepInRow(text, this.dimens.width);
+
         text = `${sgr}${strUtil.pad(
             text,
             this.dimens.width,

@@ -11,6 +11,7 @@ const {
     renderStringLength,
     renderCut,
     stripRowControls,
+    clampCursorForward,
 } = require('./string_util.js');
 
 const ANSI_ONLY = { dialect: 'ansi' };
@@ -238,6 +239,14 @@ class View extends events.EventEmitter {
     //
     cleanRowText(text) {
         return stripRowControls(text, this.client);
+    }
+
+    //  Rendered text this view is about to write in a row |width| columns
+    //  wide: a cursor forward in it (the board's |CF##, kept as a move)
+    //  never takes the cursor past the row's right edge (see
+    //  clampCursorForward()). Text past the edge is left to the view.
+    keepInRow(text, width) {
+        return clampCursorForward(text, width);
     }
 
     setPosition(pos) {

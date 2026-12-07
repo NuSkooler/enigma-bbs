@@ -2130,8 +2130,9 @@ class TableView extends MenuView {
         if (width <= 0) {
             return [''];
         }
-        //  a link cannot be carried across wrapped lines: its text stays
-        const lines = wrapRendered(strUtil.stripRowControls(text), width, col.maxLines);
+        //  a link cannot be carried across wrapped lines: its text stays;
+        //  the wrap counts characters, so a cursor forward is its spaces
+        const lines = wrapRendered(strUtil.stripWrapControls(text), width, col.maxLines);
         if (lines.length <= col.maxLines) {
             return lines;
         }

@@ -141,6 +141,13 @@ class TextView extends View {
             }
         }
 
+        //  a cursor forward stays inside the view
+        const kept = this.keepInRow(textToDraw, this.dimens.width);
+        if (kept !== textToDraw) {
+            textToDraw = kept;
+            drawnLength = ANSI_ONLY;
+        }
+
         const renderedFillChar = pipeToAnsi(this.fillChar);
 
         this.client.term.write(

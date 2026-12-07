@@ -851,6 +851,54 @@ describe('stripTerminalControls()', () => {
         });
     });
 
+    describe('cursorForward: move', () => {
+        const M = { singleLine: true, maxCufSpaces: 99, cursorForward: 'move' };
+        const {
+            stripRowControls,
+            clampCursorForward,
+        } = require('../core/string_util.js');
+
+        it('keeps cursor forward as a move, capped; other cursor moves go', () => {
+            assert.strictEqual(strip(`a${CSI}3Cb`, M), `a${CSI}3Cb`);
+            assert.strictEqual(strip(`a${CSI}Cb${CSI}0Cc`, M), `a${CSI}1Cb${CSI}1Cc`);
+            assert.strictEqual(strip(`a${CSI}500Cb`, M), `a${CSI}99Cb`);
+            assert.strictEqual(strip(`a${CSI}2Ab${CSI}3Dc${CSI}4Bd`, M), 'abcd');
+            assert.strictEqual(stripRowControls(`a${CSI}3Cb`), `a${CSI}3Cb`);
+            //  idempotent
+            const once = strip(`a${CSI}500Cb${CSI}Cc`, M);
+            assert.strictEqual(strip(once, M), once);
+        });
+
+        it('the per-call budget holds for moves too', () => {
+            const out = strip(`${CSI}99C`.repeat(5000), M);
+            const total = [...out.matchAll(/\x1b\[(\d+)C/g)].reduce(
+                (t, m) => t + +m[1],
+                0
+            );
+            assert.ok(total <= 2000 + 2 * 5 * 5000 + 5000, String(total));
+        });
+
+        it('spaces stay the default (multi-line views, direct writes)', () => {
+            assert.strictEqual(strip(`a${CSI}3Cb`), 'a   b');
+            assert.strictEqual(strip(`a${CSI}3Cb`, { singleLine: true }), 'a   b');
+        });
+
+        it('clampCursorForward(): no move past the width; text left alone', () => {
+            assert.strictEqual(
+                clampCursorForward(`ab${CSI}10Ccd${CSI}5Ce`, 8),
+                `ab${CSI}6Ccde`
+            );
+            assert.strictEqual(clampCursorForward(`ab${CSI}10Ccd`, 20), `ab${CSI}10Ccd`);
+            assert.strictEqual(clampCursorForward(`abcdefgh${CSI}3Cx`, 5), 'abcdefghx');
+            assert.strictEqual(
+                clampCursorForward(`${CSI}1;31mab${CSI}Cc`, 2),
+                `${CSI}1;31mabc`
+            );
+            assert.strictEqual(clampCursorForward('plain', 2), 'plain');
+            assert.strictEqual(clampCursorForward(`a${CSI}5C`, undefined), `a${CSI}5C`);
+        });
+    });
+
     describe('singleLine', () => {
         it('removes CR and LF and turns TAB into a space', () => {
             assert.strictEqual(strip('a\r\nb\nc\rd\te', { singleLine: true }), 'abcd e');

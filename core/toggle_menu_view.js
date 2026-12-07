@@ -1,6 +1,7 @@
 'use strict';
 
 const { MenuView } = require('./menu_view.js');
+const { renderStringLength } = require('./string_util.js');
 
 const assert = require('assert');
 
@@ -29,19 +30,26 @@ class ToggleMenuView extends MenuView {
 
         assert(this.items.length === 2, 'ToggleMenuView must contain exactly (2) items');
 
+        let col = 0; //  where the item starts, from the view's left edge
         for (let i = 0; i < 2; i++) {
             const item = this.items[i];
-            const text = this.styledItemText(
-                this.drawnItemText(item),
-                i === this.focusedItemIndex && this.hasFocus
-                    ? this.focusTextStyle
-                    : this.textStyle
-            );
-
             if (1 === i) {
                 //  :TODO: sepChar needs to be configurable!!!
                 this.client.term.write(this.styleSGR1 + ' / ');
+                col += 3;
             }
+
+            //  a cursor forward stays inside the view
+            const text = this.keepInRow(
+                this.styledItemText(
+                    this.drawnItemText(item),
+                    i === this.focusedItemIndex && this.hasFocus
+                        ? this.focusTextStyle
+                        : this.textStyle
+                ),
+                this.dimens.width - col
+            );
+            col += renderStringLength(text, { dialect: 'ansi' });
 
             this.client.term.write(
                 i === this.focusedItemIndex ? this.getFocusSGR() : this.getSGR()

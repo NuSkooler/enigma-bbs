@@ -58,6 +58,8 @@ exports.stripAllControlCodes = stripAllControlCodes;
 exports.stripTerminalControls = stripTerminalControls;
 exports.stripRowControls = stripRowControls;
 exports.stripRowFields = stripRowFields;
+exports.stripWrapControls = stripWrapControls;
+exports.clampCursorForward = clampCursorForward;
 exports.renderCut = renderCut;
 exports.stripEditControls = stripEditControls;
 exports.isAnsi = isAnsi;
@@ -725,6 +727,12 @@ function stripAllControlCodes(input, options) {
 //                  at its right margin). In all, cursor forward adds at
 //                  most 2000 + 2 * input length spaces per call; after
 //                  that each one is a single space.
+//    cursorForward ('spaces') sgr mode, 'move': cursor forward stays a
+//                  move, ESC [ n C with n as many as the spaces it would
+//                  have become (same cap, same budget), so the cursor skips
+//                  over what is on screen. For a single-row view, which
+//                  also keeps each move inside its width (see
+//                  clampCursorForward()).
 //    fontSelect    keep SyncTERM font selection (ESC [ n ; n SP D). Default:
 //                  on in canvas mode, off in sgr mode.
 //    pablodraw24bit (false) sgr mode: keep PabloDraw's 24-bit colour,
@@ -887,6 +895,7 @@ function stripTerminalControls(input, options = {}) {
         Number.isInteger(options.maxCufSpaces) && options.maxCufSpaces >= 0
             ? options.maxCufSpaces
             : 80;
+    const cufMove = 'move' === options.cursorForward;
 
     if (!(singleLine ? TC_FAST_PATH_SINGLE_LINE : TC_FAST_PATH).test(s)) {
         return s;
@@ -1082,6 +1091,9 @@ function stripTerminalControls(input, options = {}) {
                     cufBudget = 0;
                 } else {
                     cufBudget -= spaces;
+                }
+                if (cufMove) {
+                    return spaces > 0 ? `\x1b[${spaces}C` : '';
                 }
                 return ' '.repeat(spaces);
             }
@@ -1296,9 +1308,15 @@ const TC_ROW_OPTIONS = Object.freeze({
     singleLine: true,
     hyperlinks: false,
     maxCufSpaces: 99,
+    cursorForward: 'move',
 });
 const TC_ROW_OPTIONS_LINKS = Object.freeze(
     Object.assign({}, TC_ROW_OPTIONS, { hyperlinks: true })
+);
+//  for text a view word-wraps: the wrap counts characters, so cursor
+//  forward is the spaces it moves over, and links go (a wrap would cut one)
+const TC_WRAP_OPTIONS = Object.freeze(
+    Object.assign({}, TC_ROW_OPTIONS, { cursorForward: 'spaces' })
 );
 
 function clientDrawsLinks(client) {
@@ -1314,6 +1332,55 @@ function stripRowControls(s, client) {
         s,
         clientDrawsLinks(client) ? TC_ROW_OPTIONS_LINKS : TC_ROW_OPTIONS
     );
+}
+
+function stripWrapControls(s) {
+    return stripTerminalControls(s, TC_WRAP_OPTIONS);
+}
+
+//
+//  |str| (rendered, cleaned) drawn in a row |width| columns wide: each
+//  cursor forward is shortened to what is left of the row, or removed when
+//  nothing is, so none moves the cursor past the row's right edge (the
+//  board's own |CF## skips over art inside the view; one in text from
+//  elsewhere stays inside its field). Text is not cut: that is the view's.
+//
+// eslint-disable-next-line no-control-regex
+const TC_CUF_SEQ = /\x1b\[(\d*)C/g;
+const TC_ANSI_ONLY = { dialect: 'ansi' };
+
+function clampCursorForward(str, width) {
+    if (
+        'string' !== typeof str ||
+        -1 === str.indexOf('C') ||
+        -1 === str.indexOf('\x1b[')
+    ) {
+        return str;
+    }
+    if (!(width >= 0)) {
+        return str; //  no width known: nothing to keep it inside
+    }
+    const limit = width;
+    let out = '';
+    let last = 0;
+    let col = 0;
+    let m;
+    TC_CUF_SEQ.lastIndex = 0;
+    while ((m = TC_CUF_SEQ.exec(str))) {
+        const before = str.slice(last, m.index);
+        col += renderStringLength(before, TC_ANSI_ONLY);
+        //  as measured: ESC [ C is one column, ESC [ 0 C none
+        const n = '' === m[1] ? 1 : parseInt(m[1], 10);
+        const keep = Math.max(0, Math.min(n, limit - col));
+        out += before + (keep > 0 ? `\x1b[${keep}C` : '');
+        col += keep;
+        last = TC_CUF_SEQ.lastIndex;
+    }
+    if (0 === last) {
+        return str;
+    }
+    out += str.slice(last);
+    return out === str ? str : out;
 }
 
 //
@@ -1425,10 +1492,21 @@ function stripRowFields(obj, client, options) {
 const TC_OSC8_OPEN_AT = /\x1b\]8;[^;\x00-\x1f\x7f-\x9f]*;([^\x00-\x1f\x7f-\x9f]*)/y;
 const TC_OSC8_CLOSE = '\x1b]8;;\x1b\\';
 
+// eslint-disable-next-line no-control-regex
+const TC_CUF_AT = /\x1b\[(\d*)C/y;
+
 function renderCut(str, width) {
     const pos = renderSplitPos(str, width, false);
     let out = str.slice(0, pos);
     if (pos < str.length) {
+        //  a cursor forward that crosses the cut: shortened to what is left
+        TC_CUF_AT.lastIndex = pos;
+        if (TC_CUF_AT.test(str)) {
+            const room = width - renderStringLength(out, TC_ANSI_ONLY);
+            if (room > 0) {
+                out += `\x1b[${room}C`;
+            }
+        }
         const at = out.lastIndexOf('\x1b]8;');
         if (at >= 0) {
             TC_OSC8_OPEN_AT.lastIndex = at;
