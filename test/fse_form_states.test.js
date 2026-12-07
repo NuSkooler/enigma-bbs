@@ -844,9 +844,16 @@ describe('FSE form states (F3b)', () => {
                     ? cb(new Error('no art'))
                     : prep(name, formId, opts, cb);
 
-            const mark = client.term.out.length;
+            //  the footer row was erased before the art failed: its views
+            //  are drawn again (the erase alone writes to that row too)
+            let redraws = 0;
+            const redrawAll = vcs.footerView.redrawAll.bind(vcs.footerView);
+            vcs.footerView.redrawAll = () => {
+                ++redraws;
+                return redrawAll();
+            };
             key(client, undefined, CTRL('f'));
-            assert.ok(client.term.since(mark).includes('\x1b[23;'), 'footer drawn again');
+            assert.equal(redraws, 1, 'footer views drawn again');
             assert.deepEqual(attachedForms(vcs), ['footerView']);
             assert.equal(View.getInputFocusView(client), v.viewMenu);
             assert.equal(inst.getFooterName(), 'footerView');
