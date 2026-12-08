@@ -116,4 +116,37 @@ describe('ftn_bso - EchoMail relay trailer (#1285)', function () {
             assert.equal(count(text, OWN_ORIGIN), 1);
         }
     });
+
+    it('relays an LF-stored body, and sends local CRLF mail, with CR line ends only (#1296)', async () => {
+        await h.addImported({
+            areaTag: 'relay_a',
+            seenBy: '218/701',
+            msgId: '1:218/701 0000bb03',
+            subject: 'lf stored',
+            body: 'first\nsecond\nthird',
+        });
+        const { err } = await h.runRelay(h.makeModule());
+        assert.ifError(err);
+        const relayed = (await packetBodies()).filter(t => t.includes('lf stored'));
+        assert.ok(relayed.length > 0);
+        for (const text of relayed) {
+            assert.ok(text.includes('first\rsecond\rthird\r'));
+            assert.ok(!/\n/.test(text.slice(text.indexOf('AREA:'))), 'no LF in body');
+        }
+
+        await h.addLocal({
+            areaTag: 'local_a',
+            subject: 'crlf local',
+            body: 'one\r\ntwo\r\n',
+        });
+        const res = await h.runExportScan(h.makeModule());
+        assert.ifError(res.err);
+        const local = (await packetBodies()).filter(t => t.includes('crlf local'));
+        assert.ok(local.length > 0);
+        for (const text of local) {
+            const body = text.slice(text.indexOf('AREA:'));
+            assert.ok(!/\n/.test(body), 'no LF in body');
+            assert.ok(body.includes('one\rtwo\r' + OWN_TEAR + '\r'), 'no empty line');
+        }
+    });
 });
