@@ -290,17 +290,41 @@ describe('Theme emulation binding (#593)', function () {
         //
         //  An SSH 2FA login reaches its first factor before this runs, and
         //  kept no theme to put back: it is given the one picked here, so
-        //  a failure after the second factor puts back the same theme (#1277)
+        //  a failure after the second factor puts back the same theme
+        //  (#1277). The client is already the user's: it stays on their
+        //  theme, and their theme id is not touched (#1287).
         //
         it('a login under way with no theme to put back: given the one picked, "*" included', () => {
             installThemes(MIXED);
             currentConfig = makeConfig({ preLogin: '*' });
             Math.random = () => 0.99;
-            const client = makeClient();
+            const client = makeClient({ themeId: 'ansi_one' });
             client.preLoginState = { applied: {} };
             prepare(client);
             assert.equal(client.preLoginState.themeId, 'ansi_two');
-            assert.equal(sessionThemeId(client), 'ansi_two');
+            assert.equal(client.user.properties[UserProps.ThemeId], 'ansi_one');
+            assert.equal(sessionThemeId(client), 'ansi_one');
+        });
+
+        //
+        //  The user's theme is set again once the session's emulation is
+        //  settled: one saved for another emulation gives the session that
+        //  emulation's default, and is left as it is (#1287, #593)
+        //
+        it("a login under way: the user's theme for the session's emulation, their id kept", () => {
+            installThemes(MIXED);
+            currentConfig = makeConfig({ preLogin: 'ansi_two' });
+            const client = makeClient({ themeId: 'fake_one' });
+            client.preLoginState = { applied: {} };
+            prepare(client);
+            assert.equal(client.user.properties[UserProps.ThemeId], 'fake_one');
+            assert.equal(sessionThemeId(client), 'ansi_one', 'the ANSI default');
+            assert.equal(client.preLoginState.themeId, 'ansi_two');
+
+            const fakeClient = makeClient({ emulation: 'fakemu', themeId: 'fake_one' });
+            fakeClient.preLoginState = { applied: {} };
+            prepare(fakeClient);
+            assert.equal(sessionThemeId(fakeClient), 'fake_one');
         });
 
         it('a login under way that kept a theme: it is left as it is', () => {
