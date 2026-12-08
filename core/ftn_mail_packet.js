@@ -273,6 +273,20 @@ function appendMetaLines(k, m, sepChar) {
 }
 
 //
+//  FTS-0001: a CR ends a line and an LF is to be ignored, so the body text
+//  goes out with CR as its only line terminator. Stored text may use CRLF
+//  (local mail) or a bare LF (imported mail); both become CR. The text's own
+//  final line end is dropped, because the caller adds the CR that ends the
+//  last line; blank lines inside the text, including trailing ones other
+//  than that last line end, are kept. ANSI escape sequences hold no CR or LF.
+//
+function toFtnLineEnds(text) {
+    return String(text || '')
+        .replace(/\r\n|\n/g, '\r')
+        .replace(/\r$/, '');
+}
+
+//
 //  Builds the complete FTN message body text: AREA line, kludges, message body
 //  (with optional ANSI pre-processing), tear/origin lines, SEEN-BY, and PATH.
 //
@@ -303,7 +317,7 @@ function buildMessageBodyText(message, options, cb) {
     });
 
     function finishBody(msgText) {
-        msgBody += msgText + '\r';
+        msgBody += toFtnLineEnds(msgText) + '\r';
 
         //  FTN-0004.001: tear line, origin, SEEN-BY, PATH near bottom
         if (message.meta.FtnProperty.ftn_tear_line) {

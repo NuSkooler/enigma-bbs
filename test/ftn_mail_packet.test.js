@@ -908,3 +908,99 @@ describe('FTN export of an ANSI body that renders to nothing, or fails (#1248)',
         );
     });
 });
+
+// -------------------------------------------------------------------------
+
+describe('packet body line ends are CR only (#1296)', () => {
+    const TEAR = '--- ENiGMA';
+    const ORIGIN = ' * Origin: Some BBS (1:2/3)';
+
+    function bodyOf(text, extraProps = {}) {
+        const message = {
+            toUserName: 'All',
+            fromUserName: 'Someone',
+            subject: 'Line ends',
+            message: text,
+            modTimestamp: moment(),
+            meta: {
+                FtnProperty: {
+                    ftn_orig_node: 3,
+                    ftn_dest_node: 4,
+                    ftn_orig_network: 2,
+                    ftn_dest_network: 2,
+                    ftn_attr_flags: 0,
+                    ftn_cost: 0,
+                    ftn_area: 'TEST',
+                    ftn_tear_line: TEAR,
+                    ftn_origin: ORIGIN,
+                    ftn_seen_by: ['2/3 4'],
+                    ...extraProps,
+                },
+                FtnKludge: { MSGID: '1:2/3 12345678', PATH: '2/3' },
+            },
+        };
+        return new Promise((resolve, reject) =>
+            new Packet().getMessageEntryBuffer(
+                message,
+                { encoding: 'cp437' },
+                (err, entry) => {
+                    if (err) {
+                        return reject(err);
+                    }
+                    //  the body is the last NUL-terminated string of the entry
+                    const text = entry.toString('latin1');
+                    const start = text.indexOf('AREA:');
+                    return resolve(text.slice(start, text.length - 1));
+                }
+            )
+        );
+    }
+
+    it('sends an imported (bare LF) body with CR only', async () => {
+        const body = await bodyOf('one\ntwo\nthree');
+        assert.ok(!body.includes('\n'), 'no LF');
+        assert.ok(body.includes('one\rtwo\rthree\r' + TEAR + '\r'));
+    });
+
+    it('sends a local (CRLF) body with CR only and no blank line before the tear line', async () => {
+        const body = await bodyOf('one\r\ntwo\r\n');
+        assert.ok(!body.includes('\n'), 'no LF');
+        assert.ok(body.includes('one\rtwo\r' + TEAR + '\r'));
+        assert.ok(!body.includes('\r\r'), 'no empty line');
+    });
+
+    it('keeps blank lines inside the text and all but the last line end', async () => {
+        const body = await bodyOf('one\r\n\r\ntwo\r\n\r\n');
+        assert.ok(body.includes('one\r\rtwo\r\r' + TEAR + '\r'));
+        assert.ok(!body.includes('\n'));
+    });
+
+    it('does not add a line end to text without one', async () => {
+        const body = await bodyOf('one');
+        assert.ok(body.includes('one\r' + TEAR + '\r'));
+    });
+
+    it('ends ANSI rows with CR only and leaves the escape data alone', async () => {
+        const wide = 'w'.repeat(100);
+        const ansi = `\x1b[1;31mred\x1b[0m\r\n\x1b[34m${wide}\x1b[0m\r\n\x1b[32mgreen\x1b[0m\r\n`;
+        const body = await bodyOf(ansi);
+        assert.ok(!body.includes('\n'), 'no LF');
+        assert.ok(body.includes('\x1b[1;31mred'));
+        assert.ok(body.includes('\x1b[0;32mgreen'));
+        assert.ok(/red[^\r]*\r/.test(body), 'rows end in CR');
+        assert.ok(body.includes('\r\x1b[A\x1b['), 'continuation of the wide row');
+        assert.ok(!body.includes('\r\r'), 'no stray CR or empty line');
+    });
+
+    it('sends a NetMail body (no tear line or origin) with CR only', async () => {
+        const body = await bodyOf(
+            'Your message could not be delivered.\r\n\r\nReason: none\r\n',
+            { ftn_tear_line: undefined, ftn_origin: undefined }
+        );
+        assert.ok(!body.includes('\n'));
+        assert.ok(
+            body.includes('delivered.\r\rReason: none\r'),
+            'blank line kept, no trailing one'
+        );
+    });
+});
