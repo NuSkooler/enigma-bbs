@@ -20,6 +20,7 @@ const {
     scanFile,
 } = require('./file_base_area.js');
 const ticStore = require('./tic_store.js');
+const { isWindowsDeviceName } = require('./file_util.js');
 
 //  deps
 const _ = require('lodash');
@@ -88,6 +89,12 @@ const HatchedKeywords = [
 //  Uppercased because that is the DOS form and because our own import stores
 //  |short_file_name| uppercase, and "Replaces" is matched against it.
 //
+//  Never a name Windows reserves for a device (#1112): "con.zip" would be
+//  CON.ZIP, which every downlink running ENiGMA refuses, and which is also the
+//  name the file base copy is stored under. Such a stem gets a "_" -- CON_.ZIP
+//  -- in the same spirit as the characters dropped above; the stem is at most
+//  four characters, so it still fits in eight.
+//
 function dosFileName(fileName) {
     const base = paths.basename(String(fileName || ''));
     const ext = paths.extname(base);
@@ -98,10 +105,35 @@ function dosFileName(fileName) {
     //  whitespace, so a space in "File" makes the rest of the name vanish.
     const clean = s => s.replace(/[^A-Za-z0-9_!#$%&'()@^`{}~-]/g, '');
 
-    const stem83 = clean(stem).slice(0, 8) || 'FILE';
+    let stem83 = clean(stem).slice(0, 8) || 'FILE';
+    if (isWindowsDeviceName(stem83)) {
+        stem83 = `${stem83}_`;
+    }
     const ext83 = clean(ext.replace(/^\./, '')).slice(0, 3);
 
     return (ext83 ? `${stem83}.${ext83}` : stem83).toUpperCase();
+}
+
+//
+//  The long name to announce as "Lfile" for a file named |longName|, or why
+//  there is none to announce: { name } or { omitted: why }.
+//
+//  An ENiGMA receiver refuses a TIC whose Lfile it would not store as given
+//  -- a device name ("aux.tar.gz"), a character Windows refuses ("Release
+//  Notes v2?.txt"), a trailing dot ("draft.") -- on every platform (#1112).
+//  Announcing one would get our own hatch rejected downstream, so it is left
+//  out and the file travels under its 8.3 name alone, as it does to htick.
+//
+//  A receiver trims the value before it checks it, so a name with white space
+//  at either end ("  con.zip") is checked there as something else: leave it
+//  out rather than announce a name that is not the file's.
+//
+function hatchLongFileName(longName) {
+    if (String(longName) !== String(longName).trim()) {
+        return { omitted: 'it starts or ends with white space' };
+    }
+    const why = TicFileInfo.fileNameProblem(longName);
+    return why ? { omitted: why } : { name: longName };
 }
 
 //
@@ -139,8 +171,13 @@ function buildHatchTic(opts) {
 
     //  Only when it says something the 8.3 name does not. FTS-5006 recommends
     //  writing Lfile rather than Fullname; a link that cannot cope turns it off
-    //  per node and TicFileWriter drops it.
-    if (opts.longFileName && opts.longFileName !== opts.fileName) {
+    //  per node and TicFileWriter drops it. Never a name a receiver running
+    //  ENiGMA would refuse the whole TIC over (see hatchLongFileName()).
+    if (
+        opts.longFileName &&
+        opts.longFileName !== opts.fileName &&
+        hatchLongFileName(opts.longFileName).name
+    ) {
         emit('Lfile', opts.longFileName);
     }
 
@@ -463,8 +500,36 @@ function hatch(opts, cb) {
                 );
             },
             function describe(stats, source, replaced, callback) {
-                const longName = paths.basename(filePath);
-                const shortName = dosFileName(longName);
+                const sourceName = paths.basename(filePath);
+                const shortName = dosFileName(sourceName);
+
+                //
+                //  dosFileName() never makes a name the check refuses, but the
+                //  file base copy is stored under it and every downlink looks
+                //  it up by it: if that ever changed, refuse here rather than
+                //  hatch a TIC that is rejected downstream.
+                //
+                const shortProblem = TicFileInfo.fileNameProblem(shortName);
+                if (shortProblem) {
+                    return callback(
+                        Errors.Invalid(
+                            `Cannot hatch ${sourceName}: its 8.3 name ${shortName} cannot be used (${shortProblem})`
+                        )
+                    );
+                }
+
+                const long = hatchLongFileName(sourceName);
+                if (long.omitted) {
+                    Log.warn(
+                        {
+                            hatching: sourceName,
+                            announcedAs: shortName,
+                            reason: long.omitted,
+                        },
+                        'Hatched file will be announced without its long name (Lfile); receivers that check names would refuse the TIC over it'
+                    );
+                }
+                const longName = long.name || shortName;
 
                 //
                 //  The name we ship under has to be the name we announce.
@@ -501,6 +566,10 @@ function hatch(opts, cb) {
                     origin,
                     downlinks: target.downlinks,
                     longFileName: longName,
+                    //  the source file's own name when it is not announced
+                    omittedLongFileName: long.omitted
+                        ? { name: sourceName, reason: long.omitted }
+                        : undefined,
                     fileName: shortName,
                     size: stats.size,
                     date: Math.floor(stats.mtimeMs / 1000),
@@ -746,6 +815,7 @@ function hatch(opts, cb) {
 module.exports = {
     HatchedKeywords,
     dosFileName,
+    hatchLongFileName,
     buildHatchTic,
     resolveEchoTarget,
     resolveHatchStorage,

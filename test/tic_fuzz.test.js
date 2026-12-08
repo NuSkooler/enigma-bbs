@@ -887,12 +887,9 @@ describe('TIC reader fuzzing', () => {
 
         //  Accepted, because nothing anywhere decodes them: these are literal
         //  file names, however they look, and paths.join() keeps them put.
-        const LITERAL_BUT_ODD = [
-            '%2e%2e%2fetc%2fpasswd',
-            '%2E%2E%5Cx',
-            '. .',
-            'file .zip',
-        ];
+        //  (". ." is refused since #1112: Windows drops a trailing dot or
+        //  space, and what is left of it names the directory.)
+        const LITERAL_BUT_ODD = ['%2e%2e%2fetc%2fpasswd', '%2E%2E%5Cx', 'file .zip'];
 
         it('rejects a control character, a NUL above all', () => {
             //  Not a separator, not "..", not absolute -- so every other check
@@ -1191,6 +1188,15 @@ describe('TIC reader fuzzing', () => {
                     return;
                 }
                 if (('lfile' === key || 'fullname' === key) && false === opts.longNames) {
+                    return;
+                }
+                //  one long name only: Lfile wins over Fullname (#1112)
+                if (
+                    'fullname' === key &&
+                    info.rawLines.some(
+                        raw => 'lfile' === raw.key && '' !== valueOfLine(raw.line).trim()
+                    )
+                ) {
                     return;
                 }
                 if ('sha256' === key && !opts.sha256) {

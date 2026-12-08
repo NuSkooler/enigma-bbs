@@ -205,6 +205,14 @@ module.exports = class TicFileWriter {
                 //  Lfile when writing TIC files but recognise Fullname as an
                 //  alias when reading."
                 if ('fullname' === key) {
+                    //  ...but only one of them: a TIC carrying both would
+                    //  go out with two Lfile lines, and a receiver that
+                    //  checks names (ENiGMA since #1112) refuses a TIC that
+                    //  repeats one. Lfile wins, as it does when reading;
+                    //  a blank one is not passed through, so it does not.
+                    if (ticFileInfo.getAsString('Lfile')) {
+                        return;
+                    }
                     const value = TicFileWriter.lineValue(line).trim();
                     if (!value) {
                         return;

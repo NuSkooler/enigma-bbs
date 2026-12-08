@@ -187,6 +187,26 @@ describe('oputil fb hatch', function () {
         assert.equal(ticValue(content, 'Lfile'), undefined);
     });
 
+    //
+    //  #1112: an ENiGMA downlink refuses a TIC whose File or Lfile Windows
+    //  would not store as given, so our own hatch must not announce one.
+    //
+    it('never announces a device name or an unusable long name (#1112)', async () => {
+        const { root, storage, staging } = await makeFixture();
+        const src = path.join(staging, 'con.zip');
+        await fsp.writeFile(src, 'a file named for a device');
+
+        const { code, out } = hatch(root, ['fsx_nodelist', src]);
+        assert.equal(code, 0, out);
+        assert.match(out, /Long name\s+con\.zip \(not announced: /);
+
+        const { dir, tics } = spool(root);
+        const content = fs.readFileSync(path.join(dir, tics[0]), 'utf8');
+        assert.equal(ticValue(content, 'File'), 'CON_.ZIP');
+        assert.equal(ticValue(content, 'Lfile'), undefined);
+        assert.deepEqual(stored(storage), ['CON_.ZIP'], 'stored under the File name');
+    });
+
     // ── --replaces ────────────────────────────────────────────────────────────
 
     it('supersedes the file it matched and no other', async () => {
