@@ -2742,6 +2742,10 @@ function FTNMessageScanTossModule() {
         }
 
         if (message.meta.FtnProperty.ftn_origin) {
+            //  on a line of its own when there is no tear line before it
+            if (message.message && !/[\r\n]$/.test(message.message)) {
+                message.message += '\r\n';
+            }
             message.message += `${message.meta.FtnProperty.ftn_origin}\r\n`;
         }
     };
