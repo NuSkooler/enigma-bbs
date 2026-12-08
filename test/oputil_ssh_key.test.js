@@ -359,25 +359,25 @@ describe('oputil ssh create', function () {
         });
     });
 
-    describe('checkPassphrase()', () => {
+    describe('checkKeyPhrases()', () => {
         it('needs at least 8 characters as typed and a matching confirmation', () => {
-            assert.ok(sshKey.checkPassphrase('short', 'short'));
-            assert.ok(sshKey.checkPassphrase('long enough', 'long enougH'));
-            assert.equal(sshKey.checkPassphrase('long enough', 'long enough'), null);
+            assert.ok(sshKey.checkKeyPhrases('short', 'short'));
+            assert.ok(sshKey.checkKeyPhrases('long enough', 'long enougH'));
+            assert.equal(sshKey.checkKeyPhrases('long enough', 'long enough'), null);
         });
 
         it('refuses a passphrase that starts or ends with whitespace, rather than trimming it', () => {
             assert.match(
-                sshKey.checkPassphrase(' long enough', ' long enough'),
+                sshKey.checkKeyPhrases(' long enough', ' long enough'),
                 /cannot start or end with a space/
             );
             assert.match(
-                sshKey.checkPassphrase('long enough ', 'long enough '),
+                sshKey.checkKeyPhrases('long enough ', 'long enough '),
                 /cannot start or end with a space/
             );
             //  a confirmation with a stray space does not match
             assert.match(
-                sshKey.checkPassphrase('long enough', 'long enough '),
+                sshKey.checkKeyPhrases('long enough', 'long enough '),
                 /do not match/
             );
         });

@@ -25,13 +25,13 @@ exports.getHostKeyPath = getHostKeyPath;
 exports.getExistingTarget = getExistingTarget;
 exports.getOwnershipHint = getOwnershipHint;
 exports.getCreateQuestions = getCreateQuestions;
-exports.checkPassphrase = checkPassphrase;
+exports.checkKeyPhrases = checkKeyPhrases;
 exports.generateHostKey = generateHostKey;
 exports.writeHostKey = writeHostKey;
 exports.createHostKey = createHostKey;
-exports.MINIMUM_PASSPHRASE_LENGTH = 8;
+exports.MINIMUM_LENGTH = 8;
 
-const MINIMUM_PASSPHRASE_LENGTH = exports.MINIMUM_PASSPHRASE_LENGTH;
+const MINIMUM_LENGTH = exports.MINIMUM_LENGTH;
 const HOST_KEY_FILE_MODE = 0o600;
 const HOST_KEY_DIR_MODE = 0o700;
 
@@ -95,10 +95,10 @@ function getOwnershipHint(existing, uid) {
 }
 
 //  Returns an error message, or null when |input| can be the passphrase.
-function checkPassphraseValue(input) {
+function checkKeyPhraseValue(input) {
     input = input || '';
-    if (input.length < MINIMUM_PASSPHRASE_LENGTH) {
-        return `The passphrase must be at least ${MINIMUM_PASSPHRASE_LENGTH} characters.`;
+    if (input.length < MINIMUM_LENGTH) {
+        return `The passphrase must be at least ${MINIMUM_LENGTH} characters.`;
     }
     if (input !== input.trim()) {
         return 'The passphrase cannot start or end with a space.';
@@ -139,7 +139,7 @@ function getCreateQuestions({ keyPath, existing, force }) {
             type: 'password',
             mask: '*',
             when: wanted,
-            validate: input => checkPassphraseValue(input) || true,
+            validate: input => checkKeyPhraseValue(input) || true,
         },
         {
             name: 'passphraseConfirm',
@@ -158,8 +158,8 @@ function getCreateQuestions({ keyPath, existing, force }) {
 //  as typed: the server hands privateKeyPass to ssh2 as it is, so trimming
 //  here would make the key and the configuration disagree.
 //
-function checkPassphrase(passphrase, confirm) {
-    const problem = checkPassphraseValue(passphrase);
+function checkKeyPhrases(passphrase, confirm) {
+    const problem = checkKeyPhraseValue(passphrase);
     if (problem) {
         return problem;
     }
@@ -285,7 +285,7 @@ function createNew(cb) {
                         return callback('exit');
                     }
 
-                    const problem = checkPassphrase(
+                    const problem = checkKeyPhrases(
                         answers.passphrase,
                         answers.passphraseConfirm
                     );
