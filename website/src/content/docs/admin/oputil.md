@@ -24,6 +24,12 @@ Commands:
   fb                        File base management
   mb                        Message base management
   bso                       FTN/BSO outbound spool inspection
+  ap                        ActivityPub management
+  ssh                       SSH key management
+  fat                       FAT disk image management
+  v86                       v86 x86 emulation tools
+  amiga-door                Amiga door image (FFS) building and inspection
+  rest                      REST API management
 ```
 
 Commands break up operations by groups:
@@ -38,6 +44,9 @@ Commands break up operations by groups:
 | `fat`     | FAT disk image inspection and modification |
 | `v86`     | Boot disk images in the v86 x86 emulator |
 | `amiga-door` | Build and inspect Amiga door images (FFS) |
+| `ap`      | ActivityPub management |
+| `ssh`     | SSH host key management |
+| `rest`    | REST API key management |
 
 Global arguments apply to most commands and actions:
 * `--config`: Specify configuration directory if it is not the default of `./config/`. Relative paths in that `config.hjson` resolve as they do for `main.js`; see [Relative Paths](../configuration/config-hjson.md#relative-paths).
@@ -142,15 +151,97 @@ Actions:
 
   cat                      Write current configuration to stdout
 
+  validate                 Check config.hjson, menu.hjson, achievements.hjson
+                           and each theme for problems
+
 cat arguments:
-  --no-color               Disable color
+  --no-colors              Disable color
   --no-comments            Strip any comments
+
+validate arguments:
+  --check-env              Also report @environment:, @file: and @reference:
+                           specs that do not resolve in this environment
+  --no-colors              Disable color
 ```
 
 | Action    | Description       | Examples                              |
 |-----------|-------------------|---------------------------------------|
 | `new`     | Generates a new/initial configuration. The last three questions offer the [PETSCII starter menus and theme](../servers/loginservers/petscii.md#starter-menus-and-theme) for Commodore 64/128 callers, the [ATASCII starter menus and theme](../servers/loginservers/atascii.md#starter-menus-and-theme) for Atari 8-bit callers and the [RIP starter menus](../servers/loginservers/rip.md#starter-menus) for RIPscrip callers (each defaults to no; no to all three leaves the output exactly as before; each yes gives the connect menu a branch of its own). | `./oputil.js config new` (follow the prompts) |
 | `cat` | Pretty prints current `config.hjson` configuration to stdout. | `./oputil.js config cat` |
+| `validate` | Checks `config.hjson`, `menu.hjson`, `achievements.hjson` and each theme for problems, without starting the system. Exits non-zero when errors are found, so it can be used from a script. See [Validating](#validating). | `./oputil.js config validate` |
+
+### Validating
+`config validate` reports problems with your configuration (such as misspelled keys, values of the wrong type and unknown references) before you restart, rather than in a log afterwards. It does not need the databases, so it works even when the system cannot start.
+
+```shell
+./oputil.js config validate
+./oputil.js config validate --check-env
+```
+
+With `--check-env` it also reports any `@environment:`, `@file:` and `@reference:` specs that do not resolve in the environment the command runs in. Run it as the same user and with the same environment variables as the BBS itself. See [Configuration Files](../configuration/config-files.md).
+
+Colour is used when output is a terminal. Use `--no-colors` to turn it off (`--no-color` and the `NO_COLOR` environment variable are also honoured); `config cat` accepts `--no-colors`.
+
+## SSH
+The `ssh` command manages the SSH host key used by the [SSH login server](../servers/loginservers/ssh.md).
+
+```
+usage: oputil.js ssh <action>
+
+Actions:
+  create                      Create new SSH Keys
+```
+
+| Action    | Description       | Examples                              |
+|-----------|-------------------|---------------------------------------|
+| `create`  | Generates the host key at `config/security/ssh_private_key.pem`. You are asked to confirm and for a password of at least 8 characters, which becomes `privateKeyPass`. Requires `openssl`. See [Generate a SSH Private Key](../servers/loginservers/ssh.md#generate-a-ssh-private-key). | `./oputil.js ssh create` |
+
+## ActivityPub
+The `ap` command manages ActivityPub for local users. The web server and the ActivityPub handler must be enabled; see [ActivityPub Handler](../servers/contentservers/activitypub-handler.md).
+
+```
+usage: oputil.js ap <action> [<arguments>]
+Actions:
+  condition USERNAME          Condition user with system ActivityPub defaults
+
+  Instead of an actual USERNAME, the '*' character may be substituted.
+
+condition arguments:
+  --force                     Force condition; overrides any existing settings
+```
+
+| Action    | Description       | Examples                              |
+|-----------|-------------------|---------------------------------------|
+| `condition` | Applies the system ActivityPub defaults to a user, or to every user with `*`. `--force` overrides any existing settings. | `./oputil.js ap condition joeuser`<br/>`./oputil.js ap condition '*' --force` |
+
+## REST API
+The `rest` command manages API keys for the [REST API](../servers/contentservers/rest-api.md#api-keys-automated--programmatic-access), where the details of using a key are found.
+
+```
+usage: oputil.js rest <action> [<arguments>]
+
+Actions:
+  api-key generate USERNAME    Generate a new API key for USERNAME
+  api-key list [USERNAME]      List API keys (all users, or filtered by USERNAME)
+  api-key revoke ID            Revoke an API key by its numeric ID
+
+api-key generate arguments:
+  --user USERNAME              Username (alternative to positional argument)
+  --label LABEL                Human-readable label for this key (optional)
+  --scope SCOPE                Permissions scope: read, write, or read,write (default: read)
+
+api-key list arguments:
+  --user USERNAME              Filter to a specific user (optional)
+
+api-key revoke arguments:
+  --id ID                      Key ID to revoke (alternative to positional argument)
+```
+
+| Action    | Description       | Examples                              |
+|-----------|-------------------|---------------------------------------|
+| `api-key generate` | Generates a key for a user | `./oputil.js rest api-key generate sysop --label "Discord bot" --scope read` |
+| `api-key list` | Lists keys, for all users or one | `./oputil.js rest api-key list --user sysop` |
+| `api-key revoke` | Revokes a key by its numeric ID | `./oputil.js rest api-key revoke 3` |
 
 ## File Base Management
 The `fb` command provides a powerful file base management interface.
