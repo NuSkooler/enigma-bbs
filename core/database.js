@@ -338,6 +338,15 @@ const MESSAGE_INDEX_AND_TRIGGERS_SQL = `
             CREATE INDEX IF NOT EXISTS message_by_area_tag_modified_timestamp_index
                 ON message (area_tag, modified_timestamp);
 
+            --  Messages by addressee, for "messages to me" across every area
+            --  (findMessages() with toUserName, as my_messages uses it). Its
+            --  test is LIKE, which ignores ASCII case, so the index is NOCASE:
+            --  only then can SQLite answer a LIKE from it. Without it the
+            --  whole table, bodies included, is read for each call.
+            --  Runs on every start: an existing database builds it once.
+            CREATE INDEX IF NOT EXISTS message_by_to_user_name_index
+                ON message (to_user_name COLLATE NOCASE);
+
             CREATE TRIGGER IF NOT EXISTS message_before_update BEFORE UPDATE ON message BEGIN
                 DELETE FROM message_fts WHERE docid=old.rowid;
             END;
