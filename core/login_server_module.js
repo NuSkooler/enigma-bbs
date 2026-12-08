@@ -157,6 +157,26 @@ module.exports = class LoginServerModule extends ServerModule {
         const theme = require('./theme.js');
 
         //
+        //  A login waiting for its second factor: the client is already the
+        //  user's (SSH, where the first factor is checked before the
+        //  connection is accepted, and so before this; see applyLogin() in
+        //  core/user_login.js). Their theme id is left as it is, and their
+        //  theme set again now that the session's emulation is settled, so
+        //  the one-time password prompt and the session after it are in it,
+        //  as on telnet (#1287). What a login that fails puts back is the
+        //  pre-login theme, chosen as below, the same random pick included
+        //  (#1277).
+        //
+        const preLogin = client.preLoginState;
+        if (preLogin && preLogin.applied) {
+            if (_.isUndefined(preLogin.themeId)) {
+                preLogin.themeId = theme.getPreLoginThemeId(client);
+            }
+            theme.setClientTheme(client, client.user.properties[UserProps.ThemeId]);
+            return cb(null);
+        }
+
+        //
         //  Choose initial theme before we have user context. Both the setting
         //  and a random pick follow the session's terminal emulation; for
         //  ANSI with no theme.emulations block that is theme.preLogin and
@@ -165,9 +185,10 @@ module.exports = class LoginServerModule extends ServerModule {
         client.user.properties[UserProps.ThemeId] = theme.getPreLoginThemeId(client);
 
         //
-        //  A login already under way that kept no theme to put back (SSH,
-        //  where a 2FA login's first factor comes before this) puts back
-        //  this one if it fails, the same random pick included (#1277).
+        //  A login already under way that kept no theme to put back, and has
+        //  not made the client the user's yet (one waiting for its second
+        //  factor has, above), puts back this one if it fails, the same
+        //  random pick included (#1277).
         //
         if (client.preLoginState && _.isUndefined(client.preLoginState.themeId)) {
             client.preLoginState.themeId = client.user.properties[UserProps.ThemeId];
