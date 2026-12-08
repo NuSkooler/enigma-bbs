@@ -1090,12 +1090,23 @@ function Packet(options) {
         //  contain an origin line, kludges, SAUCE in the case
         //  of ANSI files, etc.
         //
+        const parsedDateTime = ftn.parseFtnDateTime(msgData.modDateTime);
         const msg = new Message({
             toUserName: msgData.toUserName,
             fromUserName: msgData.fromUserName,
             subject: msgData.subject,
-            modTimestamp: ftn.getDateFromFtnDateTime(msgData.modDateTime),
+            //  the time of import, with a warning, when the date cannot be read
+            modTimestamp:
+                parsedDateTime || ftn.getDateFromFtnDateTime(msgData.modDateTime),
         });
+
+        //
+        //  Kept, not stored, for the message UUID: built from the time of
+        //  import, it would differ each time the same message is tossed.
+        //
+        if (!parsedDateTime) {
+            msg.ftnUnparsedDateTime = msgData.modDateTime;
+        }
 
         //  :TODO: When non-private (e.g. EchoMail), attempt to extract SRC from MSGID vs headers, when avail (or Orgin line? research further)
         msg.meta.FtnProperty = {

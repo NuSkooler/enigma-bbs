@@ -20,6 +20,7 @@ const fs = require('fs');
 const os = require('os');
 const paths = require('path');
 const Database = require('better-sqlite3');
+const moment = require('moment');
 
 const configModule = require('../core/config.js');
 const loggerModule = require('../core/logger.js');
@@ -62,7 +63,15 @@ function makeConfig() {
 
 //  One packed message (FTS-0001 "packed message"): header, date, the three
 //  NUL-terminated strings, then the body with its kludges.
-function packedMessage({ to = 'All', from = 'Someone', subject, body, attr = 0 }) {
+//  |date| is the 20 byte date field, NUL padded ('' leaves it all NULs).
+function packedMessage({
+    to = 'All',
+    from = 'Someone',
+    subject,
+    body,
+    attr = 0,
+    date = '07 Oct 26  02:30:00',
+}) {
     const head = Buffer.alloc(14);
     head.writeUInt16LE(2, 0); //  messageType
     head.writeUInt16LE(HUB.node, 2);
@@ -71,14 +80,14 @@ function packedMessage({ to = 'All', from = 'Someone', subject, body, attr = 0 }
     head.writeUInt16LE(LOCAL.net, 8);
     head.writeUInt16LE(attr, 10);
 
-    const date = Buffer.alloc(20);
-    date.write('07 Oct 26  02:30:00\x00', 'ascii');
+    const dateField = Buffer.alloc(20);
+    dateField.write(date, 'ascii');
 
     const strings = Buffer.from(
         `${to}\x00${from}\x00${subject}\x00${body}\x00`,
         'latin1'
     );
-    return Buffer.concat([head, date, strings]);
+    return Buffer.concat([head, dateField, strings]);
 }
 
 describe('ftn_bso — importMailToArea', function () {
@@ -465,6 +474,112 @@ describe('ftn_bso — importMailToArea', function () {
         );
         assert.deepEqual(fs.readdirSync(rejectDir), [], 'nothing rejected or kept');
         assert.deepEqual(fs.readdirSync(inbound), []);
+    });
+
+    // ─── Message UUIDs and the date field (#1300) ────────────────────────────
+
+    //  A date field that neither the FTN formats nor Date.parse() can read
+    const UNREADABLE_DATE = '?? ??? ??  ??:??:??';
+
+    //  Runs |fn| with moment() -- the import time an unreadable date falls
+    //  back to -- reading as |ms|
+    async function atTime(ms, fn) {
+        const origNow = moment.now;
+        moment.now = () => ms;
+        try {
+            return await fn();
+        } finally {
+            moment.now = origNow;
+        }
+    }
+
+    function storedUuid(subjectText) {
+        const row = stored(subjectText);
+        return row && row.message_uuid;
+    }
+
+    it('keeps the message UUID of a message whose date reads (#1300)', async () => {
+        //  Message UUIDs drive duplicate detection and NNTP article mapping:
+        //  these are the UUIDs such messages have always had.
+        const pinned = [
+            {
+                subject: 'Pinned FTN date',
+                body: 'AREA:FSX_GEN\rBody of a pinned message\r',
+                date: '07 Oct 26  02:30:00',
+                uuid: '418924cc-e97c-5ed5-bcd4-081a0e477ffe',
+            },
+            {
+                //  not an FTN format, read by the Date.parse() fallback
+                subject: 'Pinned other date',
+                body: 'AREA:FSX_GEN\rBody of another pinned message\r',
+                date: '7 Oct 2026 02:30',
+                uuid: '581101a4-8beb-5bbb-a1bd-561971015439',
+            },
+        ];
+        const err = await importPacket(writePacket(pinned));
+        assert.ok(!err, err && err.message);
+
+        for (const p of pinned) {
+            assert.equal(storedUuid(p.subject), p.uuid, p.subject);
+        }
+    });
+
+    it('stores a message with an unreadable date and no MSGID once, however often it is tossed (#1300)', async () => {
+        const firstToss = Date.UTC(2026, 11, 8, 12, 0, 0);
+        for (const date of [UNREADABLE_DATE, '']) {
+            const m = Object.assign(echo('unreadable date'), { date });
+
+            let err = await atTime(firstToss, () => importPacket(writePacket([m])));
+            assert.ok(!err, err && err.message);
+
+            //  the stored date is still the time it was first tossed
+            const row = stored(m.subject);
+            assert.ok(row, `stored (date field "${date}")`);
+            assert.equal(moment(row.modified_timestamp).valueOf(), firstToss);
+
+            //  from a second link, an hour later, or tossed again
+            logged.length = 0;
+            err = await atTime(firstToss + 60 * 60 * 1000, () =>
+                importPacket(writePacket([m]))
+            );
+            assert.ok(!err, err && err.message);
+            assert.equal(
+                testDb
+                    .prepare('SELECT COUNT(*) AS n FROM message WHERE subject = ?;')
+                    .get(m.subject).n,
+                1,
+                `stored once (date field "${date}")`
+            );
+            assert.ok(
+                logged.some(
+                    l => 'info' === l.level && /Skipping duplicate message/.test(l.a[1])
+                ),
+                'the second copy is counted as a duplicate'
+            );
+        }
+    });
+
+    it('gives different messages with unreadable dates their own UUIDs (#1300)', async () => {
+        //  the same unreadable date on two messages
+        const a = Object.assign(echo('same date a'), { date: UNREADABLE_DATE });
+        const b = Object.assign(echo('same date b'), { date: UNREADABLE_DATE });
+
+        //  the same subject and text under two different unreadable dates
+        const s = subject('two dates');
+        const body = `AREA:FSX_GEN\rBody of ${s}\r`;
+        const c = { subject: s, body, date: UNREADABLE_DATE };
+        const d = { subject: s, body, date: '!! !!! !!  !!:!!:!!' };
+
+        const err = await atTime(Date.UTC(2026, 11, 8, 12, 0, 0), () =>
+            importPacket(writePacket([a, b, c, d]))
+        );
+        assert.ok(!err, err && err.message);
+        assert.equal(messageCount(), 4);
+        assert.equal(
+            new Set(testDb.prepare('SELECT message_uuid FROM message;').pluck().all())
+                .size,
+            4
+        );
     });
 
     it('resolves a REPLY kludge to the message it answers', async () => {
