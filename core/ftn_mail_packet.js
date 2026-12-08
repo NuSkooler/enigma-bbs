@@ -621,27 +621,95 @@ function Packet(options) {
                     const messageLines = strUtil.splitTextAtTerms(
                         decoded.replace(/\xec/g, '')
                     );
-                    let endOfMessage = false;
+                    const isOriginLine = line => /^[ ]{1,2}\* Origin: /.test(line); //  to spec is " * Origin: ..."
+                    const isPathLine = line =>
+                        FTN_MESSAGE_KLUDGE_PREFIX === line.charAt(0) &&
+                        'PATH:' === line.slice(1, 6);
 
-                    messageLines.forEach(line => {
+                    //
+                    //  The message text ends at the first origin, SEEN-BY or
+                    //  PATH line; anything past it is not part of the body.
+                    //
+                    let endOfText = messageLines.findIndex(
+                        line =>
+                            isOriginLine(line) ||
+                            line.startsWith('SEEN-BY:') ||
+                            isPathLine(line)
+                    );
+                    if (-1 === endOfText) {
+                        endOfText = messageLines.length;
+                    }
+
+                    //
+                    //  Only the tear line at the end of the text is the tear
+                    //  line: the same rule the reader and quoting use (see
+                    //  findTrailerLines() in message.js). A "--- " line
+                    //  anywhere else, such as a "--- snip ---" divider, stays
+                    //  in the text where it is.
+                    //
+                    //  A bare "---" stays in the text, as it always has, and
+                    //  so does a tear line followed by a tagline: taken out,
+                    //  either would come back in a different place.
+                    //
+                    const trailer = Message.findTrailerLines(
+                        messageLines.slice(0, endOfText)
+                    );
+                    const tearLineIndex =
+                        -1 === trailer.taglineIndex &&
+                        trailer.tearLineIndex > -1 &&
+                        messageLines[trailer.tearLineIndex].startsWith('--- ')
+                            ? trailer.tearLineIndex
+                            : -1;
+
+                    //
+                    //  FTS-0004: the AREA line comes first, so an AREA: line
+                    //  before the text (after any kludges or blank lines) is
+                    //  the area tag, and one further down is text. A packet
+                    //  with no AREA: line there, which does not follow the
+                    //  spec, still has the first AREA: line in its text taken
+                    //  as the area tag, as before, rather than being skipped
+                    //  as EchoMail with no area.
+                    //
+                    const isAreaLine = line => line.startsWith('AREA:');
+                    const firstTextIndex = messageLines.findIndex(
+                        (line, index) =>
+                            index < endOfText &&
+                            line.trim().length > 0 &&
+                            FTN_MESSAGE_KLUDGE_PREFIX !== line.charAt(0)
+                    );
+                    let areaIndex = -1;
+                    if (firstTextIndex > -1) {
+                        areaIndex = isAreaLine(messageLines[firstTextIndex])
+                            ? firstTextIndex
+                            : messageLines.findIndex(
+                                  (line, index) => index < endOfText && isAreaLine(line)
+                              );
+                    }
+
+                    messageLines.forEach((line, index) => {
+                        const endOfMessage = index >= endOfText;
+
                         if (0 === line.length) {
+                            //  past the end of the text too, as it always has
+                            //  been: the body, and the message UUID made from
+                            //  it, stay as they were
                             messageBodyData.message.push('');
                             return;
                         }
 
-                        if (line.startsWith('AREA:')) {
+                        if (index === tearLineIndex) {
+                            //  Tear Lines are tracked allowing for specialized display/etc.
+                            messageBodyData.tearLine = line;
+                        } else if (index === areaIndex) {
                             messageBodyData.area = line
                                 .substring(line.indexOf(':') + 1)
                                 .trim();
-                        } else if (line.startsWith('--- ')) {
-                            //  Tear Lines are tracked allowing for specialized display/etc.
+                        } else if (endOfMessage && line.startsWith('--- ')) {
+                            //  past the text: a tear line that is in no one's way
                             messageBodyData.tearLine = line;
-                        } else if (/^[ ]{1,2}\* Origin: /.test(line)) {
-                            //  To spec is " * Origin: ..."
+                        } else if (isOriginLine(line)) {
                             messageBodyData.originLine = line;
-                            endOfMessage = true; //  Anything past origin is not part of the message body
                         } else if (line.startsWith('SEEN-BY:')) {
-                            endOfMessage = true; //  Anything past the first SEEN-BY is not part of the message body
                             messageBodyData.seenBy.push(
                                 line.substring(line.indexOf(':') + 1).trim()
                             );
@@ -653,9 +721,6 @@ function Packet(options) {
                                     .substring(kludgeContent.indexOf(':') + 1)
                                     .trim();
                             } else {
-                                if ('PATH:' === kludgeContent.slice(0, 5)) {
-                                    endOfMessage = true;
-                                }
                                 addKludgeLine(kludgeContent);
                             }
                         } else if (!endOfMessage) {
@@ -842,6 +907,10 @@ function Packet(options) {
                 msg.meta.FtnProperty.ftn_origin = messageBodyData.originLine;
 
                 if (self.options.keepTearAndOrigin) {
+                    //  on a line of its own when there is no tear line before it
+                    if (msg.message && !/[\r\n]$/.test(msg.message)) {
+                        msg.message += '\r\n';
+                    }
                     msg.message += `${messageBodyData.originLine}\r\n`;
                 }
             }

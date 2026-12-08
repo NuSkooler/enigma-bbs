@@ -803,11 +803,38 @@ class QWKPacketReader extends EventEmitter {
                                         Tear: /^--- /,
                                     };
 
+                                    //
+                                    //  The text ends at the first origin line. Only the
+                                    //  tear line at the end of it is the tear line, by the
+                                    //  rule the reader and FTN import use (see
+                                    //  findTrailerLines() in message.js): a "--- " line
+                                    //  anywhere else, such as a "--- snip ---" divider, is
+                                    //  text, and the text after it is kept. A tear line
+                                    //  followed by a tagline stays in the text with it.
+                                    //
+                                    let endOfText = messageLines.findIndex(line =>
+                                        MessageTrailers.Origin.test(line)
+                                    );
+                                    if (-1 === endOfText) {
+                                        endOfText = messageLines.length;
+                                    }
+                                    const trailer = Message.findTrailerLines(
+                                        messageLines.slice(0, endOfText)
+                                    );
+                                    const tearLineIndex =
+                                        -1 === trailer.taglineIndex &&
+                                        trailer.tearLineIndex > -1 &&
+                                        MessageTrailers.Tear.test(
+                                            messageLines[trailer.tearLineIndex]
+                                        )
+                                            ? trailer.tearLineIndex
+                                            : -1;
+
                                     const qwkKludge = {};
                                     const ftnProperty = {};
                                     const ftnKludge = {};
 
-                                    messageLines.forEach(line => {
+                                    messageLines.forEach((line, index) => {
                                         if (0 === line.length) {
                                             return bodyLines.push('');
                                         }
@@ -867,7 +894,9 @@ class QWKPacketReader extends EventEmitter {
                                                     ftnProperty.ftn_origin = line;
                                                     bodyState = 'trailers';
                                                 } else if (
-                                                    MessageTrailers.Tear.test(line)
+                                                    index === tearLineIndex ||
+                                                    ('trailers' === bodyState &&
+                                                        MessageTrailers.Tear.test(line))
                                                 ) {
                                                     ftnProperty.ftn_tear_line = line;
                                                     bodyState = 'trailers';
@@ -968,6 +997,13 @@ class QWKPacketReader extends EventEmitter {
                                         }
 
                                         if (ftnProperty.ftn_origin) {
+                                            //  on a line of its own when there is no tear line before it
+                                            if (
+                                                message.message &&
+                                                !/[\r\n]$/.test(message.message)
+                                            ) {
+                                                message.message += '\r\n';
+                                            }
                                             message.message += `${ftnProperty.ftn_origin}\r\n`;
                                         }
                                     }

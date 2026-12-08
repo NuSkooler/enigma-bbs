@@ -62,9 +62,10 @@ const TearLineRe = /^---(?:[ \t].*)?$/;
 const BareTearLineRe = /^---[ \t]*$/;
 const OriginLineRe = /^ {1,2}\* Origin: /;
 
-//  blank, or only the DOS end of file (SUB, ^Z) some software leaves at the end
+//  blank, or only the DOS end of file (SUB, ^Z) some software leaves at the
+//  end, or the NUL that ends an FTN packet message
 function isBlankTrailerLine(line) {
-    return 0 === line.replace(/\x1a/g, '').trim().length; //  eslint-disable-line no-control-regex
+    return 0 === line.replace(/[\x00\x1a]/g, '').trim().length; //  eslint-disable-line no-control-regex
 }
 
 //
@@ -75,6 +76,56 @@ function isBlankTrailerLine(line) {
 //  tagline starting with a space, such as the one Synchronet adds to QWK mail.
 //  A "---" or "--- text" line anywhere else (a divider, a markdown rule) is
 //  part of the message.
+//
+//  |lines| is the message as an array of lines, without their line ends.
+//  Returns { tearLineIndex, taglineIndex, originIndex, trailerIndex }: the
+//  index of the tear line (-1 if none), of the tagline that follows a bare
+//  tear line (-1 if none), of the first origin line after the tear line, or
+//  at the end when there is no tear line (-1 if none), and where the trailer
+//  starts: the tear line, else that origin line, else -1.
+//
+function findTrailerLines(lines) {
+    const plain = line => stripAnsiControlCodes(line, { all: true });
+    const isTrailerLine = line =>
+        line.startsWith('\x01') || //  kludge
+        isBlankTrailerLine(plain(line)) ||
+        plain(line).startsWith('SEEN-BY:');
+
+    let i = lines.length - 1;
+    let originIndex = -1;
+    while (i >= 0) {
+        const line = lines[i];
+        if (OriginLineRe.test(plain(line))) {
+            originIndex = i;
+        } else if (!isTrailerLine(line)) {
+            break;
+        }
+        --i;
+    }
+
+    let tearLineIndex = -1;
+    let taglineIndex = -1;
+    if (i >= 0 && TearLineRe.test(lines[i])) {
+        tearLineIndex = i;
+    } else if (
+        i >= 1 &&
+        /^\s\S/.test(plain(lines[i])) &&
+        BareTearLineRe.test(lines[i - 1])
+    ) {
+        tearLineIndex = i - 1; //  bare tear line and a tagline
+        taglineIndex = i;
+    }
+
+    return {
+        tearLineIndex,
+        taglineIndex,
+        originIndex,
+        trailerIndex: tearLineIndex > -1 ? tearLineIndex : originIndex,
+    };
+}
+
+//
+//  findTrailerLines() for a message as one string.
 //
 //  Returns { tearLinePos, trailerPos }: where the tear line starts (-1 if
 //  none), and where the trailer starts: the tear line, else an origin line
@@ -92,36 +143,9 @@ function findTrailer(input) {
     }
     lines.push({ text: input.slice(start), index: start });
 
-    const plain = line => stripAnsiControlCodes(line, { all: true });
-    const isTrailerLine = line =>
-        line.startsWith('\x01') || //  kludge
-        isBlankTrailerLine(plain(line)) ||
-        plain(line).startsWith('SEEN-BY:');
-
-    let i = lines.length - 1;
-    let originPos = -1;
-    while (i >= 0) {
-        const line = lines[i].text;
-        if (OriginLineRe.test(plain(line))) {
-            originPos = lines[i].index;
-        } else if (!isTrailerLine(line)) {
-            break;
-        }
-        --i;
-    }
-
-    let tearLinePos = -1;
-    if (i >= 0 && TearLineRe.test(lines[i].text)) {
-        tearLinePos = lines[i].index;
-    } else if (
-        i >= 1 &&
-        /^\s\S/.test(plain(lines[i].text)) &&
-        BareTearLineRe.test(lines[i - 1].text)
-    ) {
-        tearLinePos = lines[i - 1].index; //  bare tear line and a tagline
-    }
-
-    return { tearLinePos, trailerPos: tearLinePos > -1 ? tearLinePos : originPos };
+    const { tearLineIndex, trailerIndex } = findTrailerLines(lines.map(l => l.text));
+    const pos = index => (index > -1 ? lines[index].index : -1);
+    return { tearLinePos: pos(tearLineIndex), trailerPos: pos(trailerIndex) };
 }
 
 module.exports = class Message {
@@ -1199,6 +1223,11 @@ module.exports = class Message {
     //  Where the tear line starts in |input|, or -1. See findTrailer().
     static getTearLinePosition(input) {
         return findTrailer(input).tearLinePos;
+    }
+
+    //  The trailer of a message given as an array of lines. See findTrailerLines().
+    static findTrailerLines(lines) {
+        return findTrailerLines(lines);
     }
 
     getQuoteLines(options, cb) {
