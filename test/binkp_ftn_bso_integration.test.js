@@ -707,6 +707,27 @@ describe('ftn_bso ↔ BinkP integration', function () {
                 if (err) return done(err);
                 assert.equal(received.length, 1, 'expected exactly one event');
                 assert.equal(received[0].address, destAddr, 'payload.address');
+                assert.equal(received[0].hold, false, 'payload.hold');
+                done();
+            });
+        });
+
+        it('says so with { hold: true } for a hold flavour flow file (#1106)', done => {
+            const prev = configModule._pushTestConfig(makeConfig());
+            const { getModule } = require('../core/scanner_tossers/ftn_bso.js');
+            const Address = require('../core/ftn_address.js');
+            const mod = new getModule();
+
+            const flowPath = path.join(tmpDir, 'outbound', 'emit_hold.HLO');
+            const refPath = path.join(tmpDir, 'outbound', 'emit_hold.pkt');
+            const destAddr = new Address({ zone: 1, net: 218, node: 751 });
+
+            mod.flowFileAppendRefs(flowPath, [refPath], '^', destAddr, err => {
+                configModule._popTestConfig(prev);
+                if (err) return done(err);
+                assert.equal(received.length, 1, 'expected exactly one event');
+                assert.equal(received[0].address, destAddr, 'payload.address');
+                assert.equal(received[0].hold, true, 'payload.hold');
                 done();
             });
         });

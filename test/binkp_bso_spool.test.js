@@ -742,6 +742,69 @@ describe('BsoSpool — getNodesWithPendingMail', () => {
         const nodes = await spool.getNodesWithPendingMail();
         assert.equal(nodes.length, 0);
     });
+
+    //  #1106: hold flavour means wait for the node to call us. binkd's
+    //  q_not_empty() skips a node whose highest flavour is hold.
+    describe('hold flavour (#1106)', () => {
+        const ob = name => path.join(outboundDir(tmpDir), name);
+        const pending = async () =>
+            (await spool.getNodesWithPendingMail()).map(a => a.toString());
+
+        async function heldPacket() {
+            const refFile = ob('held.pkt');
+            await fsp.writeFile(refFile, 'DATA');
+            await fsp.writeFile(ob('00680001.hlo'), `^${refFile}\n`);
+            return refFile;
+        }
+
+        it('does not return a node whose only pending mail is a .hlo', async () => {
+            const refFile = await heldPacket();
+            assert.deepEqual(await pending(), []);
+
+            //  Still shown to the operator, and still sent in a session
+            const [node] = await spool.inspectOutbound();
+            assert.equal(node.address.toString(), '1:104/1');
+            assert.deepEqual(
+                node.entries.map(e => [e.path, e.status]),
+                [[refFile, 'pending']]
+            );
+            const files = await listQueued(spool, TEST_ADDR);
+            assert.deepEqual(
+                files.map(f => f.path),
+                [refFile]
+            );
+        });
+
+        it('does not return a node whose only pending mail is a .hut', async () => {
+            await fsp.writeFile(ob('00680001.HUT'), 'PKT');
+            assert.deepEqual(await pending(), []);
+            const files = await listQueued(spool, TEST_ADDR);
+            assert.deepEqual(
+                files.map(f => f.path),
+                [ob('00680001.HUT')]
+            );
+        });
+
+        it('still returns a node with held mail and a pending .flo', async () => {
+            await heldPacket();
+            const other = ob('normal.pkt');
+            await fsp.writeFile(other, 'DATA');
+            await fsp.writeFile(ob('00680001.flo'), `^${other}\n`);
+            assert.deepEqual(await pending(), ['1:104/1']);
+        });
+
+        it('still returns a node with held mail and a crash .cut', async () => {
+            await heldPacket();
+            await fsp.writeFile(ob('00680001.cut'), 'PKT');
+            assert.deepEqual(await pending(), ['1:104/1']);
+        });
+
+        it('still returns a node with held mail and a poll request', async () => {
+            await heldPacket();
+            await fsp.writeFile(ob('00680001.clo'), '');
+            assert.deepEqual(await pending(), ['1:104/1']);
+        });
+    });
 });
 
 // ── dangling and rescued flow references ──────────────────────────────────────

@@ -1596,6 +1596,78 @@ describe('BinkP server', function () {
                 })
                 .catch(done);
         });
+
+        //  #1106: mail queued hold flavour is no reason to call the node, but
+        //  the dispatch still runs, so a node with other mail waiting (a .cut
+        //  left by an earlier call that failed) is called as before.
+        describe('hold flavour (#1106)', () => {
+            const target = '1:218/712';
+            //  net 218 = 0x00da, node 712 = 0x02c8
+            const outboundFile = ext => path.join(tmpDir, 'outbound', `00da02c8.${ext}`);
+            const heldPacket = () => path.join(tmpDir, 'outbound', 'held_1106.pkt');
+
+            afterEach(async () => {
+                for (const p of [
+                    outboundFile('hlo'),
+                    outboundFile('cut'),
+                    heldPacket(),
+                ]) {
+                    await fsp.rm(p, { force: true });
+                }
+            });
+
+            async function dialsAfterHoldEvent() {
+                const Address = require('../core/ftn_address.js');
+                let connections = 0;
+                const fakeServer = net.createServer(sock => {
+                    connections += 1;
+                    sock.destroy();
+                });
+                await new Promise(r => fakeServer.listen(0, '127.0.0.1', r));
+                const { stop } = await startModule({
+                    crashmailDebounceMs: 50,
+                    nodes: {
+                        [target]: {
+                            host: '127.0.0.1',
+                            port: fakeServer.address().port,
+                            pull: false,
+                        },
+                    },
+                });
+                try {
+                    Events.emit(Events.getSystemEvents().NewOutboundBSO, {
+                        address: Address.fromString(target),
+                        hold: true,
+                    });
+                    await new Promise(r => setTimeout(r, 400));
+                } finally {
+                    await stop();
+                    await new Promise(r => fakeServer.close(r));
+                }
+                return connections;
+            }
+
+            async function queueHeld() {
+                await fsp.mkdir(path.join(tmpDir, 'outbound'), { recursive: true });
+                await fsp.writeFile(heldPacket(), 'PKT');
+                await fsp.writeFile(outboundFile('hlo'), `^${heldPacket()}\n`);
+            }
+
+            it('does not dial a node whose only mail is held', async () => {
+                await queueHeld();
+                assert.equal(await dialsAfterHoldEvent(), 0, 'held mail is not dialled');
+            });
+
+            it('still dials a node that has crash mail waiting as well', async () => {
+                await queueHeld();
+                await fsp.writeFile(outboundFile('cut'), 'PKT');
+                assert.equal(
+                    await dialsAfterHoldEvent(),
+                    1,
+                    'the waiting .cut is dialled'
+                );
+            });
+        });
     });
 
     // ── configuration hot-reload ──────────────────────────────────────────────────

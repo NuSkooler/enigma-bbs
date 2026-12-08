@@ -22,6 +22,11 @@ const getHelpFor = require('./oputil_help.js').getHelpFor;
 module.exports = function () {
     process.exitCode = ExitCodes.SUCCESS;
 
+    //  A command holding a BSO .bsy lock (bso prune, fb hatch) releases it and
+    //  exits on ^C or SIGTERM rather than leaving it behind (#1082). Only
+    //  while a lock is held; otherwise the signals behave as they always have.
+    require('../bso_lock.js').exitOnSignalWhileHeld();
+
     if (true === argv.version) {
         return console.info(require('../version.js').getVersion());
     }

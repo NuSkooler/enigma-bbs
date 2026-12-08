@@ -322,8 +322,50 @@ let refreshTimerMs = 0;
 let exitHookInstalled = false;
 const noneHeldWaiters = new Set();
 
+//
+//  SIGINT and SIGTERM while a lock is held, for a short-lived tool that opts
+//  in (exitOnSignalWhileHeld(); oputil does). Node's default action for
+//  either ends the process without the 'exit' event, so releaseHeldSync()
+//  never ran and a ^C'd command left its .bsy behind (#1082). While this
+//  process holds a lock -- one being created included -- the handler removes
+//  every lock still ours and exits with the conventional 128 + signal number.
+//  It is installed only while a lock is held, so the default action applies
+//  the rest of the time. The BBS does not opt in: it has its own shutdown,
+//  which releases its locks on the way out.
+//
+const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 };
+let exitOnSignal = false;
+let signalHandlerInstalled = false;
+
+function onSignalWhileHeld(signal) {
+    releaseHeldSync();
+    process.exit(SIGNAL_EXIT_CODES[signal] || 1);
+}
+
+function updateSignalHandler() {
+    const want = exitOnSignal && (heldLocks.size > 0 || givenUpLocks.size > 0);
+    if (want === signalHandlerInstalled) {
+        return;
+    }
+    signalHandlerInstalled = want;
+    for (const signal of Object.keys(SIGNAL_EXIT_CODES)) {
+        if (want) {
+            process.on(signal, onSignalWhileHeld);
+        } else {
+            process.removeListener(signal, onSignalWhileHeld);
+        }
+    }
+}
+
+//  Opt in (or, with false, out) of the signal handling above.
+function exitOnSignalWhileHeld(enable = true) {
+    exitOnSignal = true === enable;
+    updateSignalHandler();
+}
+
 function heldChanged() {
     scheduleRefresh();
+    updateSignalHandler();
     if (0 === heldLocks.size) {
         for (const resolve of noneHeldWaiters) {
             resolve(true);
@@ -733,6 +775,9 @@ async function acquire(bsyPath, options = {}) {
         };
         entry.giveUpMs = refreshGiveUpMs(staleMaxAgeMs, entry.refreshMs);
         heldLocks.set(key, entry);
+        //  Before the file exists: a signal while it is being created must
+        //  still remove it (releaseHeldSync() knows a pending entry).
+        updateSignalHandler();
 
         let fh;
         try {
@@ -855,6 +900,9 @@ async function release(bsyPath) {
         if (heldLocks.get(key) === entry) {
             heldLocks.delete(key);
             heldChanged();
+        } else {
+            //  A given-up lock, dropped above
+            updateSignalHandler();
         }
     }
 }
@@ -1163,6 +1211,7 @@ module.exports = {
     release,
     heldCount,
     whenNoneHeld,
+    exitOnSignalWhileHeld,
     lockHostId,
     parseLockContent,
     _refreshHeldNow: refreshHeldNow,

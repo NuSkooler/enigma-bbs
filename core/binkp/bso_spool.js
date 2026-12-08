@@ -18,6 +18,7 @@ const {
     canonicalNetworkNameForAddress,
     withCompanionTicRefs,
     companionTicPath,
+    isHoldFlavourExt,
 } = require('../bso_util');
 const bsoLock = require('../bso_lock');
 const { withFlowFileLock, isBusyError } = require('../bso_lock');
@@ -51,7 +52,7 @@ const FLOW_FILE_RE = new RegExp(
 //  hold. FTS-5005.003 §3.2 has hold mean "wait for a poll from the remote
 //  system", so an empty .hlo or .hut is no reason to dial (see isPollFile()).
 function isPollExt(ext) {
-    return 'h' !== String(ext).toLowerCase()[0];
+    return !isHoldFlavourExt(ext);
 }
 
 // A point's outbound subdirectory, e.g. 00680024.pnt (FTS-5005.003 §2)
@@ -470,7 +471,16 @@ class BsoSpool {
         }
     }
 
-    // Returns Address objects for every node that has at least one unsent file.
+    //
+    //  Returns Address objects for every node we should call: at least one
+    //  unsent file, or a poll request, of a flavour other than hold. This is
+    //  the "whom to dial" answer, so a node whose only outbound is held
+    //  (.hlo, .hut) is left out, as binkd's q_not_empty() leaves out a node
+    //  whose highest flavour is hold. A node with held mail and any other
+    //  flavour is still returned, and its session sends the held mail too
+    //  (getOutboundFilesForNode() lists every flavour). inspectOutbound() is
+    //  the operator's view, and still shows held mail.
+    //
     async getNodesWithPendingMail() {
         const seen = new Set();
         const results = [];
@@ -480,11 +490,13 @@ class BsoSpool {
             const key = addr.toString();
             if (seen.has(key)) return;
 
+            //  Held: wait for the node to call us (#1106).
+            if (isHoldFlavourExt(ext)) return;
+
             //  A zero-length flow file is a poll request: call the node even
-            //  though nothing is queued (FTS-5005.003 §3.2, §3.4). Not for
-            //  hold, which means wait for the node to call us. Anything with
-            //  content goes on to the checks below, as before.
-            if (isPollExt(ext) && (await isPollFile(filePath))) {
+            //  though nothing is queued (FTS-5005.003 §3.2, §3.4). Anything
+            //  with content goes on to the checks below, as before.
+            if (await isPollFile(filePath)) {
                 seen.add(key);
                 results.push(addr);
                 return;
@@ -501,7 +513,7 @@ class BsoSpool {
                 )
                     return;
             } else {
-                //  Direct-attach: zero bytes is a poll (taken above) or hold
+                //  Direct-attach: zero bytes is a poll, taken above
                 const stat = await fsp.stat(filePath).catch(() => null);
                 if (!stat || stat.size === 0) return;
                 if (
