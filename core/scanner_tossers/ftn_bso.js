@@ -642,9 +642,22 @@ function FTNMessageScanTossModule() {
             message.meta.FtnProperty.ftn_dest_point = destAddress.point;
         }
 
-        //  tear line and origin can both go in EchoMail & NetMail
-        message.meta.FtnProperty.ftn_tear_line = ftnUtil.getTearLine();
-        message.meta.FtnProperty.ftn_origin = ftnUtil.getOrigin(localAddress);
+        if (options.relay) {
+            //
+            //  A relayed message is someone else's: its own tear line and
+            //  origin are already in the stored body (appendTearAndOrigin() put
+            //  them back on import) and stay its only trailer. Drop the
+            //  ftn_tear_line / ftn_origin properties the import also stored, or
+            //  the packet writer would append them a second time, and add none
+            //  of ours. Only this export's copy of the message is changed.
+            //
+            delete message.meta.FtnProperty.ftn_tear_line;
+            delete message.meta.FtnProperty.ftn_origin;
+        } else {
+            //  tear line and origin can both go in EchoMail & NetMail
+            message.meta.FtnProperty.ftn_tear_line = ftnUtil.getTearLine();
+            message.meta.FtnProperty.ftn_origin = ftnUtil.getOrigin(localAddress);
+        }
 
         let ftnAttribute = ftnMailPacket.Packet.Attribute.Local; //  message from our system
 
@@ -1145,7 +1158,12 @@ function FTNMessageScanTossModule() {
     //  which the exporter has always treated as nothing to do rather than a
     //  failure. |logInfo| ({ areaTag, network }) goes on its log lines.
     //
-    this.createEchoMailDestination = function (uplink, networkName, logInfo) {
+    this.createEchoMailDestination = function (
+        uplink,
+        networkName,
+        logInfo,
+        { relay = false } = {}
+    ) {
         const nodeConfig = self.getNodeConfigByAddress(uplink);
         if (!nodeConfig) {
             return undefined;
@@ -1157,6 +1175,7 @@ function FTNMessageScanTossModule() {
             destAddress: Address.fromString(uplink),
             networkName,
             fileCase: nodeConfig.fileCase || 'lower',
+            relay,
         };
 
         if (_.isString(exportOpts.network.localAddress)) {
@@ -5902,7 +5921,8 @@ function FTNMessageScanTossModule() {
                             {
                                 areaTag: relayDestinationName(group),
                                 network: group.network,
-                            }
+                            },
+                            { relay: true }
                         );
                         if (dest) {
                             destinationByGroup.set(group, dest);
