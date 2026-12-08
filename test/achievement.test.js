@@ -762,3 +762,180 @@ describe('Achievements.getAchievementsEarnedByUser()', function () {
         });
     });
 });
+
+// ─── achievements earned at login (#1311) ────────────────────────────────────
+//
+//  recordLogin() writes the login stats before applyLogin() gives the client
+//  the user's theme, so an achievement earned by logging in finds the client
+//  on the pre-theme placeholder from client.js, which has no helpers. That
+//  threw in createAchievementInterruptItems(); the try/catch around the
+//  callback in loadAchievementHitCount() then called the same callback again,
+//  and the achievement was neither recorded nor shown. And the "already
+//  earned" check bound the tier as a number against a VARCHAR column, so it
+//  never found one, and every login went down that path again.
+//
+
+//  the client as it is during recordLogin(): placeholder theme, no helpers
+function makeLoginClient(user, queued) {
+    return {
+        node: 1,
+        user,
+        currentTheme: { info: { name: 'N/A', description: 'None' } },
+        interruptQueue: { queueItem: item => queued.push(item) },
+    };
+}
+
+function makeLoginUser(userId) {
+    const user = makeUser(userId);
+    user.isAuthenticated = () => true;
+    user.isVisible = () => true;
+    user.isAvailable = () => true;
+    return user;
+}
+
+describe('Achievements earned at login, before the theme is applied (#1311)', function () {
+    const ClientConnections = require('../core/client_connections.js');
+    const Events = require('../core/events.js');
+
+    let rejections;
+    const onRejection = reason => rejections.push(reason);
+
+    before(done => applySchema(_testDb, done));
+    beforeEach(() => {
+        _testDb.exec('DELETE FROM user_achievement;');
+        rejections = [];
+        process.on('unhandledRejection', onRejection);
+    });
+    afterEach(() => {
+        process.removeListener('unhandledRejection', onRejection);
+        ClientConnections.clientConnections.length = 0;
+    });
+
+    //  an instance listening for stat events, with the listener handed back
+    function listeningAchievements() {
+        let listener;
+        const events = {
+            addMultipleEventListener: (_names, l) => {
+                listener = l;
+                return [];
+            },
+            removeMultipleEventListener: () => {},
+            emit: () => {},
+        };
+        const instance = new Achievements(events);
+        instance.config = {
+            get: () =>
+                Object.assign({}, TEST_CONFIG, {
+                    enabled: true,
+                    achievements: { user_login_count: makeAchievementData() },
+                }),
+        };
+        instance._buildAchievementIndex();
+        instance.monitorUserStatEvents();
+        return { instance, emit: e => listener(e, Events.getSystemEvents().UserStatSet) };
+    }
+
+    //  the listener's chain runs in async.eachSeries; let it settle
+    const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
+    const earned = userId =>
+        _testDb
+            .prepare(
+                'SELECT match FROM user_achievement WHERE user_id = ? ORDER BY CAST(match AS INTEGER);'
+            )
+            .all(userId)
+            .map(r => r.match);
+
+    it('records and shows a tier reached at login', async () => {
+        const user = makeLoginUser(30);
+        const queued = [];
+        ClientConnections.clientConnections.push(makeLoginClient(user, queued));
+        const { emit } = listeningAchievements();
+
+        emit({ user, statName: 'login_count', statValue: 10 });
+        await settle();
+
+        assert.deepEqual(rejections, []);
+        //  10 and, retroactively, 2
+        assert.deepEqual(earned(30), ['2', '10']);
+        assert.equal(queued.length, 2);
+    });
+
+    it('formats the timestamp with the board format when the theme has no helpers', done => {
+        const user = makeLoginUser(31);
+        const instance = makeAchievements();
+        const info = makeRecordInfo(user, {
+            client: makeLoginClient(user, []),
+        });
+        instance.createAchievementInterruptItems(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(info.dateTimeFormat, 'MM/DD/YYYY h:mm a');
+            assert.ok(items.local, 'a local interrupt item is built');
+            done();
+        });
+    });
+
+    it("still uses the theme's format once the theme is applied", done => {
+        const user = makeLoginUser(32);
+        const instance = makeAchievements();
+        const info = makeRecordInfo(user);
+        instance.createAchievementInterruptItems(info, err => {
+            assert.ifError(err);
+            assert.equal(info.dateTimeFormat, 'YYYY-MM-DD');
+            done();
+        });
+    });
+
+    it('finds a tier record() stored, so an earned tier is not processed again', async () => {
+        const user = makeLoginUser(33);
+        const queued = [];
+        ClientConnections.clientConnections.push(makeLoginClient(user, queued));
+        const { instance, emit } = listeningAchievements();
+
+        emit({ user, statName: 'login_count', statValue: 10 });
+        await settle();
+        assert.equal(queued.length, 2);
+
+        await new Promise((resolve, reject) =>
+            instance.loadAchievementHitCount(
+                user,
+                'user_login_count',
+                10,
+                (err, count) => (err ? reject(err) : resolve(assert.equal(count, 1)))
+            )
+        );
+
+        //  the next login (same tier): stopped at the earned check, nothing re-run
+        let created = 0;
+        const realCreate = instance.createAchievementInterruptItems;
+        instance.createAchievementInterruptItems = function (...args) {
+            created += 1;
+            return realCreate.apply(this, args);
+        };
+        emit({ user, statName: 'login_count', statValue: 11 });
+        await settle();
+
+        assert.equal(created, 0);
+        assert.equal(queued.length, 2);
+        assert.deepEqual(rejections, []);
+    });
+
+    for (const fn of ['loadAchievementHitCount', 'loadEarnedMatchFields']) {
+        it(`${fn}() does not call back twice when its callback throws`, () => {
+            const instance = makeAchievements();
+            const user = makeUser(34);
+            const args =
+                'loadAchievementHitCount' === fn ? [user, 'tag', 2] : [user, 'tag'];
+            let calls = 0;
+            assert.throws(
+                () =>
+                    instance[fn](...args, () => {
+                        calls += 1;
+                        throw new Error('thrown further down the chain');
+                    }),
+                /thrown further down the chain/
+            );
+            assert.equal(calls, 1);
+        });
+    }
+});
