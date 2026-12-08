@@ -197,6 +197,17 @@ describe('TIC names that become path components', () => {
             'a|b.zip',
             'what?.zip',
             'all*.zip',
+            //  DEL, C1 controls and invisible format characters, as for a
+            //  quarantine release name: U+009B is a CSI to an 8-bit
+            //  terminal, U+202E shows "EVIL<RLO>txt.exe" as "EVILexe.txt",
+            //  and a zero width space hides at the end of FOO.EXE
+            'a\u007fb.zip',
+            'a\u009b2Jb.zip',
+            'a\u0085b.zip',
+            'EVIL\u202etxt.exe',
+            'FOO.EXE\u200b',
+            'a\u2028b.zip',
+            'FOO.EXE\ufeff',
         ];
 
         for (const name of refused) {
@@ -204,6 +215,17 @@ describe('TIC names that become path components', () => {
                 assert.equal(TicFileInfo.isSafeFileName(name), false);
             });
         }
+
+        //  "." and ".." say what they are, not that they end with a dot
+        it('names "." and ".." for what they are', () => {
+            assert.equal(TicFileInfo.fileNameProblem('.'), 'it is not a file name');
+            assert.equal(TicFileInfo.fileNameProblem('..'), 'it contains ".."');
+            assert.equal(TicFileInfo.fileNameProblem('../x.'), 'it has a directory part');
+            assert.equal(
+                TicFileInfo.fileNameProblem('FOO.EXE.'),
+                'it ends with a dot or a space'
+            );
+        });
 
         //  Only an exact device stem is reserved.
         const accepted = [

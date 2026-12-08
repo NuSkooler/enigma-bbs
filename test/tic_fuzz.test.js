@@ -1190,6 +1190,15 @@ describe('TIC reader fuzzing', () => {
                 if (('lfile' === key || 'fullname' === key) && false === opts.longNames) {
                     return;
                 }
+                //  one long name only: Lfile wins over Fullname (#1112)
+                if (
+                    'fullname' === key &&
+                    info.rawLines.some(
+                        raw => 'lfile' === raw.key && '' !== valueOfLine(raw.line).trim()
+                    )
+                ) {
+                    return;
+                }
                 if ('sha256' === key && !opts.sha256) {
                     return;
                 }

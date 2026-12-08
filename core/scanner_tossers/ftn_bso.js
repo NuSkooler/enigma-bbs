@@ -6237,10 +6237,20 @@ FTNMessageScanTossModule.prototype.getTicClaimedNames = function (importDir, fil
             TicFileInfo.createFromFile(
                 paths.join(importDir, fileName),
                 (err, ticInfo) => {
-                    const announced = err ? null : ticInfo.getAsString('File');
-                    if (announced && TicFileInfo.isSafeFileName(announced)) {
-                        claimed.add(announced.toLowerCase());
-                    }
+                    //
+                    //  Every announced name, refused ones included: this only
+                    //  compares names against what is in |importDir|, and
+                    //  never builds a path. A TIC whose "File" is refused
+                    //  (#1112: "nul.pkt", "what?.pkt") is rejected with its
+                    //  file left where it is, and the packet and bundle
+                    //  stages must not consume that file meanwhile.
+                    //
+                    const announced = err ? [] : [].concat(ticInfo.get('File') || []);
+                    announced.forEach(name => {
+                        if (_.isString(name) && name) {
+                            claimed.add(name.toLowerCase());
+                        }
+                    });
                     return nextFile(null);
                 }
             );
@@ -6526,6 +6536,29 @@ FTNMessageScanTossModule.prototype.processTicFilesInDirectory = function (
                         //
                         const reject = err => {
                             self.forgetTicHold(ticFileInfo);
+
+                            //
+                            //  A "File" that is refused (a directory part, a
+                            //  name Windows would not store as given, repeated)
+                            //  never becomes a path, so its payload, if it
+                            //  came, is neither archived nor removed: it stays
+                            //  where the mailer put it. Say so, by the name the
+                            //  TIC gave it relative to the inbound, without
+                            //  looking it up -- on Windows even a stat of such
+                            //  a name can open a device or reach a UNC share.
+                            //
+                            //  one string, even for a repeated File
+                            const announced = ticFileInfo.getAsString('File', ', ');
+                            if (announced && !ticFileInfo.filePath) {
+                                Log.warn(
+                                    {
+                                        tic: ticFileInfo.path,
+                                        inbound: paths.dirname(ticFileInfo.path),
+                                        leftInInbound: announced,
+                                    },
+                                    'Rejected TIC names its file unsafely; if that file arrived, it is left in the inbound for the sysop to remove'
+                                );
+                            }
 
                             if (!FileScanner.isFileRejected(err)) {
                                 return archiveAndRemove([

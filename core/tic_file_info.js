@@ -5,7 +5,7 @@
 const Address = require('./ftn_address.js');
 const { Errors, ErrorCodes, ErrorReasons } = require('./enig_error.js');
 const EnigAssert = require('./enigma_assert.js');
-const { windowsFileNameProblem } = require('./file_util.js');
+const { untrustedFileNameProblem } = require('./file_util.js');
 
 //  deps
 const fs = require('graceful-fs');
@@ -180,7 +180,7 @@ module.exports = class TicFileInfo {
             return this.resolvedFilePath;
         }
 
-        const fileName = this.getAsString('File');
+        const fileName = this.nameField('File');
         if (!fileName || !this.path) {
             return undefined;
         }
@@ -220,10 +220,32 @@ module.exports = class TicFileInfo {
     //
     get longFileName() {
         return [
-            this.getAsString('Lfile'),
-            this.getAsString('Fullname'),
-            this.getAsString('File'),
+            this.nameField('Lfile'),
+            this.nameField('Fullname'),
+            this.nameField('File'),
         ].find(name => TicFileInfo.isSafeFileName(name));
+    }
+
+    //
+    //  The value of a name field -- File, Lfile, Fullname -- or undefined
+    //  when it is absent *or repeated*. getAsString() joins a repeated key's
+    //  values with nothing between them, so "Lfile CON" and "Lfile FIG.ZIP"
+    //  read as the harmless CONFIG.ZIP -- while the writer forwards the two
+    //  lines as they came, and a repeated "File" could name another payload
+    //  in the inbound for the reject path to archive and unlink. A name is
+    //  given once (FTS-5006); validate() rejects a TIC that repeats one, and
+    //  nothing builds a path from one.
+    //
+    nameField(field) {
+        if (Array.isArray(this.get(field))) {
+            return undefined;
+        }
+        return this.getAsString(field);
+    }
+
+    //  Name fields a peer may send; see nameField().
+    static get nameFields() {
+        return ['File', 'Lfile', 'Fullname'];
     }
 
     hasRequiredFields() {
@@ -239,38 +261,61 @@ module.exports = class TicFileInfo {
 
     //
     //  A "File", "Lfile" or "Fullname" value we are willing to look for or
-    //  store under: a bare name, no traversal, and one Windows would store as
-    //  given (see windowsFileNameProblem(): no ':' streams, no < > " | ? *, no
-    //  trailing dot or space, no device name such as CON or NUL.ZIP). The
-    //  same on every platform, so which TICs are accepted does not depend on
-    //  the host OS. htick refuses a "File" with '/', '\\' or ':' in it the
-    //  same way, whatever the platform.
+    //  store under: a bare name, no traversal, no control or invisible format
+    //  characters, and one Windows would store as given (no ':' streams, no
+    //  < > " | ? *, no trailing dot or space, no device name such as CON or
+    //  NUL.ZIP). The same on every platform, so which TICs are accepted does
+    //  not depend on the host OS. htick refuses a "File" with '/', '\\' or
+    //  ':' in it the same way, whatever the platform.
     //
     static isSafeFileName(fileName) {
-        return !(
-            !fileName ||
-            //
-            //  Control characters, and a NUL above all. A name like
-            //  "NODE\0LIST.Z21" is not a separator, is not "..", and is not
-            //  absolute, so every other check here passes it -- and then
-            //  fs.stat() throws ERR_INVALID_ARG_VALUE *synchronously* out of
-            //  resolveFilePath(), escaping the async waterfall so validate()
-            //  never calls back at all. That hangs the whole import pass until
-            //  the watchdog fires, skipping every remaining TIC: precisely the
-            //  failure #735 fixed for a missing "File", reachable again for the
-            //  cost of one byte from any peer.
-            //
-            // eslint-disable-next-line no-control-regex
-            /[\u0000-\u001f]/.test(fileName) ||
+        return null === TicFileInfo.fileNameProblem(fileName);
+    }
+
+    //
+    //  Why |fileName| is not a name isSafeFileName() accepts, or null. The
+    //  directory and traversal checks come first, so "File .." says so rather
+    //  than that it ends with a dot.
+    //
+    static fileNameProblem(fileName) {
+        if (!fileName || !_.isString(fileName)) {
+            return 'there is no name';
+        }
+
+        if (
             fileName.includes('/') ||
             fileName.includes('\\') ||
-            fileName.includes('..') ||
-            //  "." is not a file name at all: joined to a directory it
-            //  names the directory itself
-            '.' === fileName ||
-            paths.isAbsolute(fileName) ||
-            null !== windowsFileNameProblem(fileName)
-        );
+            paths.isAbsolute(fileName)
+        ) {
+            return 'it has a directory part';
+        }
+
+        if (fileName.includes('..')) {
+            return 'it contains ".."';
+        }
+
+        //  "." is not a file name at all: joined to a directory it names the
+        //  directory itself
+        if ('.' === fileName) {
+            return 'it is not a file name';
+        }
+
+        //
+        //  Control characters, and a NUL above all. A name like
+        //  "NODE\0LIST.Z21" is not a separator, is not "..", and is not
+        //  absolute, so every check above passes it -- and then fs.stat()
+        //  throws ERR_INVALID_ARG_VALUE *synchronously* out of
+        //  resolveFilePath(), escaping the async waterfall so validate() never
+        //  calls back at all. That hangs the whole import pass until the
+        //  watchdog fires, skipping every remaining TIC: precisely the failure
+        //  #735 fixed for a missing "File", reachable again for the cost of
+        //  one byte from any peer.
+        //
+        //  untrustedFileNameProblem() refuses those, along with DEL, C1 and
+        //  invisible format characters and the names Windows would not store
+        //  as given -- the rule quarantine release names follow too.
+        //
+        return untrustedFileNameProblem(fileName);
     }
 
     //
@@ -289,7 +334,7 @@ module.exports = class TicFileInfo {
     //  to call on its own.
     //
     resolveFilePath(cb) {
-        const fileName = this.getAsString('File');
+        const fileName = this.nameField('File');
 
         if (!TicFileInfo.isSafeFileName(fileName) || !this.path) {
             return cb(Errors.Invalid('Invalid or unsafe File field in TIC'));
@@ -363,18 +408,27 @@ module.exports = class TicFileInfo {
                     //  it in file base storage and are just as dangerous -- they
                     //  reach paths.join(areaStorageDir, ...) unchanged.
                     //
-                    //  A name refused only because Windows would not store it
-                    //  as given says why: on any other host it looks fine.
+                    //  The error says why: a name refused because Windows would
+                    //  not store it as given looks fine on any other host.
                     //
-                    const unsafeFieldError = field => {
-                        const why = windowsFileNameProblem(self.getAsString(field));
-                        return Errors.Invalid(
-                            `Invalid or unsafe ${field} field in TIC${why ? `: ${why}` : ''}`
-                        );
-                    };
+                    const unsafeFieldError = (field, why) =>
+                        Errors.Invalid(`Invalid or unsafe ${field} field in TIC: ${why}`);
 
-                    if (!TicFileInfo.isSafeFileName(self.getAsString('File'))) {
-                        return callback(unsafeFieldError('File'));
+                    //  each at most once; see nameField()
+                    const repeated = TicFileInfo.nameFields.find(field =>
+                        Array.isArray(self.get(field))
+                    );
+                    if (repeated) {
+                        return callback(
+                            unsafeFieldError(repeated, 'it appears more than once')
+                        );
+                    }
+
+                    const fileProblem = TicFileInfo.fileNameProblem(
+                        self.getAsString('File')
+                    );
+                    if (fileProblem) {
+                        return callback(unsafeFieldError('File', fileProblem));
                     }
 
                     //  ...these two are optional, so only checked when present
@@ -384,7 +438,14 @@ module.exports = class TicFileInfo {
                     });
 
                     if (unsafeLongName) {
-                        return callback(unsafeFieldError(unsafeLongName));
+                        return callback(
+                            unsafeFieldError(
+                                unsafeLongName,
+                                TicFileInfo.fileNameProblem(
+                                    self.getAsString(unsafeLongName)
+                                )
+                            )
+                        );
                     }
 
                     const area = self.getAsString('Area').toUpperCase();

@@ -21,6 +21,7 @@ exports.pathWithTerminatingSeparator = pathWithTerminatingSeparator;
 exports.endWriteStream = endWriteStream;
 exports.isWindowsDeviceName = isWindowsDeviceName;
 exports.windowsFileNameProblem = windowsFileNameProblem;
+exports.untrustedFileNameProblem = untrustedFileNameProblem;
 exports.isPlausibleFileTime = isPlausibleFileTime;
 exports.clampImplausibleFileTime = clampImplausibleFileTime;
 exports.safeRecvFileName = safeRecvFileName;
@@ -110,8 +111,8 @@ function isWindowsDeviceName(fileName) {
 
 //
 //  Why |fileName| would not be stored on Windows as the name it is, or null
-//  if it would. Used for names that come from outside (a TIC, a quarantine
-//  sidecar) and are refused rather than fixed up, on every platform, so what
+//  if it would. Part of untrustedFileNameProblem(), for names that come from
+//  outside and are refused rather than fixed up, on every platform, so what
 //  is accepted does not depend on the host OS:
 //
 //  - < > : " | ? * -- Windows refuses these; ':' names an NTFS stream, so
@@ -133,6 +134,36 @@ function windowsFileNameProblem(fileName) {
         return 'it is a name Windows reserves for a device';
     }
     return null;
+}
+
+//
+//  Why |fileName|, a name that came from outside (a TIC, a quarantine
+//  sidecar), cannot be used as it stands, or null if it can. Shared so the
+//  rules for those names cannot drift apart:
+//
+//  - control characters: C0, DEL and C1 (U+009B is a CSI on a terminal that
+//    takes 8-bit controls, so it can move a log viewer's cursor)
+//  - invisible format and separator characters: U+202E RIGHT-TO-LEFT
+//    OVERRIDE makes "EVIL<RLO>txt.exe" show as "EVILexe.txt"; a zero width
+//    space makes "FOO.EXE<ZWSP>" look like FOO.EXE
+//  - what windowsFileNameProblem() refuses
+//
+//  Directory parts, "." and ".." are the caller's to check, first: they
+//  say more about a name than anything here.
+//
+function untrustedFileNameProblem(fileName) {
+    const name = String(fileName || '');
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) {
+        return 'it has control characters';
+    }
+    //  required here, not at the top: string_util pulls in the terminal and
+    //  pipe code modules, and this module loads early
+    const { hasInvisibleFormatChars } = require('./string_util.js');
+    if (hasInvisibleFormatChars(name)) {
+        return 'it has invisible format or separator characters';
+    }
+    return windowsFileNameProblem(name);
 }
 
 //

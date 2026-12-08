@@ -14,7 +14,12 @@
 const { strict: assert } = require('assert');
 
 const configModule = require('../core/config.js');
-const { dosFileName, buildHatchTic, resolveEchoTarget } = require('../core/tic_hatch.js');
+const {
+    dosFileName,
+    buildHatchTic,
+    hatchLongFileName,
+    resolveEchoTarget,
+} = require('../core/tic_hatch.js');
 const TicFileInfo = require('../core/tic_file_info.js');
 
 describe('tic_hatch — the DOS 8.3 name', () => {
@@ -62,6 +67,80 @@ describe('tic_hatch — the DOS 8.3 name', () => {
     it('takes the basename, never a path', () => {
         assert.equal(dosFileName('/srv/staging/nodelist.246'), 'NODELIST.246');
     });
+
+    //
+    //  #1112: a receiver running ENiGMA refuses a TIC whose File is a device
+    //  name, and the file base copy is stored under this name too.
+    //
+    it('never yields a Windows device name (#1112)', () => {
+        assert.equal(dosFileName('con.zip'), 'CON_.ZIP');
+        assert.equal(dosFileName('NUL'), 'NUL_');
+        assert.equal(dosFileName('aux.txt'), 'AUX_.TXT');
+        assert.equal(dosFileName('Com1.arj'), 'COM1_.ARJ');
+        assert.equal(dosFileName('lpt9'), 'LPT9_');
+        //  ...a stem the cleaning reduces to one
+        assert.equal(dosFileName('c o n.zip'), 'CON_.ZIP');
+        assert.equal(dosFileName('prn!.txt'), 'PRN!.TXT');
+        //  ...and the superscript forms lose the digit to the cleaning
+        assert.equal(dosFileName('com\u00b9.zip'), 'COM.ZIP');
+    });
+
+    it('leaves names that only start like a device name alone (#1112)', () => {
+        assert.equal(dosFileName('config.zip'), 'CONFIG.ZIP');
+        assert.equal(dosFileName('con-list.zip'), 'CON-LIST.ZIP');
+        assert.equal(dosFileName('aux.tar.gz'), 'AUXTAR.GZ');
+        assert.equal(dosFileName('com10.zip'), 'COM10.ZIP');
+    });
+
+    it('always yields a name an ENiGMA receiver accepts (#1112)', () => {
+        for (const name of [
+            'con.zip',
+            'NUL',
+            'draft.',
+            'Release Notes v2?.txt',
+            'a:b.zip',
+            'what*.txt',
+            'FOO.EXE ',
+            '...',
+            'EVIL\u202etxt.exe',
+            'FOO.EXE\u200b',
+            'a\u009b2Jb.zip',
+        ]) {
+            const short = dosFileName(name);
+            assert.ok(TicFileInfo.isSafeFileName(short), `${name} -> ${short}`);
+        }
+    });
+});
+
+describe('tic_hatch — the long name (#1112)', () => {
+    it('announces a long name a receiver accepts', () => {
+        assert.deepEqual(hatchLongFileName('fsxnet-infopack.zip'), {
+            name: 'fsxnet-infopack.zip',
+        });
+        assert.deepEqual(hatchLongFileName('Release Notes v2.txt'), {
+            name: 'Release Notes v2.txt',
+        });
+    });
+
+    for (const name of [
+        'Release Notes v2?.txt',
+        'draft.',
+        'aux.tar.gz',
+        'con.zip',
+        'a:b.zip',
+        'EVIL\u202etxt.exe',
+        ' con.zip',
+        ' con .zip',
+        '\u00a0nul.zip',
+        '\u3000aux.txt',
+        ' readme.txt',
+    ]) {
+        it(`omits ${JSON.stringify(name)}, saying why`, () => {
+            const long = hatchLongFileName(name);
+            assert.equal(long.name, undefined);
+            assert.ok(long.omitted, 'a reason');
+        });
+    }
 });
 
 describe('tic_hatch — building the TIC', () => {
@@ -97,6 +176,29 @@ describe('tic_hatch — building the TIC', () => {
 
     it('uppercases the area tag', () => {
         assert.equal(valueOf(build(), 'Area'), 'FSX_NODELIST');
+    });
+
+    it('never emits an Lfile an ENiGMA receiver would refuse the TIC over (#1112)', () => {
+        for (const longFileName of [
+            'Release Notes v2?.txt',
+            'draft.',
+            'aux.tar.gz',
+            ' con.zip',
+            '\u00a0nul.zip',
+        ]) {
+            assert.equal(
+                valueOf(build({ fileName: 'RELEASEN.TXT', longFileName }), 'Lfile'),
+                undefined,
+                longFileName
+            );
+        }
+        assert.equal(
+            valueOf(
+                build({ fileName: 'RELEASEN.TXT', longFileName: 'Release Notes.txt' }),
+                'Lfile'
+            ),
+            'Release Notes.txt'
+        );
     });
 
     it('emits Lfile only when it says something File does not', () => {

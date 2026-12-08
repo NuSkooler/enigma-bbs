@@ -38,6 +38,7 @@ const os = require('os');
 const paths = require('path');
 
 const configModule = require('../core/config.js');
+const loggerModule = require('../core/logger.js');
 const TicFileInfo = require('../core/tic_file_info.js');
 const CRC32 = require('../core/crc.js').CRC32;
 
@@ -477,6 +478,59 @@ describe('TIC payload resolution and validation', () => {
                     assert.strictEqual(ticInfo.resolvedFilePath, undefined);
                 }
             }
+        }
+    });
+
+    //
+    //  #1112: a name field given twice. getAsString() joins the values with
+    //  nothing between them, so "Lfile CON" + "Lfile FIG.ZIP" read as the
+    //  harmless CONFIG.ZIP while the writer forwarded both lines as they came.
+    //
+    it('rejects a TIC that repeats File, Lfile or Fullname (#1112)', async () => {
+        for (const [field, values] of [
+            ['Lfile', ['CON', 'FIG.ZIP']],
+            ['Fullname', ['NUL', 'L.ZIP']],
+            ['Lfile', ['same.zip', 'same.zip']],
+            ['File', ['NODELIST', '.Z34']],
+        ]) {
+            const ticPath = writeTicPair(dir, { ticName: 'rep.tic' });
+            //  one more line naming the field again
+            const text = fs
+                .readFileSync(ticPath, 'utf8')
+                .split('\r\n')
+                .filter(l => l && !l.startsWith(`${field} `))
+                .concat(values.map(v => `${field} ${v}`));
+            fs.writeFileSync(ticPath, text.join('\r\n') + '\r\n');
+
+            const ticInfo = await readTic(ticPath);
+            const { err } = await validate(ticInfo);
+            assert.ok(err, `${field} ${values.join(' + ')} must be rejected`);
+            assert.match(err.message, new RegExp(`unsafe ${field} field`));
+            assert.match(err.message, /appears more than once/);
+            assert.strictEqual(TicFileInfo.isPayloadPendingError(err), false);
+
+            //  ...and no getter builds a name from the joined value
+            assert.notStrictEqual(ticInfo.longFileName, values.join(''));
+            if ('File' === field) {
+                assert.strictEqual(ticInfo.filePath, undefined);
+            }
+        }
+    });
+
+    it('reports "File ." and "File .." as not plain names (#1112)', async () => {
+        for (const [name, why] of [
+            ['.', /not a file name/],
+            ['..', /contains "\.\."/],
+        ]) {
+            const ticPath = writeTicPair(dir, {
+                ticName: 'dot.tic',
+                writePayload: false,
+                ticOverrides: { File: name },
+            });
+            const { err } = await validate(await readTic(ticPath));
+            assert.ok(err);
+            assert.match(err.message, why);
+            assert.doesNotMatch(err.message, /ends with a dot/);
         }
     });
 
@@ -962,6 +1016,68 @@ describe('TIC hold, retry and rejection', () => {
     });
 
     //
+    //  #1112: a refused "File" never becomes a path, so its payload is left
+    //  where the mailer put it -- and the log says so, by the announced name.
+    //
+    it('leaves the payload of a refused File in the inbound, and says so (#1112)', async () => {
+        writeTicPair(inboundDir, {
+            ticName: 'dot.tic',
+            fileName: 'FOO.EXE.',
+            content: 'announced with a trailing dot',
+        });
+
+        const warnings = [];
+        const original = loggerModule.log.warn;
+        loggerModule.log.warn = (fields, message) => warnings.push({ fields, message });
+        try {
+            await processOnce();
+        } finally {
+            loggerModule.log.warn = original;
+        }
+
+        assert.deepStrictEqual(ls(inboundDir), ['FOO.EXE.'], 'payload untouched');
+        assert.deepStrictEqual(
+            ls(rejectDir).filter(f => f.endsWith('dot.tic')).length,
+            1,
+            'the TIC is archived as a reject'
+        );
+        assert.ok(
+            !ls(rejectDir).some(f => f.includes('FOO.EXE')),
+            'the payload is not archived'
+        );
+
+        const left = warnings.find(w => w.fields && 'leftInInbound' in w.fields);
+        assert.ok(left, 'a warning names the file left behind');
+        assert.strictEqual(left.fields.leftInInbound, 'FOO.EXE.');
+        assert.match(left.message, /left in the inbound/);
+    });
+
+    //
+    //  #1112: "File NODELIST" + "File .Z34" read as NODELIST.Z34. Had the
+    //  getter built a path from that, the reject path would archive and
+    //  unlink another TIC's payload.
+    //
+    it('never touches a file a repeated File joins up to name (#1112)', async () => {
+        fs.writeFileSync(paths.join(inboundDir, 'NODELIST.Z34'), 'someone else');
+        const ticPath = writeTicPair(inboundDir, {
+            ticName: 'rep.tic',
+            writePayload: false,
+            ticOverrides: { File: 'NODELIST' },
+        });
+        fs.appendFileSync(ticPath, 'File .Z34\r\n');
+
+        await processOnce();
+
+        assert.deepStrictEqual(imported, []);
+        assert.deepStrictEqual(ls(inboundDir), ['NODELIST.Z34']);
+        assert.strictEqual(
+            fs.readFileSync(paths.join(inboundDir, 'NODELIST.Z34'), 'utf8'),
+            'someone else'
+        );
+        assert.ok(!ls(rejectDir).some(f => f.includes('NODELIST')));
+    });
+
+    //
     //  Regression for the TypeError: this used to throw out of an fs callback,
     //  leaving async.eachSeries hung so no later TIC in the pass was ever seen.
     //
@@ -1135,6 +1251,32 @@ describe('TIC payloads are not consumed by the packet or bundle stages', () => {
             fs.existsSync(paths.join(inboundDir, 'SAMPLE.PKT')),
             'the announced payload must survive the packet stage'
         );
+    });
+
+    //
+    //  #1112: a TIC whose "File" is refused is rejected with its file left in
+    //  the inbound. The packet and bundle stages run first, and must not
+    //  consume that file in the meantime -- as they did not before the name
+    //  was refused.
+    //
+    it('leaves the payload of a TIC whose File is refused alone (#1112)', async () => {
+        writeTicPair(inboundDir, {
+            ticName: 'devpkt.tic',
+            fileName: 'nul.pkt',
+            content: 'a packet-named payload',
+        });
+        writeTicPair(inboundDir, {
+            ticName: 'devbundle.tic',
+            fileName: 'con.su0',
+            content: 'a bundle-named payload',
+        });
+
+        await importOnce();
+
+        assert.deepStrictEqual(tossed, []);
+        assert.deepStrictEqual(extracted, []);
+        assert.ok(fs.existsSync(paths.join(inboundDir, 'nul.pkt')));
+        assert.ok(fs.existsSync(paths.join(inboundDir, 'con.su0')));
     });
 
     it('matches an announced payload case-insensitively when protecting it', async () => {
