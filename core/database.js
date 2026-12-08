@@ -24,6 +24,8 @@ exports.loadDatabaseForMod = loadDatabaseForMod;
 exports.openDatabase = openDatabase;
 exports.getISOTimestampString = getISOTimestampString;
 exports.coerceToText = coerceToText;
+exports.isConstraintError = isConstraintError;
+exports.isDuplicateKeyError = isDuplicateKeyError;
 exports.initializeDatabases = initializeDatabases;
 exports.scheduledEventOptimizeDatabases = scheduledEventOptimizeDatabases;
 exports.scheduledEventCheckpointDatabases = scheduledEventCheckpointDatabases;
@@ -47,6 +49,33 @@ exports.dbs = dbs;
 //
 function coerceToText(v) {
     return typeof v === 'number' ? String(v) : v;
+}
+
+//
+//  True for a constraint failure such as a duplicate key. better-sqlite3
+//  reports the extended code (SQLITE_CONSTRAINT_UNIQUE,
+//  SQLITE_CONSTRAINT_PRIMARYKEY, ...), not the plain SQLITE_CONSTRAINT, so
+//  compare the prefix rather than the code.
+//
+function isConstraintError(err) {
+    return !!err && _.isString(err.code) && err.code.startsWith('SQLITE_CONSTRAINT');
+}
+
+//
+//  True only for a duplicate key: the row is already stored. Other constraint
+//  failures (NOT NULL, CHECK, FOREIGN KEY) mean a row could not be stored at
+//  all, and must not be taken for a duplicate. The plain SQLITE_CONSTRAINT is
+//  what drivers without extended codes report for any of them, and is taken
+//  as a duplicate, as it always was.
+//
+const DuplicateKeyCodes = new Set([
+    'SQLITE_CONSTRAINT_UNIQUE',
+    'SQLITE_CONSTRAINT_PRIMARYKEY',
+    'SQLITE_CONSTRAINT',
+]);
+
+function isDuplicateKeyError(err) {
+    return !!err && DuplicateKeyCodes.has(err.code);
 }
 
 //

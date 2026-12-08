@@ -14,6 +14,7 @@ const Actor = require('../activitypub/actor');
 const { collectFollowerInboxes } = require('../activitypub/follow_util');
 const StatLog = require('../stat_log');
 const UserProps = require('../user_property');
+const { isDuplicateKeyError } = require('../database');
 
 // deps
 const async = require('async');
@@ -248,25 +249,27 @@ exports.getModule = class ActivityPubScannerTosser extends MessageScanTossModule
                     });
                 },
             ],
-            (err, activity) => {
-                // dupes aren't considered failure
-                if (err) {
-                    if (err.code === 'SQLITE_CONSTRAINT') {
-                        this.log.debug({ id: activity.id }, 'Ignoring duplicate');
-                    } else {
-                        this.log.error(
-                            { error: err.message, messageId: message.messageId },
-                            'Failed to export message to ActivityPub'
-                        );
-                    }
-                } else {
-                    this.log.info(
-                        { activityId: activity.id, noteId: activity.object.id },
-                        'Note Activity published successfully'
-                    );
-                }
-            }
+            (err, activity) => this._logExportResult(err, message, activity)
         );
+    }
+
+    //  dupes aren't considered failure
+    _logExportResult(err, message, activity) {
+        if (err) {
+            if (isDuplicateKeyError(err)) {
+                this.log.debug({ id: _.get(activity, 'id') }, 'Ignoring duplicate');
+            } else {
+                this.log.error(
+                    { error: err.message, messageId: message.messageId },
+                    'Failed to export message to ActivityPub'
+                );
+            }
+        } else {
+            this.log.info(
+                { activityId: activity.id, noteId: activity.object.id },
+                'Note Activity published successfully'
+            );
+        }
     }
 
     //

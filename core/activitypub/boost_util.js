@@ -36,6 +36,7 @@ const Log = require('../logger').log;
 const Message = require('../message');
 const { collectFollowerInboxes } = require('./follow_util');
 const { fetchSignOptions } = require('./util');
+const { isConstraintError } = require('../database');
 
 // deps
 const async = require('async');
@@ -47,12 +48,8 @@ const AnnounceObjectFetchTimeoutMs = 3000;
 
 exports.fetchAnnouncedNote = fetchAnnouncedNote;
 exports.fetchNoteFromOrigin = fetchNoteFromOrigin;
+//  lives in database.js now; still exported here for existing callers
 exports.isConstraintError = isConstraintError;
-
-//  better-sqlite3 reports the extended code (SQLITE_CONSTRAINT_UNIQUE, ...)
-function isConstraintError(err) {
-    return !!err && isString(err.code) && err.code.startsWith('SQLITE_CONSTRAINT');
-}
 exports.recordInboundBoost = recordInboundBoost;
 exports.recordInboundLike = recordInboundLike;
 exports.sendBoost = sendBoost;
