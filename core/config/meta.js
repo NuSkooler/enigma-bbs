@@ -594,6 +594,13 @@ module.exports = {
         min: 1,
         description: 'Start a new bundle once the current one passes this size.',
     },
+    'scannerTossers.ftn_bso.maxMessageLength': {
+        type: 'number',
+        min: 0,
+        integer: true,
+        description:
+            'Longest message body, in bytes, imported from a packet; longer ones are logged, skipped and the packet copied to the reject directory. 0 for no limit; values below 16384 are taken as a mistake and the default (1048576) is used.',
+    },
     'scannerTossers.ftn_bso.packetMsgEncoding': {
         type: 'string',
         description: 'Encoding for exported message text, e.g. "cp437" or "utf8".',
@@ -760,6 +767,13 @@ module.exports = {
     'contentServers.nntp.nntp.port': PORT,
     'contentServers.nntp.nntps.port': PORT,
     'contentServers.nntp.allowPosts': { type: 'boolean' },
+    'contentServers.nntp.maxArticleLength': {
+        type: 'number',
+        min: 0,
+        integer: true,
+        description:
+            'Longest article, in bytes with headers, a POST may send; longer ones get 441. 0 for no limit; values below 16384 are taken as a mistake and the default (1048576) is used.',
+    },
     //
     //  Documented at config_default.js:435 as confTag -> [ areaTag, ... ].
     //  Its default is {}, so it is also one of the untyped nodes below.

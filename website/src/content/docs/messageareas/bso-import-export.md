@@ -22,6 +22,7 @@ Let's look at some of the basic configuration:
 | `paths` | No | An optional configuration block that can set a additional paths or override defaults. See **Paths** below. |
 | `packetTargetByteSize`  | No | Overrides the system *target* packet (.pkt) size of 512000 bytes (512k) |
 | `bundleTargetByteSize`  | No | Overrides the system *target* ArcMail bundle size of 2048000 bytes (2M) |
+| `maxMessageLength`  | No | The longest message body, in bytes, imported from an inbound packet. A longer message is not imported: it is logged at `warn` level with the packet, area, from, to, subject and size, and the rest of the packet imports as usual. A copy of the packet is kept in the `reject` path (named `toolong-pkt--<time>-<packet>`) so it can be tossed again once the limit is raised; the messages already imported are skipped as duplicates, by MSGID or message UUID (except one with no MSGID in an area with `allowDupes`). Defaults to 1048576 (1 MiB), far above real mail. Set to `0` for no limit. A value below 16384 (16 KiB) is taken as a mistake (`64` meant as KB, say): a warning is logged and the default is used. |
 
 #### Nodes
 The `nodes` section defines how to export messages for one or more uplinks.

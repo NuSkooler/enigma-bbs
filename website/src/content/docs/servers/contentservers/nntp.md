@@ -17,6 +17,7 @@ The following keys are available within the `contentServers.nntp` configuration 
 | `nntps` | No | Configuration block for secure NNTP. See [Secure Configuration (NNTPS)](#secure-configuration-nntps) |
 | `publicMessageConferences` | Yes | A map of *conference tags* to *area tags* that are publicly exposed over NNTP. <u>Anonymous users will gain read-only access to these areas</u>. |
 | `allowPosts` | No | Allow posting from <u>authenticated users</u>. See [Write Access](#write-access). Default is `false`.
+| `maxArticleLength` | No | With `allowPosts`, the longest article, in bytes with its headers, a client may post. A longer article is read to its end but not posted, and the client gets a `441` answer. Default is 1048576 (1 MiB). Set to `0` for no limit. A value below 16384 (16 KiB) is taken as a mistake (`64` meant as KB, say): a warning is logged and the default is used. |
 
 ### Non-Secure Configuration
 Under `contentServers.nntp.nntp` the following configuration is allowed:
