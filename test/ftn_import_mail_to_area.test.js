@@ -317,6 +317,95 @@ describe('ftn_bso — importMailToArea', function () {
         assert.equal(messageCount(), 2);
     });
 
+    it('skips a message with no MSGID that is already stored, and imports the rest', async () => {
+        //  No MSGID, so only the message UUID (area, date, subject, body) says
+        //  it is the same message: better-sqlite3 reports that as
+        //  SQLITE_CONSTRAINT_UNIQUE, which used to fail the whole packet.
+        const first = echo('already here');
+        assert.ok(!(await importPacket(writePacket([first]))));
+
+        const fresh = echo('new one');
+        logged.length = 0;
+        const err = await importPacket(writePacket([first, fresh]));
+
+        assert.ok(!err, err && `the packet must not be rejected: ${err.message}`);
+        assert.ok(stored(fresh.subject), 'the message after the duplicate imports');
+        assert.equal(messageCount(), 2);
+        assert.ok(
+            logged.some(
+                l => 'info' === l.level && /Skipping duplicate message/.test(l.a[1])
+            ),
+            'the duplicate is counted as a duplicate'
+        );
+        assert.ok(
+            logged.some(
+                l =>
+                    'info' === l.level &&
+                    /imported with 1 new message\(s\), 1 duplicate\(s\) skipped/.test(
+                        l.a[1]
+                    )
+            ),
+            'and the packet reports it so'
+        );
+    });
+
+    it('rejects a packet whose message fails to store for another constraint', async () => {
+        //  NOT NULL and the like mean the message was not stored: a failure,
+        //  not a duplicate to skip
+        const rejectDir = paths.join(tmpDir, `reject${++seq}`);
+        const inbound = paths.join(tmpDir, `inbound${seq}`);
+        fs.mkdirSync(inbound);
+        mod.moduleConfig = Object.assign(makeConfig().scannerTossers.ftn_bso, {
+            paths: { reject: rejectDir },
+        });
+        fs.renameSync(writePacket([echo('not stored')]), paths.join(inbound, 'a.pkt'));
+
+        const origPersist = Message.prototype.persist;
+        Message.prototype.persist = function (cb) {
+            const err = new Error('NOT NULL constraint failed: message.subject');
+            err.code = 'SQLITE_CONSTRAINT_NOTNULL';
+            return cb(err);
+        };
+        try {
+            await new Promise(resolve =>
+                mod.importPacketFilesFromDirectory(inbound, '', null, resolve)
+            );
+        } finally {
+            Message.prototype.persist = origPersist;
+        }
+
+        assert.ok(
+            !logged.some(l => /Skipping duplicate message/.test(l.a[1])),
+            'not counted as a duplicate'
+        );
+        assert.ok(
+            logged.some(l => 'warn' === l.level && /reported 1 error/.test(l.a[1])),
+            'reported as a failure'
+        );
+        assert.deepEqual(
+            fs.readdirSync(rejectDir).map(f => f.replace(/--.*-a\.pkt$/, '')),
+            ['reject-pkt'],
+            'and the packet is rejected'
+        );
+    });
+
+    it('counts a message in the system stats only once it is stored', async () => {
+        const StatLog = require('../core/stat_log.js');
+        const origIncrement = StatLog.incrementNonPersistentSystemStat;
+        const counted = [];
+        StatLog.incrementNonPersistentSystemStat = name => counted.push(name);
+        try {
+            const msg = echo('counted once'); //  no MSGID: a dupe by UUID
+            assert.ok(!(await importPacket(writePacket([msg]))));
+            assert.ok(!(await importPacket(writePacket([msg]))));
+        } finally {
+            StatLog.incrementNonPersistentSystemStat = origIncrement;
+        }
+
+        assert.equal(messageCount(), 1);
+        assert.equal(counted.length, 2, counted.join(', ')); //  total + today, once
+    });
+
     it('resolves a REPLY kludge to the message it answers', async () => {
         const original = echo('question', '\x01MSGID: 21:1/100 0000dddd\r');
         const reply = echo(

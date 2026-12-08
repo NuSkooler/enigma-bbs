@@ -17,6 +17,7 @@ const Address = require('../ftn_address.js');
 const Log = require('../logger.js').log;
 const ArchiveUtil = require('../archive_util.js');
 const msgDb = require('../database.js').dbs.message;
+const { isDuplicateKeyError } = require('../database.js');
 const Message = require('../message.js');
 const TicFileInfo = require('../tic_file_info.js');
 const Errors = require('../enig_error.js').Errors;
@@ -2718,7 +2719,8 @@ function FTNMessageScanTossModule() {
 
                     //  save to disc
                     message.persist(err => {
-                        if (!message.isPrivate()) {
+                        //  counted only once stored: not for a duplicate
+                        if (!err && !message.isPrivate()) {
                             StatLog.incrementNonPersistentSystemStat(
                                 SysProps.MessageTotalCount,
                                 1
@@ -2891,10 +2893,8 @@ function FTNMessageScanTossModule() {
 
                     self.importMailToArea(importConfig, packetHeader, message, err => {
                         if (err) {
-                            if (
-                                'SQLITE_CONSTRAINT' === err.code ||
-                                'DUPE_MSGID' === err.code
-                            ) {
+                            //  the message UUID already stored, or the MSGID
+                            if (isDuplicateKeyError(err) || 'DUPE_MSGID' === err.code) {
                                 importStats.areaDuplicates[localAreaTag] =
                                     (importStats.areaDuplicates[localAreaTag] || 0) + 1;
 
