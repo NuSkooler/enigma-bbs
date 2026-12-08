@@ -79,6 +79,13 @@ function prep(input, options, cb) {
     options.rows = options.rows || options.termHeight || 'auto';
     options.startCol = options.startCol || 1;
     options.exportMode = options.exportMode || false;
+    //  Export always ends each canvas row with a line terminator: its wrap
+    //  then works on one row at a time. Without them a long run of input is
+    //  one line, which the export wrap rescans for every chunk it cuts
+    //  (#1269). The only caller (FTN export) already asks for them.
+    if (options.exportMode) {
+        options.forceLineTerm = true;
+    }
     options.fillLines = options.fillLines ?? true;
     options.indent = options.indent || 0;
 
