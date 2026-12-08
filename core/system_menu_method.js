@@ -11,6 +11,7 @@ const UserProps = require('./user_property.js');
 const { loginFactor2_OTP } = require('./user_2fa_otp.js');
 const UserTime = require('./user_time.js');
 const UserPreference = require('./user_preference.js');
+const Config = require('./config.js').get;
 
 //  deps
 const _ = require('lodash');
@@ -85,21 +86,93 @@ function enterOrKick(callingMenu, cb) {
     return callingMenu.nextMenu(cb);
 }
 
+//
+//  One login at a time on a client (#1276). A login submitted while another
+//  is still under way on the same client is ignored, as on SSH (see
+//  loginOnce in core/servers/login/ssh.js): with two at once, the one that
+//  answers last could fail after the other had completed, and reset the
+//  User it had logged in. The client is released as soon as its login
+//  answers, whatever the answer (a failure, a connection that ended), or if
+//  starting it throws, before the caller is sent on.
+//
+//  A login that never answers (something it calls throws later on, and the
+//  exception is only logged) must not keep the caller from logging in on
+//  that connection. The hold is therefore only for the menu that started
+//  the login, and for at most loginInFlightMaxMs(): a login from another
+//  menu (the caller has moved on), or one submitted after that, goes ahead.
+//  Until then the menu that started it is held as its own form is (see
+//  ViewController.handleActionWrapper()).
+//
+const loginsInFlight = new WeakMap(); //  client -> { menu, startedAt }
+
+//
+//  Longer than a login can take: the SSH login timeout
+//  (loginServers.ssh.loginTimeoutSeconds), at least LoginInFlightMinMs.
+//
+const LoginInFlightMinMs = 60 * 1000;
+const LoginInFlightDefaultMs = 120 * 1000; //  SSH's default login timeout
+
+function loginInFlightMaxMs() {
+    const seconds = _.get(Config(), 'loginServers.ssh.loginTimeoutSeconds');
+    const ms =
+        _.isFinite(seconds) && seconds > 0 ? seconds * 1000 : LoginInFlightDefaultMs;
+    return Math.max(ms, LoginInFlightMinMs);
+}
+
+//
+//  Starts a login on |callingMenu|'s client: returns the function that ends
+//  it, or null if another login holds the client.
+//
+function beginLogin(callingMenu) {
+    const client = callingMenu.client;
+    const now = Date.now();
+    const held = loginsInFlight.get(client);
+    if (held) {
+        const heldMs = now - held.startedAt;
+        if (held.menu === callingMenu && heldMs < loginInFlightMaxMs()) {
+            return null;
+        }
+        client.log.warn(
+            { heldMs, sameMenu: held.menu === callingMenu },
+            'An earlier login on this connection never answered; going ahead'
+        );
+    }
+
+    const login = { menu: callingMenu, startedAt: now };
+    loginsInFlight.set(client, login);
+    return () => {
+        //  not a later login's hold (see above)
+        if (loginsInFlight.get(client) === login) {
+            loginsInFlight.delete(client);
+        }
+    };
+}
+
 function login(callingMenu, formData, extraArgs, cb) {
     cb = cb || _.noop;
-    userLogin(
-        callingMenu.client,
-        formData.value.username,
-        formData.value.password,
-        err => {
+    const client = callingMenu.client;
+
+    const endLogin = beginLogin(callingMenu);
+    if (!endLogin) {
+        client.log.info('Login ignored: another login is under way on this connection');
+        return cb(null);
+    }
+
+    try {
+        userLogin(client, formData.value.username, formData.value.password, err => {
+            endLogin();
+
             if (err) {
                 return handleAuthFailures(callingMenu, err, cb);
             }
 
             //  success!
             return enterOrKick(callingMenu, cb);
-        }
-    );
+        });
+    } catch (e) {
+        endLogin();
+        throw e;
+    }
 }
 
 function login2FA_OTP(callingMenu, formData, extraArgs, cb) {

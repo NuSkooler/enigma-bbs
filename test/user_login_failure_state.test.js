@@ -186,6 +186,8 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
         }).loginFactor2_OTP;
         systemMenuLogin = loadWithStubs(smmPath, {
             './user_login.js': loginModule,
+            //  no daily time limit: a completed login goes on to nextMenu
+            './user_time.js': { admitSession: () => true },
         }).login;
         Client = require('../core/client.js').Client;
     });
@@ -299,6 +301,18 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
         );
     }
 
+    //  the login form submitted, as system_menu_method.login is called
+    function menuLogin(callingMenu, username = 'somebody') {
+        return new Promise(resolve =>
+            systemMenuLogin(
+                callingMenu,
+                { value: { username, password: 'secret' } },
+                {},
+                resolve
+            )
+        );
+    }
+
     //  the next password check fails, as for a wrong password
     function wrongPassword(user) {
         const authenticateFactor1 = user.authenticateFactor1;
@@ -389,14 +403,7 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
                 nextMenu: cb => calls.push('nextMenu') && cb(null),
             };
 
-            const err = await new Promise(resolve =>
-                systemMenuLogin(
-                    callingMenu,
-                    { value: { username: 'somebody', password: 'secret' } },
-                    {},
-                    resolve
-                )
-            );
+            const err = await menuLogin(callingMenu);
             assert.ifError(err);
             assert.deepEqual(calls, ['loginTooNode']);
             assert.equal(atTooNodeMenu.user, state.user, 'the same User');
@@ -664,6 +671,296 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             assert.equal(state.client.sessionFailedLoginAttempts, undefined);
             assert.equal(state.client.sessionFailedFactor2Attempts, undefined);
             assert.equal(state.client.preLoginState, undefined);
+        });
+    });
+
+    //
+    //  One menu login at a time on a client: a second submitted while one
+    //  is under way is ignored, and the client is released however the
+    //  login ends, so the caller can always log in again (#1276).
+    //
+    describe('menu login: one login at a time on a client (#1276)', () => {
+        //  the login menu; |calls| records where the caller is sent
+        function loginMenu(client) {
+            const calls = [];
+            return {
+                calls,
+                callingMenu: {
+                    client,
+                    menuConfig: { config: { tooNodeMenu: 'loginTooNode' } },
+                    gotoMenu: (name, cb) => calls.push(name) && cb(null),
+                    prevMenu: cb => calls.push('prevMenu') && cb(null),
+                    nextMenu: cb => calls.push('nextMenu') && cb(null),
+                },
+            };
+        }
+
+        //  the password check counted, and held until release() while
+        //  |checks.hold|
+        function countChecks(user, { hold = false } = {}) {
+            const authenticateFactor1 = user.authenticateFactor1;
+            const checks = { count: 0, release: null, hold };
+            user.authenticateFactor1 = (authInfo, cb) => {
+                ++checks.count;
+                if (!checks.hold) {
+                    return authenticateFactor1.call(user, authInfo, cb);
+                }
+                checks.release = () => authenticateFactor1.call(user, authInfo, cb);
+            };
+            return checks;
+        }
+
+        it('a second login while one is under way is ignored; the first completes', async () => {
+            const state = makeClient();
+            const { calls, callingMenu } = loginMenu(state.client);
+            const checks = countChecks(state.user, { hold: true });
+
+            const first = menuLogin(callingMenu);
+            assert.ifError(await menuLogin(callingMenu));
+            assert.equal(checks.count, 1, 'the second login did not start');
+            assert.deepEqual(calls, [], 'nor sent the caller anywhere');
+
+            checks.release();
+            assert.ifError(await first);
+            assert.deepEqual(calls, ['nextMenu']);
+            assert.equal(state.user.userId, 42);
+            assert.equal(state.user.isAuthenticated(), true);
+        });
+
+        //
+        //  The case reported: two logins at once, the one that started
+        //  first fails at setup after the other has completed. Without the
+        //  guard the completed login's User went back to nobody.
+        //
+        it('a login completed meanwhile is not reset by one that started first and fails', async () => {
+            const state = makeClient();
+            const { calls, callingMenu } = loginMenu(state.client);
+            const authenticateFactor1 = state.user.authenticateFactor1;
+            const checks = countChecks(state.user, { hold: true });
+
+            const first = menuLogin(callingMenu);
+            state.user.authenticateFactor1 = authenticateFactor1;
+            const second = await menuLogin(callingMenu);
+            assert.ifError(second);
+
+            persistErr = new Error('SQLITE_FULL');
+            checks.release();
+            assert.ifError(await first);
+            //  only the first ran: its failure sends the caller back, and
+            //  no login completed for it to undo
+            assert.deepEqual(calls, ['prevMenu']);
+            assertAsBefore(state);
+        });
+
+        it('a wrong password, then the right one: the second login goes through', async () => {
+            const state = makeClient();
+            const { calls, callingMenu } = loginMenu(state.client);
+
+            wrongPassword(state.user);
+            assert.ifError(await menuLogin(callingMenu));
+            assert.deepEqual(calls, ['prevMenu']);
+            assert.equal(state.client.sessionFailedLoginAttempts, 3);
+
+            assert.ifError(await menuLogin(callingMenu));
+            assert.deepEqual(calls, ['prevMenu', 'nextMenu']);
+            assert.equal(state.user.userId, 42);
+            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+        });
+
+        [
+            {
+                what: 'already logged in',
+                arrange: () => alreadyOnline(),
+                sentTo: 'loginTooNode',
+            },
+            {
+                what: 'its setup fails',
+                arrange: () => (persistErr = new Error('SQLITE_FULL')),
+                sentTo: 'prevMenu',
+            },
+            {
+                what: 'recording it fails',
+                arrange: () => (statErr = new Error('SQLITE_IOERR')),
+                sentTo: 'prevMenu',
+            },
+        ].forEach(({ what, arrange, sentTo }) => {
+            it(`a login that fails (${what}), then another: the second goes through`, async () => {
+                const state = makeClient();
+                const { calls, callingMenu } = loginMenu(state.client);
+
+                arrange();
+                assert.ifError(await menuLogin(callingMenu));
+                assert.deepEqual(calls, [sentTo]);
+
+                connections.length = 0;
+                persistErr = null;
+                statErr = null;
+                assert.ifError(await menuLogin(callingMenu));
+                assert.deepEqual(calls, [sentTo, 'nextMenu']);
+                assert.equal(state.user.isAuthenticated(), true);
+            });
+        });
+
+        it('the connection ends during a login: the client is not held', async () => {
+            const state = makeClient();
+            const { calls, callingMenu } = loginMenu(state.client);
+            const checks = countChecks(state.user, { hold: true });
+
+            const first = menuLogin(callingMenu);
+            state.client.clientEnded = true;
+            checks.release();
+            assert.ifError(await first);
+            assert.deepEqual(calls, [], 'nobody to send anywhere');
+
+            //  the same client object asked again (as a test can): it is
+            //  free, and the login runs
+            state.client.clientEnded = false;
+            checks.hold = false;
+            assert.ifError(await menuLogin(callingMenu));
+            assert.equal(checks.count, 2);
+            assert.deepEqual(calls, ['nextMenu']);
+        });
+
+        it('a login that throws as it starts: the client is not held', async () => {
+            const state = makeClient();
+            const { calls, callingMenu } = loginMenu(state.client);
+
+            //  no user name in the form: userLogin() throws at once
+            assert.throws(() =>
+                systemMenuLogin(callingMenu, { value: {} }, {}, () => {})
+            );
+
+            assert.ifError(await menuLogin(callingMenu));
+            assert.deepEqual(calls, ['nextMenu']);
+            assert.equal(state.user.userId, 42);
+        });
+
+        //
+        //  Something the login calls throws later on (here the already
+        //  logged in check; a mod's UserLogin listener could): the login
+        //  never answers, and the exception is only logged. The caller can
+        //  still log in from another menu at once, and from the same one
+        //  once the hold has run out.
+        //
+        describe('a login that never answers', () => {
+            //  the next login throws in the already logged in check, which
+            //  runs after the password check, outside the menu method
+            async function loginThatThrowsLater(callingMenu) {
+                const find = connections.find;
+                connections.find = () => {
+                    connections.find = find;
+                    throw new Error('thrown later');
+                };
+                const handlers = process.listeners('uncaughtException');
+                process.removeAllListeners('uncaughtException');
+                try {
+                    const thrown = await new Promise(resolve => {
+                        process.once('uncaughtException', resolve);
+                        systemMenuLogin(
+                            callingMenu,
+                            { value: { username: 'somebody', password: 'secret' } },
+                            {},
+                            () => resolve(new Error('answered'))
+                        );
+                    });
+                    assert.equal(thrown.message, 'thrown later');
+                } finally {
+                    connections.find = find;
+                    process.removeAllListeners('uncaughtException');
+                    handlers.forEach(h => process.on('uncaughtException', h));
+                }
+            }
+
+            //  a login that is ignored calls back at once, having done nothing
+            async function ignored(callingMenu, calls, checks) {
+                const before = checks.count;
+                assert.ifError(await menuLogin(callingMenu));
+                assert.equal(checks.count, before, 'not started');
+                assert.deepEqual(calls, []);
+            }
+
+            it('from another menu: the login goes ahead', async () => {
+                const state = makeClient();
+                const first = loginMenu(state.client);
+                await loginThatThrowsLater(first.callingMenu);
+
+                const next = loginMenu(state.client);
+                assert.ifError(await menuLogin(next.callingMenu));
+                assert.deepEqual(next.calls, ['nextMenu']);
+                assert.equal(state.user.isAuthenticated(), true);
+            });
+
+            it('from the same menu: ignored until the hold runs out, then it goes ahead', async () => {
+                const state = makeClient();
+                const { calls, callingMenu } = loginMenu(state.client);
+                await loginThatThrowsLater(callingMenu);
+                const checks = countChecks(state.user);
+
+                const now = Date.now;
+                try {
+                    const startedAt = now();
+                    //  just under the hold (the SSH login timeout, 120 s
+                    //  by default), then just over it
+                    Date.now = () => startedAt + 119 * 1000;
+                    await ignored(callingMenu, calls, checks);
+
+                    Date.now = () => startedAt + 121 * 1000;
+                    assert.ifError(await menuLogin(callingMenu));
+                } finally {
+                    Date.now = now;
+                }
+                assert.equal(checks.count, 1);
+                assert.deepEqual(calls, ['nextMenu']);
+                assert.equal(state.user.isAuthenticated(), true);
+            });
+
+            it('an earlier login answering late does not end the hold of the one that went ahead', async () => {
+                const state = makeClient();
+                const releases = [];
+                const authenticateFactor1 = state.user.authenticateFactor1;
+                state.user.authenticateFactor1 = (authInfo, cb) =>
+                    releases.push(() =>
+                        authenticateFactor1.call(state.user, authInfo, cb)
+                    );
+
+                const one = loginMenu(state.client);
+                const two = loginMenu(state.client);
+                const first = menuLogin(one.callingMenu);
+                const second = menuLogin(two.callingMenu); //  goes ahead
+                assert.equal(releases.length, 2);
+
+                //  the first answers (refused: already logged in)
+                alreadyOnline();
+                releases[0]();
+                assert.ifError(await first);
+                assert.deepEqual(one.calls, ['loginTooNode']);
+                connections.length = 0;
+
+                //  the second still holds its menu
+                const checks = countChecks(state.user);
+                await ignored(two.callingMenu, two.calls, checks);
+
+                releases[1]();
+                assert.ifError(await second);
+                assert.deepEqual(two.calls, ['nextMenu']);
+            });
+        });
+
+        it('logins on different clients are not held up by each other', async () => {
+            const one = makeClient();
+            const two = makeClient();
+            two.identity.userId = 43;
+            const oneMenu = loginMenu(one.client);
+            const twoMenu = loginMenu(two.client);
+            const checks = countChecks(one.user, { hold: true });
+
+            const first = menuLogin(oneMenu.callingMenu);
+            assert.ifError(await menuLogin(twoMenu.callingMenu));
+            assert.deepEqual(twoMenu.calls, ['nextMenu']);
+
+            checks.release();
+            assert.ifError(await first);
+            assert.deepEqual(oneMenu.calls, ['nextMenu']);
         });
     });
 
