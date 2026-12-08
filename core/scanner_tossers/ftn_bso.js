@@ -45,6 +45,7 @@ const {
     canonicalNetworkNameForAddress,
     withCompanionTicRefs,
     companionTicPath,
+    isHoldFlavourExt,
 } = require('../bso_util.js');
 const { withFlowFileLock, isBusyError } = require('../bso_lock.js');
 const { flowRefLineProblem } = require('../bso_flow_paths.js');
@@ -506,10 +507,13 @@ function FTNMessageScanTossModule() {
                     //  ship. Emit so the native BinkP module can dial |destAddress|
                     //  immediately (crashmail) instead of waiting for the next
                     //  pull cycle. External mailers (binkd) are unaffected — they
-                    //  poll the spool directly.
+                    //  poll the spool directly. |hold| says the flow file is
+                    //  hold flavour (.hlo): queued for the node to collect, so
+                    //  the listener does not dial for it (#1106).
                     if (destAddress) {
                         Events.emit(Events.getSystemEvents().NewOutboundBSO, {
                             address: destAddress,
+                            hold: isHoldFlavourExt(paths.extname(filePath).slice(1)),
                         });
                     }
                     return cb(null);
