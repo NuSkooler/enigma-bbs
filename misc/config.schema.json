@@ -1397,6 +1397,19 @@
                             "minimum": 0,
                             "default": 1048576
                         },
+                        "maxLineLength": {
+                            "description": "Longest line, in bytes, accepted from a client; a longer line closes the connection.",
+                            "type": "integer",
+                            "minimum": 1024,
+                            "default": 16384
+                        },
+                        "idleTimeoutSeconds": {
+                            "description": "Seconds after which a connection that has sent nothing and taken nothing is closed; 0 never closes it. 180 to 2147483.",
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 2147483,
+                            "default": 600
+                        },
                         "nntp": {
                             "type": "object",
                             "properties": {

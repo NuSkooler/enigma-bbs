@@ -602,6 +602,22 @@ module.exports = () => {
                 //
                 maxArticleLength: 1024 * 1024, //  1 MiB
 
+                //
+                //  The longest line, in bytes, accepted from a client; a longer
+                //  line closes the connection. A value below 1024 is raised
+                //  to 1024.
+                //
+                maxLineLength: 16384,
+
+                //
+                //  Seconds after which a connection that has sent nothing and
+                //  taken nothing is closed, as is one that has taken nothing of
+                //  a waiting reply for that long. 0 never closes it. 180 (3
+                //  minutes) to 2147483; a value outside that is raised or
+                //  lowered to it.
+                //
+                idleTimeoutSeconds: 600,
+
                 nntp: {
                     enabled: false,
                     port: 8119,
