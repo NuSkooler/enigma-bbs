@@ -358,3 +358,32 @@ describe('ansiPrep', () => {
         });
     });
 });
+
+describe('ansiPrep: export mode ends every row (#1269)', () => {
+    const ESC = String.fromCharCode(0x1b);
+    const run = (input, options) => {
+        let result;
+        ansiPrep(input, options, (err, out) => (result = { err, out }));
+        assert.ok(result, 'called back');
+        assert.ifError(result.err);
+        return result.out;
+    };
+    const EXPORT = { cols: 80, rows: 'auto', exportMode: true };
+
+    it('gives the same text with or without forceLineTerm', () => {
+        const input = `${ESC}[1;33m${'word '.repeat(60)}${ESC}[0m\r\nnext line`;
+        assert.equal(
+            run(input, { ...EXPORT }),
+            run(input, { ...EXPORT, forceLineTerm: true })
+        );
+    });
+
+    it('a long run with no line ends exports quickly', function () {
+        this.timeout(10000);
+        const input = ESC.repeat(400 * 1024);
+        const start = Date.now();
+        run(input, { ...EXPORT, stripControls: false });
+        //  took several seconds before, from the export wrap rescanning one long line
+        assert.ok(Date.now() - start < 2000, `took ${Date.now() - start} ms`);
+    });
+});
