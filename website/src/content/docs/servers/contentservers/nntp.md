@@ -18,6 +18,8 @@ The following keys are available within the `contentServers.nntp` configuration 
 | `publicMessageConferences` | Yes | A map of *conference tags* to *area tags* that are publicly exposed over NNTP. <u>Anonymous users will gain read-only access to these areas</u>. |
 | `allowPosts` | No | Allow posting from <u>authenticated users</u>. See [Write Access](#write-access). Default is `false`.
 | `maxArticleLength` | No | With `allowPosts`, the longest article, in bytes with its headers, a client may post. A longer article is read to its end but not posted, and the client gets a `441` answer. Default is 1048576 (1 MiB). Set to `0` for no limit. A value below 16384 (16 KiB) is taken as a mistake (`64` meant as KB, say): a warning is logged and the default is used. |
+| `idleTimeoutSeconds` | No | Seconds after which a connection that has sent nothing and taken nothing is closed, as is one that has taken nothing of a waiting reply for that long, whatever it sends. A client must keep taking data: progress is counted each time the connection accepts more to send, which can be megabytes at once, so a command with no output for that long can be closed too, and a client may still be reading the end of a reply when its connection is closed. Default is `600` (10 minutes); `180` to `2147483`, a value outside that is raised or lowered to it; `0` never closes an idle connection. |
+| `maxLineLength` | No | Longest line accepted from a client, in bytes; a longer line closes the connection. Default is `16384` (16 KiB); a value below `1024` is raised to `1024`. |
 
 ### Non-Secure Configuration
 Under `contentServers.nntp.nntp` the following configuration is allowed:
