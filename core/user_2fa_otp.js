@@ -172,8 +172,24 @@ function prepareOTP(otpType, options, cb) {
 //
 function loginFactor2_OTP(client, token, cb) {
     const user = client.user;
-    if (user.authFactor < User.AuthFactors.Factor1) {
-        return cb(Errors.AccessDenied('OTP requires prior authentication factor 1'));
+
+    //
+    //  Only for a login waiting for its second factor: not before the first,
+    //  and not once the login has completed (a code submitted again, or two
+    //  at once: see allowLogin() below). Refused, not counted as a failure.
+    //
+    //  Bound to the account the code was given for, so a User that another
+    //  login switched meanwhile is never completed by this code.
+    //
+    const forUserId = user.userId;
+    const awaitingFactor2 = () =>
+        forUserId === user.userId &&
+        User.AuthFactors.Factor1 === user.authFactor &&
+        true !== user.authenticated;
+    const notAwaiting = () =>
+        Errors.AccessDenied('OTP requires a login waiting for its second factor');
+    if (!awaitingFactor2()) {
+        return cb(notAwaiting());
     }
 
     //  counted on the second factor's own count (see transformFactor2Error())
@@ -207,6 +223,11 @@ function loginFactor2_OTP(client, token, cb) {
         user.clearFailedLogins(err => {
             if (err) {
                 client.log.warn({ error: err.message }, 'Failed to unlock account');
+            }
+            //  another code completed the login meanwhile (or it failed,
+            //  and the User was reset): this one is not a second login
+            if (!awaitingFactor2()) {
+                return cb(notAwaiting());
             }
             user.authFactor = User.AuthFactors.Factor2;
             user.authenticated = true;

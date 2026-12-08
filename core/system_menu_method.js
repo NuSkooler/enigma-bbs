@@ -87,19 +87,21 @@ function enterOrKick(callingMenu, cb) {
 }
 
 //
-//  One login at a time on a client (#1276). A login submitted while another
-//  is still under way on the same client is ignored, as on SSH (see
-//  loginOnce in core/servers/login/ssh.js): with two at once, the one that
-//  answers last could fail after the other had completed, and reset the
-//  User it had logged in. The client is released as soon as its login
-//  answers, whatever the answer (a failure, a connection that ended), or if
-//  starting it throws, before the caller is sent on.
+//  One login step (the password, or a 2FA login's second factor) at a time
+//  on a client (#1276). A step submitted while another is still under way
+//  on the same client is ignored, as on SSH (see loginOnce in
+//  core/servers/login/ssh.js): with two at once, the one that answers last
+//  could fail after the other had completed, and reset the User it had
+//  logged in, or both could complete and the login be recorded twice. Nor
+//  is either taken once the login has completed. The client is released as
+//  soon as its step answers, whatever the answer (a failure, a connection
+//  that ended), or if starting it throws, before the caller is sent on.
 //
-//  A login that never answers (something it calls throws later on, and the
+//  A step that never answers (something it calls throws later on, and the
 //  exception is only logged) must not keep the caller from logging in on
 //  that connection. The hold is therefore only for the menu that started
-//  the login, and for at most loginInFlightMaxMs(): a login from another
-//  menu (the caller has moved on), or one submitted after that, goes ahead.
+//  the step, and for at most loginInFlightMaxMs(): a step from another menu
+//  (the caller has moved on), or one submitted after that, goes ahead.
 //  Until then the menu that started it is held as its own form is (see
 //  ViewController.handleActionWrapper()).
 //
@@ -148,9 +150,26 @@ function beginLogin(callingMenu) {
     };
 }
 
-function login(callingMenu, formData, extraArgs, cb) {
-    cb = cb || _.noop;
+//
+//  The clients whose login completed through loginStep(). Only those: a
+//  User can be left authenticated by a login that did not complete (one
+//  that threw after the password checked out), and that must not keep the
+//  caller from logging in.
+//
+const loginsCompleted = new WeakSet();
+
+//
+//  Runs a login step, |step(done)|, on |callingMenu|'s client unless the
+//  login has completed or another step holds the client, and sends the
+//  caller on from its answer.
+//
+function loginStep(callingMenu, cb, step) {
     const client = callingMenu.client;
+
+    if (loginsCompleted.has(client) && client.user.isAuthenticated()) {
+        client.log.info('Login ignored: this connection is already logged in');
+        return cb(null);
+    }
 
     const endLogin = beginLogin(callingMenu);
     if (!endLogin) {
@@ -159,11 +178,16 @@ function login(callingMenu, formData, extraArgs, cb) {
     }
 
     try {
-        userLogin(client, formData.value.username, formData.value.password, err => {
+        step(err => {
             endLogin();
 
             if (err) {
                 return handleAuthFailures(callingMenu, err, cb);
+            }
+
+            //  the password of a 2FA login is not yet a completed login
+            if (client.user.isAuthenticated()) {
+                loginsCompleted.add(client);
             }
 
             //  success!
@@ -175,16 +199,23 @@ function login(callingMenu, formData, extraArgs, cb) {
     }
 }
 
+function login(callingMenu, formData, extraArgs, cb) {
+    cb = cb || _.noop;
+    return loginStep(callingMenu, cb, done =>
+        userLogin(
+            callingMenu.client,
+            formData.value.username,
+            formData.value.password,
+            done
+        )
+    );
+}
+
 function login2FA_OTP(callingMenu, formData, extraArgs, cb) {
     cb = cb || _.noop;
-    loginFactor2_OTP(callingMenu.client, formData.value.token, err => {
-        if (err) {
-            return handleAuthFailures(callingMenu, err, cb);
-        }
-
-        //  success!
-        return enterOrKick(callingMenu, cb);
-    });
+    return loginStep(callingMenu, cb, done =>
+        loginFactor2_OTP(callingMenu.client, formData.value.token, done)
+    );
 }
 
 function logoff(callingMenu, formData, extraArgs, cb) {
