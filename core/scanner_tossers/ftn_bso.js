@@ -28,6 +28,7 @@ const FileScanner = require('../file_scanner.js');
 const getFileAreaByTag = require('../file_base_area.js').getFileAreaByTag;
 const getDescFromFileName = require('../file_base_area.js').getDescFromFileName;
 const { safeCopyFile } = require('../file_util.js');
+const { sizeLimitFromConfig, SizeLimitMinimum } = require('../config_util.js');
 const getAreaStorageDirectoryByTag =
     require('../file_base_area.js').getAreaStorageDirectoryByTag;
 const isValidStorageTag = require('../file_base_area.js').isValidStorageTag;
@@ -123,6 +124,12 @@ exports.moduleInfo = {
 exports.getModule = FTNMessageScanTossModule;
 
 const SCHEDULE_REGEXP = /(?:^|or )?(@watch:|@immediate)([^\0]+)?$/;
+
+//  scannerTossers.ftn_bso.maxMessageLength when it is not set
+const DEFAULT_MAX_MESSAGE_LENGTH = 1024 * 1024;
+
+//  a value from a packet, kept to a sensible length for a log record
+const truncateForLog = v => (_.isString(v) ? _.truncate(v, { length: 100 }) : v);
 
 function FTNMessageScanTossModule() {
     MessageScanTossModule.call(this);
@@ -2776,6 +2783,21 @@ function FTNMessageScanTossModule() {
     };
 
     //
+    //  The longest message body, in bytes, an inbound packet message may have;
+    //  a longer one is passed over and logged. 0 turns the limit off. See
+    //  maxMessageLength in config_default.js, and sizeLimitFromConfig() for
+    //  how the value is read.
+    //
+    this.getMaxMessageLength = function () {
+        return sizeLimitFromConfig(_.get(self.moduleConfig, 'maxMessageLength'), {
+            name: 'scannerTossers.ftn_bso.maxMessageLength',
+            defaultValue: DEFAULT_MAX_MESSAGE_LENGTH,
+            minimum: SizeLimitMinimum,
+            log: Log,
+        });
+    };
+
+    //
     //  Ref. implementations on import:
     //  *   https://github.com/larsks/crashmail/blob/26e5374710c7868dab3d834be14bf4041041aae5/crashmail/pkt.c
     //      https://github.com/larsks/crashmail/blob/26e5374710c7868dab3d834be14bf4041041aae5/crashmail/handle.c
@@ -2787,7 +2809,10 @@ function FTNMessageScanTossModule() {
         //  ahead of the failure would already be in the database -- including,
         //  when the header layout is garbage, the garbage itself.
         //
-        const packetOpts = { keepTearAndOrigin: false }; //  needed so we can calc message UUID without these; we'll add later
+        const packetOpts = {
+            keepTearAndOrigin: false, //  needed so we can calc message UUID without these; we'll add later
+            maxMessageLength: self.getMaxMessageLength(),
+        };
         const entries = [];
 
         new ftnMailPacket.Packet(packetOpts).read(
@@ -2819,6 +2844,7 @@ function FTNMessageScanTossModule() {
             areaDuplicates: {}, //  areaTag->count
             areaFail: {}, //  areaTag->count
             skipCount: 0, //  messages skipped (unknown area, non-private sans area tag)
+            tooLongCount: 0, //  messages passed over for their length (maxMessageLength)
         };
 
         async.eachSeries(
@@ -2842,6 +2868,35 @@ function FTNMessageScanTossModule() {
                         }
                         return next(error);
                     }
+                    return next(null);
+                } else if ('skippedMessage' === entryType) {
+                    //
+                    //  Passed over by the parser, body unread: for now that
+                    //  only happens to a body longer than maxMessageLength.
+                    //  The rest of the packet imports as usual.
+                    //
+                    const skipped = entryData;
+                    importStats.tooLongCount += 1;
+                    Log.warn(
+                        {
+                            packetPath,
+                            origin: packetHeader
+                                ? new Address(packetHeader.origAddress).toString()
+                                : undefined,
+                            areaTag: truncateForLog(skipped.area),
+                            msgId: truncateForLog(skipped.msgId),
+                            from: skipped.fromUserName,
+                            to: skipped.toUserName,
+                            subject: skipped.subject,
+                            bodyLength: skipped.bodyLength,
+                            maxMessageLength: skipped.maxMessageLength,
+                        },
+                        `Message "${skipped.subject}" in packet ${paths.basename(
+                            packetPath
+                        )} is longer than maxMessageLength (${skipped.bodyLength} > ${
+                            skipped.maxMessageLength
+                        } bytes); not imported`
+                    );
                     return next(null);
                 } else if ('message' === entryType) {
                     const message = entryData;
@@ -2925,6 +2980,8 @@ function FTNMessageScanTossModule() {
 
                         return next(err);
                     });
+                } else {
+                    return next(null); //  nothing to import
                 }
             },
             err => {
@@ -2964,11 +3021,16 @@ function FTNMessageScanTossModule() {
                                 : '') +
                             (importStats.skipCount > 0
                                 ? `, ${importStats.skipCount} message(s) skipped (unknown area)`
+                                : '') +
+                            (importStats.tooLongCount > 0
+                                ? `, ${importStats.tooLongCount} message(s) skipped (too long)`
                                 : '')
                     );
                 }
 
-                cb(err);
+                //  |importStats| lets the caller keep a packet whose messages
+                //  were not all imported (see importPacketFilesFromDirectory)
+                cb(err, importStats);
             }
         );
     };
@@ -2976,7 +3038,14 @@ function FTNMessageScanTossModule() {
     this.maybeArchiveImportFile = function (origPath, type, status, cb) {
         //
         //  type    : pkt|tic|bundle
-        //  status  : good|reject
+        //  status  : good|reject|toolong
+        //
+        //  "toolong" is a pkt that imported, but with one or more messages
+        //  left out for being longer than maxMessageLength; the copy is there
+        //  to toss again once the limit is raised.
+        //
+        //  cb(null, archivePath) when a copy was made, cb(null, undefined, err)
+        //  when making it failed: never fatal.
         //
         //  Status of "good" is only applied to pkt files & placed
         //  in |retain| if set. This is generally used for debugging only.
@@ -3025,7 +3094,7 @@ function FTNMessageScanTossModule() {
                 );
             }
 
-            return cb(null); //  never fatal
+            return err ? cb(null, undefined, err) : cb(null, archivePath); //  never fatal
         });
     };
 
@@ -3048,7 +3117,11 @@ function FTNMessageScanTossModule() {
         let networkName;
         const unknown = new Set();
 
-        new ftnMailPacket.Packet({ keepTearAndOrigin: false }).read(
+        new ftnMailPacket.Packet({
+            keepTearAndOrigin: false,
+            //  a message the import would pass over creates no area
+            maxMessageLength: self.getMaxMessageLength(),
+        }).read(
             packetPath,
             (entryType, entryData, next) => {
                 if ('header' === entryType) {
@@ -3234,13 +3307,18 @@ function FTNMessageScanTossModule() {
                 },
                 function importPacketFiles(packetFiles, callback) {
                     let rejects = [];
+                    //  packetFile -> count of messages left out for their length
+                    const tooLong = new Map();
                     async.eachSeries(
                         packetFiles,
                         (packetFile, nextFile) => {
                             self.importMessagesFromPacketFile(
                                 paths.join(importDir, packetFile),
                                 '',
-                                err => {
+                                (err, importStats) => {
+                                    if (!err && _.get(importStats, 'tooLongCount') > 0) {
+                                        tooLong.set(packetFile, importStats.tooLongCount);
+                                    }
                                     if (err) {
                                         Log.debug(
                                             {
@@ -3260,26 +3338,64 @@ function FTNMessageScanTossModule() {
                         },
                         err => {
                             //  :TODO: Handle err! we should try to keep going though...
-                            callback(err, packetFiles, rejects);
+                            callback(err, packetFiles, rejects, tooLong);
                         }
                     );
                 },
-                function handleProcessedFiles(packetFiles, rejects, callback) {
+                function handleProcessedFiles(packetFiles, rejects, tooLong, callback) {
+                    //
+                    //  A packet that imported with messages left out for their
+                    //  length is kept in the reject directory as well, so the
+                    //  sysop can raise maxMessageLength and toss it again. The
+                    //  messages imported this time are skipped as duplicates,
+                    //  by MSGID or message UUID -- except one with no MSGID in
+                    //  an area with allowDupes, which imports again.
+                    //
+                    const keepTooLongCopy = (packetFile, fullPath, next) => {
+                        if (rejects.includes(packetFile) || !tooLong.has(packetFile)) {
+                            return next();
+                        }
+
+                        self.maybeArchiveImportFile(
+                            fullPath,
+                            'pkt',
+                            'toolong',
+                            (err, archivePath, copyErr) => {
+                                const count = tooLong.get(packetFile);
+                                if (archivePath) {
+                                    Log.warn(
+                                        { packetPath: fullPath, archivePath, count },
+                                        `Packet ${packetFile} had ${count} message(s) too long to import; kept a copy at ${archivePath}`
+                                    );
+                                } else {
+                                    const reason = copyErr ? copyErr.message : 'unknown';
+                                    Log.warn(
+                                        { packetPath: fullPath, count, error: reason },
+                                        `Packet ${packetFile} had ${count} message(s) too long to import; could not keep a copy: ${reason}`
+                                    );
+                                }
+                                return next();
+                            }
+                        );
+                    };
+
                     async.each(
                         packetFiles,
                         (packetFile, nextFile) => {
                             //  possibly archive, then remove original
                             const fullPath = paths.join(importDir, packetFile);
-                            self.maybeArchiveImportFile(
-                                fullPath,
-                                'pkt',
-                                rejects.includes(packetFile) ? 'reject' : 'good',
-                                () => {
-                                    fs.unlink(fullPath, () => {
-                                        return nextFile(null);
-                                    });
-                                }
-                            );
+                            keepTooLongCopy(packetFile, fullPath, () => {
+                                self.maybeArchiveImportFile(
+                                    fullPath,
+                                    'pkt',
+                                    rejects.includes(packetFile) ? 'reject' : 'good',
+                                    () => {
+                                        fs.unlink(fullPath, () => {
+                                            return nextFile(null);
+                                        });
+                                    }
+                                );
+                            });
                         },
                         err => {
                             callback(err);

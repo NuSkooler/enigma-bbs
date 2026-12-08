@@ -1391,6 +1391,12 @@
                                 }
                             }
                         },
+                        "maxArticleLength": {
+                            "description": "Longest article, in bytes with headers, a POST may send; longer ones get 441. 0 for no limit; values below 16384 are taken as a mistake and the default (1048576) is used.",
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 1048576
+                        },
                         "nntp": {
                             "type": "object",
                             "properties": {
@@ -1971,6 +1977,12 @@
                         "flowLockTimeoutMs": {
                             "type": "number",
                             "default": 5000
+                        },
+                        "maxMessageLength": {
+                            "description": "Longest message body, in bytes, imported from a packet; longer ones are logged, skipped and the packet copied to the reject directory. 0 for no limit; values below 16384 are taken as a mistake and the default (1048576) is used.",
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 1048576
                         },
                         "packetTargetByteSize": {
                             "description": "Start a new packet once the current one passes this size.",

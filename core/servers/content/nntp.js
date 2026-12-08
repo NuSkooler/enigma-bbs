@@ -5,6 +5,7 @@
 const Log = require('../../logger.js').log;
 const { ServerModule } = require('../../server_module.js');
 const Config = require('../../config.js').get;
+const { sizeLimitFromConfig, SizeLimitMinimum } = require('../../config_util.js');
 const {
     openDatabase,
     getModDatabasePath,
@@ -1266,6 +1267,146 @@ class NNTPServer extends NNTPServerBase {
 
 exports.NNTPServer = NNTPServer; //  exported for test; see content_server_body_prep.test.js
 
+//
+//  The longest article, in bytes and headers included, a POST may send. 0
+//  turns the limit off. See maxArticleLength in config_default.js, and
+//  sizeLimitFromConfig() for how the value is read.
+//
+const DEFAULT_MAX_ARTICLE_LENGTH = 1024 * 1024;
+
+function getMaxArticleLength() {
+    return sizeLimitFromConfig(_.get(Config(), 'contentServers.nntp.maxArticleLength'), {
+        name: 'contentServers.nntp.maxArticleLength',
+        defaultValue: DEFAULT_MAX_ARTICLE_LENGTH,
+        minimum: SizeLimitMinimum,
+        log: Log,
+    });
+}
+
+//  Command is not exported by nntp-server; this is the shape its pipeline
+//  runs. Maybe submit a MR to allow posting in a nicer way...
+function PostedArticleCommand(runner, articleLines, session) {
+    this.state = 0; // CMD_WAIT
+    this.cmd_line = 'POST';
+    this.resolved_value = null;
+    this.rejected_value = null;
+    this.runner = runner;
+    this.articleLines = articleLines;
+    this.session = session;
+}
+
+//
+//  As nntp-server's own Command.run(): pending before anything else. tick()
+//  runs a command still waiting at the front of the queue each time a line
+//  arrives, so one left waiting while the import is under way would import
+//  the article again for every command pipelined after it.
+//
+PostedArticleCommand.prototype.run = function () {
+    this.state = 1; // CMD_PENDING
+    return this.runner();
+};
+
+// :TODO: nntp-server doesn't currently allow posting in a nice way, so this is kludged in. Fork+MR something cleaner at some point
+class ProxySession extends NNTPServerBase.Session {
+    constructor(server, stream) {
+        super(server, stream);
+        this.resetPostArticle();
+    }
+
+    resetPostArticle() {
+        this.articleLinesBuffer = [];
+        this.articleLength = 0;
+        this.articleTooLong = false;
+    }
+
+    parse(data) {
+        if (this.receivingPostArticle) {
+            return this.receivePostArticleData(data);
+        }
+
+        super.parse(data);
+    }
+
+    receivePostArticleData(data) {
+        const lines = data.split(/\r?\n/);
+        const endOfPost = lines.some(line => line === '.');
+
+        if (!this.articleTooLong) {
+            //  as sent: every line ends in CRLF; the "." that ends the article
+            //  is not counted
+            this.articleLength += lines
+                .filter(line => line !== '.')
+                .reduce((sum, line) => sum + Buffer.byteLength(line) + 2, 0);
+
+            const maxArticleLength = getMaxArticleLength();
+            if (maxArticleLength > 0 && this.articleLength > maxArticleLength) {
+                //  Keep reading to the "." line so the next command is read as
+                //  one, but keep none of it.
+                this.articleTooLong = true;
+                this.articleLinesBuffer = [];
+
+                Log.warn(
+                    {
+                        username: _.get(this, 'authUser.username'),
+                        articleLength: this.articleLength,
+                        maxArticleLength,
+                    },
+                    `NNTP post is longer than maxArticleLength (${maxArticleLength} bytes); not posted`
+                );
+            } else {
+                this.articleLinesBuffer.push(...lines);
+            }
+        }
+
+        if (endOfPost) {
+            this.receivingPostArticle = false;
+
+            const runner = this.articleTooLong
+                ? this._rejectTooLongArticle
+                : this._processarticleLinesBuffer;
+
+            this.pipeline.push(
+                new PostedArticleCommand(runner, this.articleLinesBuffer, this)
+            );
+            this.resetPostArticle();
+            this.tick();
+        }
+    }
+
+    _rejectTooLongArticle() {
+        this.resolved_value = Responses.ArticlePostFailed;
+        this.state = 2; // CMD_RESOLVED
+        return Promise.resolve();
+    }
+
+    _processarticleLinesBuffer() {
+        return new Promise(resolve => {
+            NNTPServer._importMessage(this.session, this.articleLines, err => {
+                if (err) {
+                    this.rejected_value = err; // will be serialized and 403 sent back currently; not really ideal as we want ArticlePostFailed
+                    //  :TODO: tick() needs updated in session.js such that we can write back a proper code
+                    this.state = 3; // CMD_REJECTED
+
+                    Log.error({ error: err.message }, `NNTP post failed: ${err.message}`);
+                } else {
+                    this.resolved_value = Responses.ArticlePostedOk;
+                    this.state = 2; // CMD_RESOLVED
+                }
+
+                return resolve();
+            });
+        });
+    }
+
+    static create(server, stream) {
+        return new ProxySession(server, stream);
+    }
+}
+
+//  exported for test
+exports.ProxySession = ProxySession;
+exports.PostCommand = PostCommand;
+
 exports.getModule = class NNTPServerModule extends ServerModule {
     constructor() {
         super();
@@ -1329,79 +1470,6 @@ exports.getModule = class NNTPServerModule extends ServerModule {
         }
 
         const config = Config();
-
-        // :TODO: nntp-server doesn't currently allow posting in a nice way, so this is kludged in. Fork+MR something cleaner at some point
-        class ProxySession extends NNTPServerBase.Session {
-            constructor(server, stream) {
-                super(server, stream);
-                this.articleLinesBuffer = [];
-            }
-
-            parse(data) {
-                if (this.receivingPostArticle) {
-                    return this.receivePostArticleData(data);
-                }
-
-                super.parse(data);
-            }
-
-            receivePostArticleData(data) {
-                const lines = data.split(/\r?\n/);
-                this.articleLinesBuffer.push(...lines);
-
-                const endOfPost = lines.some(line => line === '.');
-                if (endOfPost) {
-                    this.receivingPostArticle = false;
-
-                    // Command is not exported currently; maybe submit a MR to allow posting in a nicer way...
-                    function Command(runner, articleLines, session) {
-                        this.state = 0; // CMD_WAIT
-                        this.cmd_line = 'POST';
-                        this.resolved_value = null;
-                        this.rejected_value = null;
-                        this.run = runner;
-                        this.articleLines = articleLines;
-                        this.session = session;
-                    }
-
-                    this.pipeline.push(
-                        new Command(
-                            this._processarticleLinesBuffer,
-                            this.articleLinesBuffer,
-                            this
-                        )
-                    );
-                    this.articleLinesBuffer = [];
-                    this.tick();
-                }
-            }
-
-            _processarticleLinesBuffer() {
-                return new Promise(resolve => {
-                    NNTPServer._importMessage(this.session, this.articleLines, err => {
-                        if (err) {
-                            this.rejected_value = err; // will be serialized and 403 sent back currently; not really ideal as we want ArticlePostFailed
-                            //  :TODO: tick() needs updated in session.js such that we can write back a proper code
-                            this.state = 3; // CMD_REJECTED
-
-                            Log.error(
-                                { error: err.message },
-                                `NNTP post failed: ${err.message}`
-                            );
-                        } else {
-                            this.resolved_value = Responses.ArticlePostedOk;
-                            this.state = 2; // CMD_RESOLVED
-                        }
-
-                        return resolve();
-                    });
-                });
-            }
-
-            static create(server, stream) {
-                return new ProxySession(server, stream);
-            }
-        }
 
         const commonOptions = {
             //  :TODO: How to hook into debugging?!

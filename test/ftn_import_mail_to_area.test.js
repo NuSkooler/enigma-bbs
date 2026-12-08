@@ -406,6 +406,67 @@ describe('ftn_bso — importMailToArea', function () {
         assert.equal(counted.length, 2, counted.join(', ')); //  total + today, once
     });
 
+    it('tosses a kept toolong copy again once the limit is raised (#1293)', async () => {
+        const rejectDir = paths.join(tmpDir, `reject${++seq}`);
+        const inbound = paths.join(tmpDir, `inbound${seq}`);
+        fs.mkdirSync(rejectDir);
+        fs.mkdirSync(inbound);
+        mod.moduleConfig = Object.assign(makeConfig().scannerTossers.ftn_bso, {
+            paths: { reject: rejectDir },
+            maxMessageLength: 16384,
+        });
+
+        const long = echo('long', '\x01MSGID: 21:1/100 0000dd01\r');
+        long.body += `${'x'.repeat(20000)}\r`;
+        const others = [
+            echo('with msgid', '\x01MSGID: 21:1/100 0000dd02\r'),
+            echo('without msgid'), //  a duplicate by its message UUID alone
+            netmail('netmail with msgid', { kludges: '\x01MSGID: 21:1/100 0000dd03\r' }),
+            netmail('netmail without msgid'),
+        ];
+        fs.renameSync(
+            writePacket([others[0], others[1], long, others[2], others[3]]),
+            paths.join(inbound, 'abcd0001.pkt')
+        );
+
+        const toss = () =>
+            new Promise(resolve =>
+                mod.importPacketFilesFromDirectory(inbound, '', null, resolve)
+            );
+
+        //  first toss: everything but the long message, and a copy kept
+        let err = await toss();
+        assert.ok(!err, err && err.message);
+        assert.equal(messageCount(), 4);
+        assert.equal(stored(long.subject), undefined);
+        assert.deepEqual(fs.readdirSync(inbound), []);
+        const kept = fs.readdirSync(rejectDir);
+        assert.equal(kept.length, 1, kept.join(', '));
+        assert.match(kept[0], /^toolong-pkt--/);
+
+        //  the sysop raises the limit and puts the copy back in the inbound
+        mod.moduleConfig.maxMessageLength = 1024 * 1024;
+        fs.renameSync(paths.join(rejectDir, kept[0]), paths.join(inbound, kept[0]));
+        logged.length = 0;
+
+        err = await toss();
+        assert.ok(!err, err && err.message);
+        assert.equal(messageCount(), 5, 'only the long message is new');
+        assert.ok(stored(long.subject));
+        assert.ok(
+            logged.some(
+                l =>
+                    'info' === l.level &&
+                    /imported with 1 new message\(s\), 4 duplicate\(s\) skipped/.test(
+                        l.a[1]
+                    )
+            ),
+            'the rest are counted as duplicates'
+        );
+        assert.deepEqual(fs.readdirSync(rejectDir), [], 'nothing rejected or kept');
+        assert.deepEqual(fs.readdirSync(inbound), []);
+    });
+
     it('resolves a REPLY kludge to the message it answers', async () => {
         const original = echo('question', '\x01MSGID: 21:1/100 0000dddd\r');
         const reply = echo(

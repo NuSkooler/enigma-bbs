@@ -226,10 +226,36 @@ const MessageHeaderParser = new Parser()
         type: 'uint8',
         readUntil: b => 0x00 === b,
     })
-    .array('message', {
-        type: 'uint8',
-        readUntil: b => 0x00 === b,
-    });
+    //  The body is not parsed here: it is unbounded, and parsePacketMessages()
+    //  finds its terminating NUL and checks its length before taking it in.
+    .saveOffset('bodyOffset');
+
+//
+//  The area tag and MSGID of a message whose body is not taken in, so that a
+//  log line can say which message it was. Both come before the text: the AREA
+//  line first (FTS-0004), the MSGID among the kludge lines around it. Only the
+//  start of the body is looked at.
+//
+function peekMessageIdentity(bodyBuffer) {
+    const identity = {};
+    const head = iconv.decode(bodyBuffer.subarray(0, 4096), 'CP437');
+    for (const line of head.split(/[\r\n]+/)) {
+        if (0 === line.trim().length) {
+            continue;
+        }
+
+        const isKludge = FTN_MESSAGE_KLUDGE_PREFIX === line.charAt(0);
+        const content = isKludge ? line.slice(1) : line;
+        if (content.startsWith('AREA:')) {
+            identity.area = content.slice(5).trim();
+        } else if (isKludge && content.startsWith('MSGID:')) {
+            identity.msgId = content.slice(6).trim();
+        } else if (!isKludge) {
+            break; //  the text has started
+        }
+    }
+    return identity;
+}
 
 //
 //  Appends FTN kludge/meta lines (e.g. "SEEN-BY: 1/1\r", "\x01MSGID: ...\r").
@@ -836,6 +862,61 @@ function Packet(options) {
         }
 
         //
+        //  The body runs to the next NUL. Find that first: a body longer than
+        //  |maxMessageLength| is then passed over without being taken in, and
+        //  the next message is still found where it starts.
+        //
+        const bodyEnd = packetBuffer.indexOf(0x00, msgData.bodyOffset);
+        if (-1 === bodyEnd) {
+            return cb(
+                Errors.Invalid(
+                    'Failed to parse FTN message header: message body has no terminating NUL'
+                )
+            );
+        }
+
+        const bodyLength = bodyEnd - msgData.bodyOffset; //  raw bytes, NUL excluded
+        const nextBuf = packetBuffer.slice(bodyEnd + 1);
+
+        const maxMessageLength = self.options.maxMessageLength;
+        if (maxMessageLength > 0 && bodyLength > maxMessageLength) {
+            const skipped = Object.assign(
+                {
+                    reason: 'tooLong',
+                    toUserName: msgData.toUserName,
+                    fromUserName: msgData.fromUserName,
+                    subject: msgData.subject,
+                    bodyLength,
+                    maxMessageLength,
+                },
+                peekMessageIdentity(packetBuffer.subarray(msgData.bodyOffset, bodyEnd))
+            );
+
+            return iterator('skippedMessage', skipped, err => {
+                if (err) {
+                    return cb(err);
+                }
+                if (0 === nextBuf.length) {
+                    return cb(null);
+                }
+                return setImmediate(
+                    self.parsePacketMessages.bind(self, header, nextBuf, iterator, cb)
+                );
+            });
+        }
+
+        //
+        //  The body as the parser has always handed it on: an array of bytes,
+        //  terminating NUL included. processMessageBody() looks for SAUCE and
+        //  CHRS with indexOf(), which finds neither in an array; handed a
+        //  Buffer it would start decoding some bodies differently, and the
+        //  message UUID is made from the decoded text.
+        //
+        msgData.message = Array.from(
+            packetBuffer.subarray(msgData.bodyOffset, bodyEnd + 1)
+        );
+
+        //
         //  The message body itself is a special beast as it may
         //  contain an origin line, kludges, SAUCE in the case
         //  of ANSI files, etc.
@@ -940,48 +1021,25 @@ function Packet(options) {
                 msg.modTimestamp = msg.modTimestamp.utcOffset(utcOffset);
             }
 
-            //  :TODO: Parser should give is this info:
-            const bytesRead =
-                14 + //  fixed header size
-                //  modDateTime is a fixed 20 byte field, NULL included. It has
-                //  been converted to a string by now, which stops at the first
-                //  NULL, so its length here is short whenever the date is
-                20 +
-                msgData.toUserName.length +
-                1 + //  +1 = NULL
-                msgData.fromUserName.length +
-                1 + //  +1 = NULL
-                msgData.subject.length +
-                1 + //  +1 = NULL
-                msgData.message.length; //  includes NULL
+            //
+            //  The message is handed on even when it ends the buffer: a packet
+            //  with no end marker (00 00) still has a last message. It used to
+            //  be dropped without a word.
+            //
+            iterator('message', msg, e => {
+                if (e || 0 === nextBuf.length) {
+                    return cb(e || null);
+                }
 
-            const nextBuf = packetBuffer.slice(bytesRead);
-            if (nextBuf.length > 0) {
-                const next = function (e) {
-                    if (e) {
-                        cb(e);
-                    } else {
-                        //  setImmediate breaks the synchronous recursion when an
-                        //  entire packet is processed without async I/O (e.g. all
-                        //  messages dupes detected via better-sqlite3). Without
-                        //  this, the stack grows one frame per message and
-                        //  overflows on large packets.
-                        setImmediate(
-                            self.parsePacketMessages.bind(
-                                self,
-                                header,
-                                nextBuf,
-                                iterator,
-                                cb
-                            )
-                        );
-                    }
-                };
-
-                iterator('message', msg, next);
-            } else {
-                cb(null);
-            }
+                //  setImmediate breaks the synchronous recursion when an
+                //  entire packet is processed without async I/O (e.g. all
+                //  messages dupes detected via better-sqlite3). Without
+                //  this, the stack grows one frame per message and
+                //  overflows on large packets.
+                return setImmediate(
+                    self.parsePacketMessages.bind(self, header, nextBuf, iterator, cb)
+                );
+            });
         });
     };
 
