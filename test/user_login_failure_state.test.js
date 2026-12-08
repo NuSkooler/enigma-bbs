@@ -29,6 +29,8 @@ const ConfigLoader = require('../core/config_loader.js');
 
 const PreLoginThemeId = 'pre_login_theme';
 const UserThemeId = 'users_theme';
+//  theme.getPreLoginThemeId()'s answer, as prepareClient() chooses it
+const PreLoginRuleThemeId = 'pre_login_rule_theme';
 
 //
 //  The available themes, as the theme manager keeps them: a ConfigLoader per
@@ -104,6 +106,7 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
     let userLogin;
     let loginFactor2_OTP;
     let systemMenuLogin;
+    let systemMenuOTP;
     let Client;
     const realClients = [];
     const connections = [];
@@ -111,19 +114,31 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
     let statErr;
     let recorded;
     let themeSetWhenRecorded;
+    let loginsRecorded; //  the system login count, once per recorded login
+    let failRecordingNo; //  the recorded login (1, 2, ...) whose count fails
 
     const loginModulePath = require.resolve('../core/user_login.js');
     const otpModulePath = require.resolve('../core/user_2fa_otp.js');
     const smmPath = require.resolve('../core/system_menu_method.js');
 
-    //  recordLogin()'s writes; |statErr| makes the system login count fail
+    //  recordLogin()'s writes; |statErr| makes the system login count fail,
+    //  as does |failRecordingNo| for that one recorded login
     const stat =
         (fails = false) =>
         (...args) => {
             recorded = true;
+            let err = null;
+            if (fails) {
+                ++loginsRecorded;
+                if (statErr) {
+                    err = statErr;
+                } else if (failRecordingNo === loginsRecorded) {
+                    err = new Error('SQLITE_IOERR');
+                }
+            }
             const cb = args[args.length - 1];
             if ('function' === typeof cb) {
-                return cb(fails && statErr ? statErr : null);
+                return cb(err);
             }
         };
 
@@ -132,6 +147,10 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             setClientTheme: (client, themeId) => {
                 themeSetWhenRecorded = recorded;
                 setTheme(client, themeId);
+            },
+            getPreLoginThemeId: client => {
+                assert.ok(client.user, 'asked for a client');
+                return PreLoginRuleThemeId;
             },
         },
         //  read once, as user_login.js loads
@@ -184,9 +203,14 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             './config.js': STUBS['./config.js'],
             './user_login.js': loginModule,
         }).loginFactor2_OTP;
-        systemMenuLogin = loadWithStubs(smmPath, {
+        const smm = loadWithStubs(smmPath, {
             './user_login.js': loginModule,
-        }).login;
+            './user_2fa_otp.js': { loginFactor2_OTP },
+            //  no daily time limit: a completed login goes on to nextMenu
+            './user_time.js': { admitSession: () => true },
+        });
+        systemMenuLogin = smm.login;
+        systemMenuOTP = smm.login2FA_OTP;
         Client = require('../core/client.js').Client;
     });
 
@@ -208,6 +232,8 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
         statErr = null;
         recorded = false;
         themeSetWhenRecorded = null;
+        loginsRecorded = 0;
+        failRecordingNo = 0;
     });
 
     //
@@ -299,6 +325,27 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
         );
     }
 
+    //  the login form submitted, as system_menu_method.login is called
+    function menuLogin(callingMenu, username = 'somebody') {
+        return new Promise(resolve =>
+            systemMenuLogin(
+                callingMenu,
+                { value: { username, password: 'secret' } },
+                {},
+                resolve
+            )
+        );
+    }
+
+    //  the next password check fails, as for a wrong password
+    function wrongPassword(user) {
+        const authenticateFactor1 = user.authenticateFactor1;
+        user.authenticateFactor1 = (authInfo, cb) => {
+            user.authenticateFactor1 = authenticateFactor1;
+            return setImmediate(() => cb(new Error('Invalid password')));
+        };
+    }
+
     //  somebody (user 42, unless |userId|) on another node
     function alreadyOnline(userId = 42) {
         connections.push({ node: 2, user: { userId } });
@@ -306,9 +353,11 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
 
     //
     //  the client as it was before the login; |failedLoginAttempts|: the
-    //  two from before it, plus any counted since
+    //  two from before it, plus any counted since; |failedFactor2Attempts|:
+    //  wrong second factors counted (see transformFactor2Error()), none
+    //  unless given
     //
-    function assertAsBefore(state, failedLoginAttempts = 2) {
+    function assertAsBefore(state, failedLoginAttempts = 2, failedFactor2Attempts) {
         const { client, user, acs, log, theme } = state;
         assert.equal(client.currentTheme, theme, 'the pre-login theme');
         assert.equal(client.log, log, 'the pre-login logger');
@@ -316,6 +365,11 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             client.sessionFailedLoginAttempts,
             failedLoginAttempts,
             'the count kept'
+        );
+        assert.equal(
+            client.sessionFailedFactor2Attempts,
+            failedFactor2Attempts,
+            'the second factor count kept'
         );
         assert.equal(client.user, user, 'the same User');
         assert.equal(client.acs, acs, 'the same ACS');
@@ -334,6 +388,11 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
     //  one, refused and counted). The user's secret is made on first use.
     //
     function secondFactor(client, right = true) {
+        const token = otpToken(client, right);
+        return new Promise(resolve => loginFactor2_OTP(client, token, resolve));
+    }
+
+    function otpToken(client, right = true) {
         const authenticator = require('otplib/authenticator');
         authenticator.options = { crypto: require('crypto') };
         const props = client.user.properties;
@@ -343,10 +402,9 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
                 [UserProps.AuthFactor2OTPSecret]: authenticator.generateSecret(),
             });
         }
-        const token = right
+        return right
             ? authenticator.generate(props[UserProps.AuthFactor2OTPSecret])
             : 'not-a-code';
-        return new Promise(resolve => loginFactor2_OTP(client, token, resolve));
     }
 
     describe('already logged in on another node (#1252)', () => {
@@ -373,14 +431,7 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
                 nextMenu: cb => calls.push('nextMenu') && cb(null),
             };
 
-            const err = await new Promise(resolve =>
-                systemMenuLogin(
-                    callingMenu,
-                    { value: { username: 'somebody', password: 'secret' } },
-                    {},
-                    resolve
-                )
-            );
+            const err = await menuLogin(callingMenu);
             assert.ifError(err);
             assert.deepEqual(calls, ['loginTooNode']);
             assert.equal(atTooNodeMenu.user, state.user, 'the same User');
@@ -437,10 +488,10 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
                 assert.ifError(err);
 
                 //  the end of the first factor, as always: the user's theme
-                //  for the prompt, their logger, the count started again
+                //  for the prompt and their logger; the count goes on (#1274)
                 assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
                 assert.equal(state.client.log.fields.username, 'somebody');
-                assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+                assert.equal(state.client.sessionFailedLoginAttempts, 2);
 
                 statErr = new Error('SQLITE_IOERR');
                 const err2 = await secondFactor(state.client);
@@ -489,13 +540,15 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
                 const state = makeClient({ twoFactor: true });
                 assert.ifError(await login(state.client));
 
-                //  a wrong code, counted (see transformLoginError())
-                state.client.sessionFailedLoginAttempts = 1;
+                //  a wrong code, counted (see transformFactor2Error())
+                const wrong = await secondFactor(state.client, false);
+                assert.equal(wrong.reasonCode, ErrorReasons.Invalid2FA);
 
                 statErr = new Error('SQLITE_IOERR');
                 const err2 = await secondFactor(state.client);
                 assert.equal(err2, statErr);
-                assert.equal(state.client.sessionFailedLoginAttempts, 3);
+                assert.equal(state.client.sessionFailedLoginAttempts, 2);
+                assert.equal(state.client.sessionFailedFactor2Attempts, 1);
                 assert.equal(state.client.currentTheme, state.theme);
                 assert.equal(state.client.log, state.log);
             });
@@ -515,7 +568,8 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             assert.ifError(await login(state.client));
             assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
             assert.equal(state.client.log.fields.username, 'somebody');
-            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+            //  the two from before the login still count (#1274)
+            assert.equal(state.client.sessionFailedLoginAttempts, 2);
             return state;
         }
 
@@ -546,14 +600,14 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
 
                 const wrong = await secondFactor(state.client, false);
                 assert.equal(wrong.reasonCode, ErrorReasons.Invalid2FA);
-                assert.equal(state.client.sessionFailedLoginAttempts, 1, 'counted');
+                assert.equal(state.client.sessionFailedFactor2Attempts, 1, 'counted');
 
                 asAnotherUser(state);
                 arrange();
                 check(await login(state.client));
 
                 //  the two from before the first login, and the wrong code
-                assertAsBefore(state, 3);
+                assertAsBefore(state, 2, 1);
             });
         });
 
@@ -579,17 +633,20 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
                 const wrong = await secondFactor(state.client, false);
                 assert.equal(wrong.reasonCode, ErrorReasons.Invalid2FA);
             }
+            //  the two from before the login; the two wrong codes
             assert.equal(state.client.sessionFailedLoginAttempts, 2);
+            assert.equal(state.client.sessionFailedFactor2Attempts, 2);
 
-            //  the password again: the count is cleared again, as on master
+            //  the password again: neither count is cleared (#1274)
             assert.ifError(await login(state.client));
-            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+            assert.equal(state.client.sessionFailedLoginAttempts, 2);
+            assert.equal(state.client.sessionFailedFactor2Attempts, 2);
 
             statErr = new Error('SQLITE_IOERR');
             assert.equal(await secondFactor(state.client), statErr);
 
             //  the two from before the first login, and the two wrong codes
-            assertAsBefore(state, 4);
+            assertAsBefore(state, 2, 2);
         });
 
         //
@@ -625,7 +682,7 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             assertAsBefore(state);
         });
 
-        it('two wrong codes, then the right one: the login completes, nothing kept to put back', async () => {
+        it('two wrong codes, then the right one: the login completes, the count starts again', async () => {
             const state = await pendingSecondFactor();
             for (let n = 0; n < 2; ++n) {
                 const wrong = await secondFactor(state.client, false);
@@ -638,9 +695,646 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             assert.equal(state.user.authFactor, User.AuthFactors.Factor2);
             assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
             assert.equal(state.client.log.fields.username, 'somebody');
-            //  as before: the wrong codes since the first factor still count
-            assert.equal(state.client.sessionFailedLoginAttempts, 2);
+            //  the login has completed: both counts start again (#1274)
+            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+            assert.equal(state.client.sessionFailedFactor2Attempts, undefined);
             assert.equal(state.client.preLoginState, undefined);
+        });
+    });
+
+    //
+    //  One menu login at a time on a client: a second submitted while one
+    //  is under way is ignored, and the client is released however the
+    //  login ends, so the caller can always log in again (#1276).
+    //
+    describe('menu login: one login at a time on a client (#1276)', () => {
+        //  the login menu; |calls| records where the caller is sent
+        function loginMenu(client) {
+            const calls = [];
+            return {
+                calls,
+                callingMenu: {
+                    client,
+                    menuConfig: { config: { tooNodeMenu: 'loginTooNode' } },
+                    gotoMenu: (name, cb) => calls.push(name) && cb(null),
+                    prevMenu: cb => calls.push('prevMenu') && cb(null),
+                    nextMenu: cb => calls.push('nextMenu') && cb(null),
+                },
+            };
+        }
+
+        //  the password check counted, and held until release() while
+        //  |checks.hold|
+        function countChecks(user, { hold = false } = {}) {
+            const authenticateFactor1 = user.authenticateFactor1;
+            const checks = { count: 0, release: null, hold };
+            user.authenticateFactor1 = (authInfo, cb) => {
+                ++checks.count;
+                if (!checks.hold) {
+                    return authenticateFactor1.call(user, authInfo, cb);
+                }
+                checks.release = () => authenticateFactor1.call(user, authInfo, cb);
+            };
+            return checks;
+        }
+
+        it('a second login while one is under way is ignored; the first completes', async () => {
+            const state = makeClient();
+            const { calls, callingMenu } = loginMenu(state.client);
+            const checks = countChecks(state.user, { hold: true });
+
+            const first = menuLogin(callingMenu);
+            assert.ifError(await menuLogin(callingMenu));
+            assert.equal(checks.count, 1, 'the second login did not start');
+            assert.deepEqual(calls, [], 'nor sent the caller anywhere');
+
+            checks.release();
+            assert.ifError(await first);
+            assert.deepEqual(calls, ['nextMenu']);
+            assert.equal(state.user.userId, 42);
+            assert.equal(state.user.isAuthenticated(), true);
+        });
+
+        //
+        //  The case reported: two logins at once, the one that started
+        //  first fails at setup after the other has completed. Without the
+        //  guard the completed login's User went back to nobody.
+        //
+        it('a login completed meanwhile is not reset by one that started first and fails', async () => {
+            const state = makeClient();
+            const { calls, callingMenu } = loginMenu(state.client);
+            const authenticateFactor1 = state.user.authenticateFactor1;
+            const checks = countChecks(state.user, { hold: true });
+
+            const first = menuLogin(callingMenu);
+            state.user.authenticateFactor1 = authenticateFactor1;
+            const second = await menuLogin(callingMenu);
+            assert.ifError(second);
+
+            persistErr = new Error('SQLITE_FULL');
+            checks.release();
+            assert.ifError(await first);
+            //  only the first ran: its failure sends the caller back, and
+            //  no login completed for it to undo
+            assert.deepEqual(calls, ['prevMenu']);
+            assertAsBefore(state);
+        });
+
+        it('a wrong password, then the right one: the second login goes through', async () => {
+            const state = makeClient();
+            const { calls, callingMenu } = loginMenu(state.client);
+
+            wrongPassword(state.user);
+            assert.ifError(await menuLogin(callingMenu));
+            assert.deepEqual(calls, ['prevMenu']);
+            assert.equal(state.client.sessionFailedLoginAttempts, 3);
+
+            assert.ifError(await menuLogin(callingMenu));
+            assert.deepEqual(calls, ['prevMenu', 'nextMenu']);
+            assert.equal(state.user.userId, 42);
+            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+        });
+
+        [
+            {
+                what: 'already logged in',
+                arrange: () => alreadyOnline(),
+                sentTo: 'loginTooNode',
+            },
+            {
+                what: 'its setup fails',
+                arrange: () => (persistErr = new Error('SQLITE_FULL')),
+                sentTo: 'prevMenu',
+            },
+            {
+                what: 'recording it fails',
+                arrange: () => (statErr = new Error('SQLITE_IOERR')),
+                sentTo: 'prevMenu',
+            },
+        ].forEach(({ what, arrange, sentTo }) => {
+            it(`a login that fails (${what}), then another: the second goes through`, async () => {
+                const state = makeClient();
+                const { calls, callingMenu } = loginMenu(state.client);
+
+                arrange();
+                assert.ifError(await menuLogin(callingMenu));
+                assert.deepEqual(calls, [sentTo]);
+
+                connections.length = 0;
+                persistErr = null;
+                statErr = null;
+                assert.ifError(await menuLogin(callingMenu));
+                assert.deepEqual(calls, [sentTo, 'nextMenu']);
+                assert.equal(state.user.isAuthenticated(), true);
+            });
+        });
+
+        it('the connection ends during a login: the client is not held', async () => {
+            const state = makeClient();
+            const { calls, callingMenu } = loginMenu(state.client);
+            const checks = countChecks(state.user, { hold: true });
+
+            const first = menuLogin(callingMenu);
+            state.client.clientEnded = true;
+            checks.release();
+            assert.ifError(await first);
+            assert.deepEqual(calls, [], 'nobody to send anywhere');
+
+            //  the same client object asked again (as a test can): it is
+            //  free, and the login runs
+            state.client.clientEnded = false;
+            checks.hold = false;
+            assert.ifError(await menuLogin(callingMenu));
+            assert.equal(checks.count, 2);
+            assert.deepEqual(calls, ['nextMenu']);
+        });
+
+        it('a login that throws as it starts: the client is not held', async () => {
+            const state = makeClient();
+            const { calls, callingMenu } = loginMenu(state.client);
+
+            //  no user name in the form: userLogin() throws at once
+            assert.throws(() =>
+                systemMenuLogin(callingMenu, { value: {} }, {}, () => {})
+            );
+
+            assert.ifError(await menuLogin(callingMenu));
+            assert.deepEqual(calls, ['nextMenu']);
+            assert.equal(state.user.userId, 42);
+        });
+
+        //
+        //  Something the login calls throws later on (here the already
+        //  logged in check; a mod's UserLogin listener could): the login
+        //  never answers, and the exception is only logged. The caller can
+        //  still log in from another menu at once, and from the same one
+        //  once the hold has run out.
+        //
+        describe('a login that never answers', () => {
+            //  the next login throws in the already logged in check, which
+            //  runs after the password check, outside the menu method
+            async function loginThatThrowsLater(callingMenu) {
+                const find = connections.find;
+                connections.find = () => {
+                    connections.find = find;
+                    throw new Error('thrown later');
+                };
+                const handlers = process.listeners('uncaughtException');
+                process.removeAllListeners('uncaughtException');
+                try {
+                    const thrown = await new Promise(resolve => {
+                        process.once('uncaughtException', resolve);
+                        systemMenuLogin(
+                            callingMenu,
+                            { value: { username: 'somebody', password: 'secret' } },
+                            {},
+                            () => resolve(new Error('answered'))
+                        );
+                    });
+                    assert.equal(thrown.message, 'thrown later');
+                } finally {
+                    connections.find = find;
+                    process.removeAllListeners('uncaughtException');
+                    handlers.forEach(h => process.on('uncaughtException', h));
+                }
+            }
+
+            //  a login that is ignored calls back at once, having done nothing
+            async function ignored(callingMenu, calls, checks) {
+                const before = checks.count;
+                assert.ifError(await menuLogin(callingMenu));
+                assert.equal(checks.count, before, 'not started');
+                assert.deepEqual(calls, []);
+            }
+
+            it('from another menu: the login goes ahead', async () => {
+                const state = makeClient();
+                const first = loginMenu(state.client);
+                await loginThatThrowsLater(first.callingMenu);
+
+                const next = loginMenu(state.client);
+                assert.ifError(await menuLogin(next.callingMenu));
+                assert.deepEqual(next.calls, ['nextMenu']);
+                assert.equal(state.user.isAuthenticated(), true);
+            });
+
+            it('from the same menu: ignored until the hold runs out, then it goes ahead', async () => {
+                const state = makeClient();
+                const { calls, callingMenu } = loginMenu(state.client);
+                await loginThatThrowsLater(callingMenu);
+                const checks = countChecks(state.user);
+
+                const now = Date.now;
+                try {
+                    const startedAt = now();
+                    //  just under the hold (the SSH login timeout, 120 s
+                    //  by default), then just over it
+                    Date.now = () => startedAt + 119 * 1000;
+                    await ignored(callingMenu, calls, checks);
+
+                    Date.now = () => startedAt + 121 * 1000;
+                    assert.ifError(await menuLogin(callingMenu));
+                } finally {
+                    Date.now = now;
+                }
+                assert.equal(checks.count, 1);
+                assert.deepEqual(calls, ['nextMenu']);
+                assert.equal(state.user.isAuthenticated(), true);
+            });
+
+            it('an earlier login answering late does not end the hold of the one that went ahead', async () => {
+                const state = makeClient();
+                const releases = [];
+                const authenticateFactor1 = state.user.authenticateFactor1;
+                state.user.authenticateFactor1 = (authInfo, cb) =>
+                    releases.push(() =>
+                        authenticateFactor1.call(state.user, authInfo, cb)
+                    );
+
+                const one = loginMenu(state.client);
+                const two = loginMenu(state.client);
+                const first = menuLogin(one.callingMenu);
+                const second = menuLogin(two.callingMenu); //  goes ahead
+                assert.equal(releases.length, 2);
+
+                //  the first answers (refused: already logged in)
+                alreadyOnline();
+                releases[0]();
+                assert.ifError(await first);
+                assert.deepEqual(one.calls, ['loginTooNode']);
+                connections.length = 0;
+
+                //  the second still holds its menu
+                const checks = countChecks(state.user);
+                await ignored(two.callingMenu, two.calls, checks);
+
+                releases[1]();
+                assert.ifError(await second);
+                assert.deepEqual(two.calls, ['nextMenu']);
+            });
+        });
+
+        it('logins on different clients are not held up by each other', async () => {
+            const one = makeClient();
+            const two = makeClient();
+            two.identity.userId = 43;
+            const oneMenu = loginMenu(one.client);
+            const twoMenu = loginMenu(two.client);
+            const checks = countChecks(one.user, { hold: true });
+
+            const first = menuLogin(oneMenu.callingMenu);
+            assert.ifError(await menuLogin(twoMenu.callingMenu));
+            assert.deepEqual(twoMenu.calls, ['nextMenu']);
+
+            checks.release();
+            assert.ifError(await first);
+            assert.deepEqual(oneMenu.calls, ['nextMenu']);
+        });
+    });
+
+    //
+    //  On SSH the login runs before the connection is accepted, so before
+    //  prepareClient() gives the client its pre-login theme: the theme id
+    //  kept to put back is undefined. A 2FA login that fails after the
+    //  second factor then gets the pre-login theme as prepareClient()
+    //  chooses it, not the emulation's default (#1277).
+    //
+    describe('SSH: a login that started before the client had a theme (#1277)', () => {
+        function sshClient() {
+            const state = makeClient({ twoFactor: true });
+            //  a new User, as the SSH client has before the login
+            delete state.user.properties[UserProps.ThemeId];
+            return state;
+        }
+
+        //
+        //  prepareClient() once the connection is accepted, with
+        //  theme.preLogin "*": its random pick, which the login under way
+        //  is given to put back (see LoginServerModule.prepareClient())
+        //
+        const RandomPickThemeId = 'random_pick';
+        function prepareClient(client) {
+            const LoginServerModule = require('../core/login_server_module.js');
+            const theme = require('../core/theme.js');
+            const saved = {
+                getPreLoginThemeId: theme.getPreLoginThemeId,
+                setClientTheme: theme.setClientTheme,
+            };
+            theme.getPreLoginThemeId = () => RandomPickThemeId;
+            theme.setClientTheme = setTheme;
+            try {
+                new LoginServerModule().prepareClient(client, err => assert.ifError(err));
+            } finally {
+                Object.assign(theme, saved);
+            }
+        }
+
+        it('recording fails after the second factor: the pre-login theme picked, not the default', async () => {
+            const state = sshClient();
+            assert.ifError(await login(state.client));
+            prepareClient(state.client);
+            assert.equal(state.client.currentTheme.info.themeId, RandomPickThemeId);
+
+            statErr = new Error('SQLITE_IOERR');
+            assert.equal(await secondFactor(state.client), statErr);
+
+            //  the theme picked then, not another (PreLoginRuleThemeId)
+            assert.equal(state.client.currentTheme.info.themeId, RandomPickThemeId);
+            assert.deepEqual(state.user.properties, {
+                [UserProps.ThemeId]: RandomPickThemeId,
+            });
+            assert.equal(state.user.userId, 0);
+            assert.equal(state.client.log, state.log, 'the pre-login logger');
+        });
+
+        it('before the client was themed at all (no prepareClient yet): the pre-login theme', async () => {
+            const state = sshClient();
+            assert.ifError(await login(state.client));
+
+            //  another login on the client that fails, before the
+            //  connection is accepted
+            alreadyOnline();
+            const err = await login(state.client);
+            assert.equal(err.reasonCode, ErrorReasons.AlreadyLoggedIn);
+            assert.equal(state.client.currentTheme.info.themeId, PreLoginRuleThemeId);
+            assert.equal(state.user.properties[UserProps.ThemeId], PreLoginRuleThemeId);
+        });
+
+        it('a refusal before anything was applied: the User keeps no theme id, as before', async () => {
+            const state = makeClient();
+            delete state.user.properties[UserProps.ThemeId];
+            alreadyOnline();
+            const err = await login(state.client);
+            assert.equal(err.reasonCode, ErrorReasons.AlreadyLoggedIn);
+            assert.deepEqual(state.user.properties, {});
+            assert.equal(state.client.currentTheme, state.theme, 'theme untouched');
+        });
+
+        it('a pre-login theme id that was kept is still the one put back', async () => {
+            const state = makeClient({ twoFactor: true });
+            assert.ifError(await login(state.client));
+            statErr = new Error('SQLITE_IOERR');
+            assert.equal(await secondFactor(state.client), statErr);
+            assert.equal(state.client.currentTheme.info.themeId, PreLoginThemeId);
+        });
+    });
+
+    //
+    //  A 2FA login's first factor does not clear the failed login attempts
+    //  on the connection; only a login that completes does. A caller who can
+    //  get back to the login prompt from the one-time password prompt (a
+    //  custom menu) cannot restart the count with their own password. Wrong
+    //  second factors are counted on their own, against the same limit, so
+    //  the failures before the first factor do not use up its tries (#1274).
+    //
+    describe('the failed attempt count across a pending 2FA login (#1274)', () => {
+        //  an SSH client offering a key that is not the user's
+        function wrongKey(client) {
+            client.user.checkSSHPubKey = (username, key, cb) =>
+                setImmediate(() => cb(new Error('Invalid public key')));
+            return new Promise(resolve =>
+                loginModule.checkSSHPubKey(client, 'somebody', { key: {} }, resolve)
+            );
+        }
+
+        it('their own first factor between wrong passwords: users.failedLogin.disconnect is reached', async () => {
+            //  two failed attempts already; disconnect is at 5
+            const state = makeClient({ twoFactor: true });
+            let last;
+            for (let n = 0; n < 3; ++n) {
+                assert.ifError(await login(state.client));
+                wrongPassword(state.user);
+                last = await login(state.client);
+            }
+            assert.equal(last.reasonCode, ErrorReasons.TooMany);
+            assert.equal(state.client.sessionFailedLoginAttempts, 5);
+        });
+
+        it('key failures, the first factor, then one wrong code: a wrong code, not too many', async () => {
+            //  two failed attempts already, and two keys refused: one short
+            //  of disconnect (5)
+            const state = makeClient({ twoFactor: true });
+            for (let n = 0; n < 2; ++n) {
+                assert.ok(await wrongKey(state.client));
+            }
+            assert.equal(state.client.sessionFailedLoginAttempts, 4);
+
+            assert.ifError(await login(state.client));
+            const wrong = await secondFactor(state.client, false);
+            assert.equal(wrong.reasonCode, ErrorReasons.Invalid2FA);
+            assert.equal(state.client.sessionFailedFactor2Attempts, 1);
+
+            assert.ifError(await secondFactor(state.client));
+            assert.equal(state.user.isAuthenticated(), true);
+        });
+
+        it('wrong codes up to users.failedLogin.disconnect: too many', async () => {
+            const state = makeClient({ twoFactor: true });
+            assert.ifError(await login(state.client));
+            const reasons = [];
+            for (let n = 0; n < 5; ++n) {
+                reasons.push((await secondFactor(state.client, false)).reasonCode);
+            }
+            assert.deepEqual(reasons, [
+                ErrorReasons.Invalid2FA,
+                ErrorReasons.Invalid2FA,
+                ErrorReasons.Invalid2FA,
+                ErrorReasons.Invalid2FA,
+                ErrorReasons.TooMany,
+            ]);
+            //  the password count is its own
+            assert.equal(state.client.sessionFailedLoginAttempts, 2);
+        });
+
+        it('wrong codes, the first factor again, more wrong codes: the count goes on', async () => {
+            const state = makeClient({ twoFactor: true });
+            const reasons = [];
+            for (let n = 0; n < 5; ++n) {
+                assert.ifError(await login(state.client));
+                reasons.push((await secondFactor(state.client, false)).reasonCode);
+            }
+            assert.equal(reasons[4], ErrorReasons.TooMany);
+            assert.equal(state.client.sessionFailedFactor2Attempts, 5);
+        });
+
+        it('a login that completes clears both counts', async () => {
+            const state = makeClient({ twoFactor: true });
+            assert.ok(await wrongKey(state.client));
+            assert.ifError(await login(state.client));
+            assert.ok(await secondFactor(state.client, false));
+            assert.equal(state.client.sessionFailedLoginAttempts, 3);
+            assert.equal(state.client.sessionFailedFactor2Attempts, 1);
+
+            assert.ifError(await secondFactor(state.client));
+            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+            assert.equal(state.client.sessionFailedFactor2Attempts, undefined);
+        });
+
+        it('failures before the first factor still count after it', async () => {
+            const state = makeClient({ twoFactor: true });
+            assert.ifError(await login(state.client));
+            assert.equal(state.client.sessionFailedLoginAttempts, 2);
+            assert.notEqual(state.client.preLoginState, undefined, 'still pending');
+        });
+
+        it('a password login that completes starts the count again', async () => {
+            const state = makeClient();
+            assert.ifError(await login(state.client));
+            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+        });
+    });
+
+    //
+    //  The second factor is taken once: not twice at once, and not again
+    //  once the login has completed. The menu method shares the password's
+    //  hold on the client (#1276), and loginFactor2_OTP() refuses a code
+    //  unless a login is waiting for its second factor.
+    //
+    describe('the second factor, once (#1276)', () => {
+        function otpMenu(client) {
+            const calls = [];
+            return {
+                calls,
+                callingMenu: {
+                    client,
+                    menuConfig: { config: {} },
+                    gotoMenu: (name, cb) => calls.push(name) && cb(null),
+                    prevMenu: cb => calls.push('prevMenu') && cb(null),
+                    nextMenu: cb => calls.push('nextMenu') && cb(null),
+                },
+            };
+        }
+
+        function menuOTP(callingMenu, token) {
+            return new Promise(resolve =>
+                systemMenuOTP(callingMenu, { value: { token } }, {}, resolve)
+            );
+        }
+
+        //  the account write after a right code takes a while, as a
+        //  database write does
+        function slowUnlock(user) {
+            user.clearFailedLogins = cb => setImmediate(() => cb(null));
+        }
+
+        async function pending() {
+            const state = makeClient({ twoFactor: true });
+            assert.ifError(await login(state.client));
+            slowUnlock(state.user);
+            return state;
+        }
+
+        it('menu: two right codes at once: one login, recorded once', async () => {
+            const state = await pending();
+            const { calls, callingMenu } = otpMenu(state.client);
+            const token = otpToken(state.client);
+            const results = await Promise.all([
+                menuOTP(callingMenu, token),
+                menuOTP(callingMenu, token),
+            ]);
+            results.forEach(err => assert.ifError(err));
+            assert.deepEqual(calls, ['nextMenu']);
+            assert.equal(loginsRecorded, 1);
+            assert.equal(state.user.isAuthenticated(), true);
+        });
+
+        it('menu: a right code submitted again once the login completed: ignored', async () => {
+            const state = await pending();
+            const { calls, callingMenu } = otpMenu(state.client);
+            assert.ifError(await menuOTP(callingMenu, otpToken(state.client)));
+            assert.ifError(await menuOTP(callingMenu, otpToken(state.client)));
+            assert.deepEqual(calls, ['nextMenu']);
+            assert.equal(loginsRecorded, 1);
+        });
+
+        it('menu: a password login once the login completed: ignored', async () => {
+            const state = await pending();
+            const { calls, callingMenu } = otpMenu(state.client);
+            assert.ifError(await menuOTP(callingMenu, otpToken(state.client)));
+
+            let checked = false;
+            state.user.authenticateFactor1 = (authInfo, cb) => {
+                checked = true;
+                return cb(null);
+            };
+            assert.ifError(await menuLogin(callingMenu));
+            assert.equal(checked, false, 'no password check');
+            assert.deepEqual(calls, ['nextMenu']);
+            assert.equal(state.user.userId, 42);
+            assert.equal(loginsRecorded, 1);
+        });
+
+        it('menu: a wrong code, then the right one: the second goes through', async () => {
+            const state = await pending();
+            const { calls, callingMenu } = otpMenu(state.client);
+            assert.ifError(await menuOTP(callingMenu, otpToken(state.client, false)));
+            assert.deepEqual(calls, ['prevMenu']);
+            assert.ifError(await menuOTP(callingMenu, otpToken(state.client)));
+            assert.deepEqual(calls, ['prevMenu', 'nextMenu']);
+        });
+
+        it('two right codes at once: one completes, the other is refused, recorded once', async () => {
+            const state = await pending();
+            const token = otpToken(state.client);
+            const results = await Promise.all([
+                new Promise(resolve => loginFactor2_OTP(state.client, token, resolve)),
+                new Promise(resolve => loginFactor2_OTP(state.client, token, resolve)),
+            ]);
+            assert.ifError(results[0]);
+            assert.ok(results[1], 'the second refused');
+            assert.notEqual(results[1].reasonCode, ErrorReasons.TooMany);
+            assert.equal(
+                state.client.sessionFailedFactor2Attempts,
+                undefined,
+                'not counted'
+            );
+            assert.equal(loginsRecorded, 1);
+        });
+
+        it('two right codes at once, recording the second would fail: the login stands', async () => {
+            const state = await pending();
+            failRecordingNo = 2;
+            const token = otpToken(state.client);
+            const results = await Promise.all([
+                new Promise(resolve => loginFactor2_OTP(state.client, token, resolve)),
+                new Promise(resolve => loginFactor2_OTP(state.client, token, resolve)),
+            ]);
+            assert.ifError(results[0]);
+            assert.equal(state.user.userId, 42);
+            assert.equal(state.user.isAuthenticated(), true);
+            assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
+        });
+
+        it('a right code is not taken for another account the User switched to meanwhile', async () => {
+            const state = await pending();
+            const token = otpToken(state.client);
+            //  while the account write after the right code is under way,
+            //  another login leaves the User at its first factor as account 99
+            state.user.clearFailedLogins = cb =>
+                setImmediate(() => {
+                    state.user.userId = 99;
+                    return cb(null);
+                });
+            const err = await new Promise(resolve =>
+                loginFactor2_OTP(state.client, token, resolve)
+            );
+            assert.ok(err, 'refused');
+            assert.notEqual(state.user.isAuthenticated(), true);
+            assert.equal(loginsRecorded, 0);
+        });
+
+        it('a right code once the login completed: refused, not recorded again', async () => {
+            const state = await pending();
+            assert.ifError(await secondFactor(state.client));
+            const again = await secondFactor(state.client);
+            assert.ok(again, 'refused');
+            assert.equal(loginsRecorded, 1);
+            assert.equal(state.user.isAuthenticated(), true);
+            assert.equal(
+                state.client.sessionFailedFactor2Attempts,
+                undefined,
+                'not counted'
+            );
         });
     });
 });

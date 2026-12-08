@@ -34,6 +34,7 @@ exports.getThemeArt = getThemeArt;
 exports.getAvailableThemes = getAvailableThemes;
 exports.getMenuNames = getMenuNames;
 exports.getRandomTheme = getRandomTheme;
+exports.getPreLoginThemeId = getPreLoginThemeId;
 exports.setClientTheme = setClientTheme;
 exports.getThemeEmulation = getThemeEmulation;
 exports.getThemeEmulationById = getThemeEmulationById;
@@ -728,6 +729,20 @@ function getRandomTheme(emulation) {
     if (themeIds.length > 0) {
         return themeIds[Math.floor(Math.random() * themeIds.length)];
     }
+}
+
+//
+//  The theme |client| gets before there is a user: theme.preLogin for its
+//  session's emulation, or with "*" a random theme of that emulation (''
+//  when there is none). See LoginServerModule.prepareClient().
+//
+function getPreLoginThemeId(client) {
+    const emulation = getSessionEmulation(client);
+    const preLoginTheme = getThemeSetting(emulation, 'preLogin');
+    if ('*' === preLoginTheme) {
+        return getRandomTheme(emulation) || '';
+    }
+    return preLoginTheme;
 }
 
 //  once per emulation per process: it is a configuration gap, not an event

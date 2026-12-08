@@ -2,7 +2,7 @@
 'use strict';
 
 //  ENiGMA½
-const setClientTheme = require('./theme.js').setClientTheme;
+const { setClientTheme, getPreLoginThemeId } = require('./theme.js');
 const clientConnections = require('./client_connections.js').clientConnections;
 const StatLog = require('./stat_log.js');
 const logger = require('./logger.js');
@@ -31,6 +31,7 @@ exports.checkSSHPubKey = checkSSHPubKey;
 exports.recordLogin = recordLogin;
 exports.completeLogin = completeLogin;
 exports.transformLoginError = transformLoginError;
+exports.transformFactor2Error = transformFactor2Error;
 
 //
 //  |options|: authType and ctx (SSH), and isAbandoned(): when it returns true
@@ -225,25 +226,20 @@ function userLogin(client, username, password, options, cb) {
             //  now, at the end of the first, and the client is the user's
             //  (their theme for the prompt, and so on), as it always has
             //  been. What that replaces is kept, to put back if recording
-            //  the login fails after the second factor (#1253).
+            //  the login fails after the second factor (#1253). The failed
+            //  login attempts on the connection keep counting until the
+            //  login completes (see completeLogin(); #1274), and second
+            //  factor failures are counted on their own (see
+            //  transformFactor2Error()).
             //
             if (!user.authenticated) {
                 //  as kept above, unless another login has since removed it
                 const preLogin = client.preLoginState || entryPreLogin;
                 client.preLoginState = preLogin;
-                if (preLogin.applied) {
-                    //  a login still waiting made the client the user's
-                    //  before: its logger stays the one to put back, and the
-                    //  attempts counted since are added to those before, as
-                    //  the count is cleared again now
-                    preLogin.applied.failedLoginAttempts =
-                        (preLogin.applied.failedLoginAttempts || 0) +
-                        (client.sessionFailedLoginAttempts || 0);
-                } else {
-                    preLogin.applied = {
-                        log: client.log,
-                        failedLoginAttempts: client.sessionFailedLoginAttempts,
-                    };
+                //  a login still waiting made the client the user's before:
+                //  its logger stays the one to put back
+                if (!preLogin.applied) {
+                    preLogin.applied = { log: client.log };
                 }
                 applyLogin(client, user);
                 Events.emit(Events.getSystemEvents().UserLogin, { user });
@@ -269,15 +265,13 @@ function userLogin(client, username, password, options, cb) {
 }
 
 //
-//  The client becomes the user's: their theme, a logger tagged with their
-//  name, and the failed login attempts on the connection start again. Not
-//  before the login can no longer fail, unless a second factor is still to
-//  come (see resetLogin()).
+//  The client becomes the user's: their theme and a logger tagged with their
+//  name. Not before the login can no longer fail, unless a second factor is
+//  still to come (see resetLogin()). The failed login attempts on the
+//  connection start again only once the login completes (see
+//  completeLogin()).
 //
 function applyLogin(client, user) {
-    //  Good login; reset any failed attempts
-    delete client.sessionFailedLoginAttempts;
-
     //  update client logger with addition of username
     client.log = logger.log.child({
         nodeId: client.log.fields.nodeId,
@@ -376,14 +370,20 @@ function failLogin(client, user, err, why) {
 //  in place, so the client and its ACS stay in step (#1182, #1252), with the
 //  theme id it had before the login. If the client was already made the
 //  user's (a 2FA login, at the end of its first factor; see applyLogin()),
-//  its theme and logger are put back too, and the failed login attempts on
-//  the connection are those from before the login, plus any since (#1253).
+//  its theme and logger are put back too (#1253). The failed login attempts
+//  on the connection (both counts; see transformFactor2Error()), those from
+//  before the login and any since, are kept: they are cleared only once a
+//  login completes (#1274).
 //
 //  The theme is set again from that id, as before the login (see
 //  prepareClient() in core/login_server_module.js), not from a copy of
 //  client.currentTheme: that reads the theme's current contents, not the
 //  theme itself (see Client), and a theme reloaded or disabled meanwhile is
-//  then resolved as it is now.
+//  then resolved as it is now. A login that started before the client had
+//  a theme (SSH, where the connection is accepted only once the login
+//  checks out) has the id prepareClient() then chose, or if it has not run
+//  yet, none: the client gets the pre-login theme as prepareClient()
+//  chooses it (#1277).
 //
 function resetLogin(client, user) {
     const preLogin = client.preLoginState || {};
@@ -397,14 +397,10 @@ function resetLogin(client, user) {
     const applied = preLogin.applied;
     if (applied) {
         client.log = applied.log;
-        setClientTheme(client, preLogin.themeId);
-        const failedLoginAttempts =
-            (applied.failedLoginAttempts || 0) + (client.sessionFailedLoginAttempts || 0);
-        if (failedLoginAttempts > 0) {
-            client.sessionFailedLoginAttempts = failedLoginAttempts;
-        } else {
-            delete client.sessionFailedLoginAttempts;
+        if (_.isUndefined(preLogin.themeId)) {
+            user.properties[UserProps.ThemeId] = getPreLoginThemeId(client);
         }
+        setClientTheme(client, user.properties[UserProps.ThemeId]);
     }
 }
 
@@ -426,8 +422,11 @@ function completeLogin(client, cb) {
                 )
             );
         }
-        //  the login can no longer fail: nothing to put back
+        //  the login can no longer fail: nothing to put back, and the
+        //  failed login attempts on the connection start again (#1274)
         delete client.preLoginState;
+        delete client.sessionFailedLoginAttempts;
+        delete client.sessionFailedFactor2Attempts;
         return cb(null);
     });
 }
@@ -660,11 +659,28 @@ function recordLogin(client, cb) {
 
 exports.computeLoginStreak = computeLoginStreak;
 
+//
+//  A failed login attempt: counted on the connection, and once there are
+//  users.failedLogin.disconnect of them, answered as too many. A password or
+//  public key that fails is counted here; a second factor that fails, on a
+//  count of its own (transformFactor2Error()), against the same limit. So
+//  the password and key failures before a 2FA login's first factor checks
+//  out (an SSH client offering keys that are not the user's, say) do not
+//  use up its second factor's tries, and neither count starts again before
+//  a login completes (see completeLogin(); #1274).
+//
 function transformLoginError(err, client, username) {
-    client.sessionFailedLoginAttempts =
-        _.get(client, 'sessionFailedLoginAttempts', 0) + 1;
+    return countFailedLogin(err, client, username, 'sessionFailedLoginAttempts');
+}
+
+function transformFactor2Error(err, client, username) {
+    return countFailedLogin(err, client, username, 'sessionFailedFactor2Attempts');
+}
+
+function countFailedLogin(err, client, username, countProp) {
+    client[countProp] = _.get(client, countProp, 0) + 1;
     const disconnect = Config().users.failedLogin.disconnect;
-    if (disconnect > 0 && client.sessionFailedLoginAttempts >= disconnect) {
+    if (disconnect > 0 && client[countProp] >= disconnect) {
         err = Errors.BadLogin('To many failed login attempts', ErrorReasons.TooMany);
     }
 

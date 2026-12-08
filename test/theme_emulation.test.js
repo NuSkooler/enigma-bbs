@@ -287,6 +287,35 @@ describe('Theme emulation binding (#593)', function () {
             assert.equal(sessionThemeId(client), 'ansi_two');
         });
 
+        //
+        //  An SSH 2FA login reaches its first factor before this runs, and
+        //  kept no theme to put back: it is given the one picked here, so
+        //  a failure after the second factor puts back the same theme (#1277)
+        //
+        it('a login under way with no theme to put back: given the one picked, "*" included', () => {
+            installThemes(MIXED);
+            currentConfig = makeConfig({ preLogin: '*' });
+            Math.random = () => 0.99;
+            const client = makeClient();
+            client.preLoginState = { applied: {} };
+            prepare(client);
+            assert.equal(client.preLoginState.themeId, 'ansi_two');
+            assert.equal(sessionThemeId(client), 'ansi_two');
+        });
+
+        it('a login under way that kept a theme: it is left as it is', () => {
+            installThemes(MIXED);
+            currentConfig = makeConfig({ preLogin: 'ansi_two' });
+            const client = makeClient();
+            client.preLoginState = { themeId: 'ansi_one' };
+            prepare(client);
+            assert.equal(client.preLoginState.themeId, 'ansi_one');
+            //  and no login under way: nothing is made up
+            const other = makeClient();
+            prepare(other);
+            assert.equal(other.preLoginState, undefined);
+        });
+
         it('ANSI: "*" picks among ANSI themes only', () => {
             installThemes(MIXED);
             currentConfig = makeConfig({ preLogin: '*' });
