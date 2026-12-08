@@ -5,7 +5,7 @@
 const UserProps = require('./user_property.js');
 const { Errors, ErrorReasons } = require('./enig_error.js');
 const User = require('./user.js');
-const { completeLogin, transformLoginError } = require('./user_login.js');
+const { completeLogin, transformFactor2Error } = require('./user_login.js');
 const Config = require('./config.js').get;
 
 //  deps
@@ -176,7 +176,8 @@ function loginFactor2_OTP(client, token, cb) {
         return cb(Errors.AccessDenied('OTP requires prior authentication factor 1'));
     }
 
-    const refused = err => cb(transformLoginError(err, client, user.username));
+    //  counted on the second factor's own count (see transformFactor2Error())
+    const refused = err => cb(transformFactor2Error(err, client, user.username));
 
     //  the account as stored now
     const fresh = User.refreshLockProperties(user.userId, user.properties);

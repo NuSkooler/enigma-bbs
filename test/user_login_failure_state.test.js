@@ -299,6 +299,15 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
         );
     }
 
+    //  the next password check fails, as for a wrong password
+    function wrongPassword(user) {
+        const authenticateFactor1 = user.authenticateFactor1;
+        user.authenticateFactor1 = (authInfo, cb) => {
+            user.authenticateFactor1 = authenticateFactor1;
+            return setImmediate(() => cb(new Error('Invalid password')));
+        };
+    }
+
     //  somebody (user 42, unless |userId|) on another node
     function alreadyOnline(userId = 42) {
         connections.push({ node: 2, user: { userId } });
@@ -306,9 +315,11 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
 
     //
     //  the client as it was before the login; |failedLoginAttempts|: the
-    //  two from before it, plus any counted since
+    //  two from before it, plus any counted since; |failedFactor2Attempts|:
+    //  wrong second factors counted (see transformFactor2Error()), none
+    //  unless given
     //
-    function assertAsBefore(state, failedLoginAttempts = 2) {
+    function assertAsBefore(state, failedLoginAttempts = 2, failedFactor2Attempts) {
         const { client, user, acs, log, theme } = state;
         assert.equal(client.currentTheme, theme, 'the pre-login theme');
         assert.equal(client.log, log, 'the pre-login logger');
@@ -316,6 +327,11 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             client.sessionFailedLoginAttempts,
             failedLoginAttempts,
             'the count kept'
+        );
+        assert.equal(
+            client.sessionFailedFactor2Attempts,
+            failedFactor2Attempts,
+            'the second factor count kept'
         );
         assert.equal(client.user, user, 'the same User');
         assert.equal(client.acs, acs, 'the same ACS');
@@ -437,10 +453,10 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
                 assert.ifError(err);
 
                 //  the end of the first factor, as always: the user's theme
-                //  for the prompt, their logger, the count started again
+                //  for the prompt and their logger; the count goes on (#1274)
                 assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
                 assert.equal(state.client.log.fields.username, 'somebody');
-                assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+                assert.equal(state.client.sessionFailedLoginAttempts, 2);
 
                 statErr = new Error('SQLITE_IOERR');
                 const err2 = await secondFactor(state.client);
@@ -489,13 +505,15 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
                 const state = makeClient({ twoFactor: true });
                 assert.ifError(await login(state.client));
 
-                //  a wrong code, counted (see transformLoginError())
-                state.client.sessionFailedLoginAttempts = 1;
+                //  a wrong code, counted (see transformFactor2Error())
+                const wrong = await secondFactor(state.client, false);
+                assert.equal(wrong.reasonCode, ErrorReasons.Invalid2FA);
 
                 statErr = new Error('SQLITE_IOERR');
                 const err2 = await secondFactor(state.client);
                 assert.equal(err2, statErr);
-                assert.equal(state.client.sessionFailedLoginAttempts, 3);
+                assert.equal(state.client.sessionFailedLoginAttempts, 2);
+                assert.equal(state.client.sessionFailedFactor2Attempts, 1);
                 assert.equal(state.client.currentTheme, state.theme);
                 assert.equal(state.client.log, state.log);
             });
@@ -515,7 +533,8 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             assert.ifError(await login(state.client));
             assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
             assert.equal(state.client.log.fields.username, 'somebody');
-            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+            //  the two from before the login still count (#1274)
+            assert.equal(state.client.sessionFailedLoginAttempts, 2);
             return state;
         }
 
@@ -546,14 +565,14 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
 
                 const wrong = await secondFactor(state.client, false);
                 assert.equal(wrong.reasonCode, ErrorReasons.Invalid2FA);
-                assert.equal(state.client.sessionFailedLoginAttempts, 1, 'counted');
+                assert.equal(state.client.sessionFailedFactor2Attempts, 1, 'counted');
 
                 asAnotherUser(state);
                 arrange();
                 check(await login(state.client));
 
                 //  the two from before the first login, and the wrong code
-                assertAsBefore(state, 3);
+                assertAsBefore(state, 2, 1);
             });
         });
 
@@ -579,17 +598,20 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
                 const wrong = await secondFactor(state.client, false);
                 assert.equal(wrong.reasonCode, ErrorReasons.Invalid2FA);
             }
+            //  the two from before the login; the two wrong codes
             assert.equal(state.client.sessionFailedLoginAttempts, 2);
+            assert.equal(state.client.sessionFailedFactor2Attempts, 2);
 
-            //  the password again: the count is cleared again, as on master
+            //  the password again: neither count is cleared (#1274)
             assert.ifError(await login(state.client));
-            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+            assert.equal(state.client.sessionFailedLoginAttempts, 2);
+            assert.equal(state.client.sessionFailedFactor2Attempts, 2);
 
             statErr = new Error('SQLITE_IOERR');
             assert.equal(await secondFactor(state.client), statErr);
 
             //  the two from before the first login, and the two wrong codes
-            assertAsBefore(state, 4);
+            assertAsBefore(state, 2, 2);
         });
 
         //
@@ -625,7 +647,7 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             assertAsBefore(state);
         });
 
-        it('two wrong codes, then the right one: the login completes, nothing kept to put back', async () => {
+        it('two wrong codes, then the right one: the login completes, the count starts again', async () => {
             const state = await pendingSecondFactor();
             for (let n = 0; n < 2; ++n) {
                 const wrong = await secondFactor(state.client, false);
@@ -638,9 +660,115 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             assert.equal(state.user.authFactor, User.AuthFactors.Factor2);
             assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
             assert.equal(state.client.log.fields.username, 'somebody');
-            //  as before: the wrong codes since the first factor still count
-            assert.equal(state.client.sessionFailedLoginAttempts, 2);
+            //  the login has completed: both counts start again (#1274)
+            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+            assert.equal(state.client.sessionFailedFactor2Attempts, undefined);
             assert.equal(state.client.preLoginState, undefined);
+        });
+    });
+
+    //
+    //  A 2FA login's first factor does not clear the failed login attempts
+    //  on the connection; only a login that completes does. A caller who can
+    //  get back to the login prompt from the one-time password prompt (a
+    //  custom menu) cannot restart the count with their own password. Wrong
+    //  second factors are counted on their own, against the same limit, so
+    //  the failures before the first factor do not use up its tries (#1274).
+    //
+    describe('the failed attempt count across a pending 2FA login (#1274)', () => {
+        //  an SSH client offering a key that is not the user's
+        function wrongKey(client) {
+            client.user.checkSSHPubKey = (username, key, cb) =>
+                setImmediate(() => cb(new Error('Invalid public key')));
+            return new Promise(resolve =>
+                loginModule.checkSSHPubKey(client, 'somebody', { key: {} }, resolve)
+            );
+        }
+
+        it('their own first factor between wrong passwords: users.failedLogin.disconnect is reached', async () => {
+            //  two failed attempts already; disconnect is at 5
+            const state = makeClient({ twoFactor: true });
+            let last;
+            for (let n = 0; n < 3; ++n) {
+                assert.ifError(await login(state.client));
+                wrongPassword(state.user);
+                last = await login(state.client);
+            }
+            assert.equal(last.reasonCode, ErrorReasons.TooMany);
+            assert.equal(state.client.sessionFailedLoginAttempts, 5);
+        });
+
+        it('key failures, the first factor, then one wrong code: a wrong code, not too many', async () => {
+            //  two failed attempts already, and two keys refused: one short
+            //  of disconnect (5)
+            const state = makeClient({ twoFactor: true });
+            for (let n = 0; n < 2; ++n) {
+                assert.ok(await wrongKey(state.client));
+            }
+            assert.equal(state.client.sessionFailedLoginAttempts, 4);
+
+            assert.ifError(await login(state.client));
+            const wrong = await secondFactor(state.client, false);
+            assert.equal(wrong.reasonCode, ErrorReasons.Invalid2FA);
+            assert.equal(state.client.sessionFailedFactor2Attempts, 1);
+
+            assert.ifError(await secondFactor(state.client));
+            assert.equal(state.user.isAuthenticated(), true);
+        });
+
+        it('wrong codes up to users.failedLogin.disconnect: too many', async () => {
+            const state = makeClient({ twoFactor: true });
+            assert.ifError(await login(state.client));
+            const reasons = [];
+            for (let n = 0; n < 5; ++n) {
+                reasons.push((await secondFactor(state.client, false)).reasonCode);
+            }
+            assert.deepEqual(reasons, [
+                ErrorReasons.Invalid2FA,
+                ErrorReasons.Invalid2FA,
+                ErrorReasons.Invalid2FA,
+                ErrorReasons.Invalid2FA,
+                ErrorReasons.TooMany,
+            ]);
+            //  the password count is its own
+            assert.equal(state.client.sessionFailedLoginAttempts, 2);
+        });
+
+        it('wrong codes, the first factor again, more wrong codes: the count goes on', async () => {
+            const state = makeClient({ twoFactor: true });
+            const reasons = [];
+            for (let n = 0; n < 5; ++n) {
+                assert.ifError(await login(state.client));
+                reasons.push((await secondFactor(state.client, false)).reasonCode);
+            }
+            assert.equal(reasons[4], ErrorReasons.TooMany);
+            assert.equal(state.client.sessionFailedFactor2Attempts, 5);
+        });
+
+        it('a login that completes clears both counts', async () => {
+            const state = makeClient({ twoFactor: true });
+            assert.ok(await wrongKey(state.client));
+            assert.ifError(await login(state.client));
+            assert.ok(await secondFactor(state.client, false));
+            assert.equal(state.client.sessionFailedLoginAttempts, 3);
+            assert.equal(state.client.sessionFailedFactor2Attempts, 1);
+
+            assert.ifError(await secondFactor(state.client));
+            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
+            assert.equal(state.client.sessionFailedFactor2Attempts, undefined);
+        });
+
+        it('failures before the first factor still count after it', async () => {
+            const state = makeClient({ twoFactor: true });
+            assert.ifError(await login(state.client));
+            assert.equal(state.client.sessionFailedLoginAttempts, 2);
+            assert.notEqual(state.client.preLoginState, undefined, 'still pending');
+        });
+
+        it('a password login that completes starts the count again', async () => {
+            const state = makeClient();
+            assert.ifError(await login(state.client));
+            assert.equal(state.client.sessionFailedLoginAttempts, undefined);
         });
     });
 });
