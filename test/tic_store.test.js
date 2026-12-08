@@ -147,4 +147,86 @@ describe('TIC names that become path components', () => {
             assert.ok(!TicFileInfo.isSafeFileName(name));
         });
     }
+
+    //
+    //  #1112: names Windows would not store as given. Refused on every host,
+    //  so which TICs are accepted does not depend on the platform.
+    //
+    describe('names Windows would not store as given (#1112)', () => {
+        const refused = [
+            //  reserved device names: any case, any extension, trailing
+            //  dots or spaces, a space before the extension
+            'CON',
+            'con',
+            'Prn',
+            'AUX',
+            'NUL',
+            'NUL.ZIP',
+            'con.txt',
+            'nul.tar.gz',
+            'con .txt',
+            'COM0',
+            'COM1',
+            'com9.zip',
+            'LPT0',
+            'LPT1',
+            'lpt9.txt',
+            //  superscript digits, which Windows also treats as devices
+            'COM\u00b9',
+            'com\u00b2.zip',
+            'LPT\u00b3',
+            'lpt\u00b9.txt',
+            //  NTFS streams
+            'EVIL.EXE::$DATA',
+            'name:stream',
+            'a:b.zip',
+            ':',
+            'C:',
+            //  trailing dots and spaces
+            'FOO.EXE.',
+            'FOO.EXE..',
+            'FOO.ZIP ',
+            'FOO. ',
+            '. .',
+            'CON.',
+            'nul ',
+            //  other characters Windows refuses
+            'a<b.zip',
+            'a>b.zip',
+            'a"b.zip',
+            'a|b.zip',
+            'what?.zip',
+            'all*.zip',
+        ];
+
+        for (const name of refused) {
+            it(`refuses ${JSON.stringify(name)}`, () => {
+                assert.equal(TicFileInfo.isSafeFileName(name), false);
+            });
+        }
+
+        //  Only an exact device stem is reserved.
+        const accepted = [
+            'CONFIG.ZIP',
+            'COMMAND.COM',
+            'AUXFILE.TXT',
+            'con-list.zip',
+            'NULLMODEM.ZIP',
+            'CONSOLE',
+            'COM10.ZIP',
+            'LPT.ZIP',
+            'COM.ZIP',
+            'my.con.zip',
+            'zip.nul',
+            'A Long File Name With Spaces.zip',
+            'some.file.with.many.dots.tar.gz',
+            'fsxnet-infopack.zip',
+        ];
+
+        for (const name of accepted) {
+            it(`still accepts ${JSON.stringify(name)}`, () => {
+                assert.equal(TicFileInfo.isSafeFileName(name), true);
+            });
+        }
+    });
 });

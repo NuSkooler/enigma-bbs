@@ -20,6 +20,7 @@ exports.safeMoveFile = safeMoveFile;
 exports.pathWithTerminatingSeparator = pathWithTerminatingSeparator;
 exports.endWriteStream = endWriteStream;
 exports.isWindowsDeviceName = isWindowsDeviceName;
+exports.windowsFileNameProblem = windowsFileNameProblem;
 exports.isPlausibleFileTime = isPlausibleFileTime;
 exports.clampImplausibleFileTime = clampImplausibleFileTime;
 exports.safeRecvFileName = safeRecvFileName;
@@ -105,6 +106,33 @@ function isWindowsDeviceName(fileName) {
         .split('.')[0]
         .replace(/ +$/, '');
     return WINDOWS_DEVICE_NAME_RE.test(base);
+}
+
+//
+//  Why |fileName| would not be stored on Windows as the name it is, or null
+//  if it would. Used for names that come from outside (a TIC, a quarantine
+//  sidecar) and are refused rather than fixed up, on every platform, so what
+//  is accepted does not depend on the host OS:
+//
+//  - < > : " | ? * -- Windows refuses these; ':' names an NTFS stream, so
+//    "EVIL.EXE::$DATA" writes EVIL.EXE and "name:stream" a stream of "name"
+//  - a trailing dot or space -- dropped, so "FOO.EXE." lands as FOO.EXE
+//  - a reserved device name (see isWindowsDeviceName())
+//
+//  Directory parts and control characters are the caller's to check.
+//
+function windowsFileNameProblem(fileName) {
+    const name = String(fileName || '');
+    if (/[<>:"|?*]/.test(name)) {
+        return 'it has characters Windows does not allow (< > : " | ? *)';
+    }
+    if (/[. ]$/.test(name)) {
+        return 'it ends with a dot or a space';
+    }
+    if (isWindowsDeviceName(name)) {
+        return 'it is a name Windows reserves for a device';
+    }
+    return null;
 }
 
 //

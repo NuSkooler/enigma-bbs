@@ -36,7 +36,10 @@ const FileScanner = require('./file_scanner.js');
 const Allowlist = require('./file_scan_allowlist.js');
 const { Errors } = require('./enig_error.js');
 const { hasInvisibleFormatChars } = require('./string_util.js');
-const { moveFileWithCollisionHandling, isWindowsDeviceName } = require('./file_util.js');
+const {
+    moveFileWithCollisionHandling,
+    windowsFileNameProblem,
+} = require('./file_util.js');
 
 //  Read through config.js; see core/user_time.js.
 const configModule = require('./config.js');
@@ -284,14 +287,9 @@ function releaseNameProblem(name) {
     if (hasInvisibleFormatChars(name)) {
         return 'it has invisible format or separator characters';
     }
-    if (/[<>:"|?*]/.test(name)) {
-        return 'it has characters Windows does not allow (< > : " | ? *)';
-    }
-    if (/[. ]$/.test(name)) {
-        return 'it ends with a dot or a space';
-    }
-    if (isWindowsDeviceName(name)) {
-        return 'it is a name Windows reserves for a device';
+    const windowsProblem = windowsFileNameProblem(name);
+    if (windowsProblem) {
+        return windowsProblem;
     }
     if (Buffer.byteLength(name) > MAX_RELEASE_NAME_BYTES) {
         return `it is longer than ${MAX_RELEASE_NAME_BYTES} bytes`;

@@ -426,6 +426,82 @@ describe('TIC payload resolution and validation', () => {
         assert.strictEqual(allBad.longFileName, undefined);
     });
 
+    //
+    //  #1112: a name Windows would not store as given -- a device name, an
+    //  NTFS stream, a trailing dot or space, a character Windows refuses --
+    //  is refused like a traversal, on every host. Lfile/Fullname reach
+    //  paths.join(areaStorageDir, ...); "File" locates the payload, and the
+    //  reject path archives and unlinks what that resolves to.
+    //
+    it('rejects names Windows would not store as given, on every platform (#1112)', async () => {
+        const cases = [
+            ['con.txt', /reserves for a device/],
+            ['NUL.ZIP', /reserves for a device/],
+            ['COM1', /reserves for a device/],
+            ['lpt\u00b9.zip', /reserves for a device/],
+            ['EVIL.EXE::$DATA', /does not allow/],
+            ['name:stream', /does not allow/],
+            ['what?.zip', /does not allow/],
+            ['FOO.EXE.', /ends with a dot or a space/],
+        ];
+
+        for (const field of ['File', 'Lfile', 'Fullname']) {
+            for (const [bad, why] of cases) {
+                const ticPath = writeTicPair(dir, {
+                    ticName: `win-${field}.tic`,
+                    //  "File" names what is on disk; write it under that name
+                    //  so the refusal is not a missing payload
+                    fileName: 'File' === field ? bad : 'NODELIST.Z34',
+                    ticOverrides: { [field]: bad },
+                });
+                const ticInfo = await readTic(ticPath);
+
+                const { err } = await validate(ticInfo);
+                assert.ok(err, `${field}=${bad} must be rejected`);
+                assert.ok(
+                    new RegExp(`unsafe ${field}`, 'i').test(err.message),
+                    `expected an unsafe-${field} rejection, got: ${err.message}`
+                );
+                assert.ok(why.test(err.message), err.message);
+                assert.strictEqual(
+                    TicFileInfo.isPayloadPendingError(err),
+                    false,
+                    'never held for retry'
+                );
+                assert.notStrictEqual(ticInfo.longFileName, bad);
+
+                if ('File' === field) {
+                    //  no path is built from it, so the reject path
+                    //  neither archives nor unlinks anything by that name
+                    assert.strictEqual(ticInfo.filePath, undefined);
+                    assert.strictEqual(ticInfo.resolvedFilePath, undefined);
+                }
+            }
+        }
+    });
+
+    it('still accepts names that only start like a device name (#1112)', async () => {
+        for (const name of [
+            'CONFIG.ZIP',
+            'COMMAND.COM',
+            'AUXFILE.TXT',
+            'con-list.zip',
+            'NULLMODEM.ZIP',
+            'A Long Name With Spaces.v1.2.zip',
+        ]) {
+            const ticPath = writeTicPair(dir, {
+                ticName: 'ok.tic',
+                fileName: name,
+                ticOverrides: { Lfile: name },
+            });
+            const ticInfo = await readTic(ticPath);
+
+            const { err } = await validate(ticInfo);
+            assert.strictEqual(err, null, `${name}: ${err && err.message}`);
+            assert.strictEqual(ticInfo.longFileName, name);
+        }
+    });
+
     it('still accepts a legitimate long file name', async () => {
         const ticPath = writeTicPair(dir, {
             ticOverrides: { Lfile: 'nodelist-week-34.zip' },
@@ -846,6 +922,43 @@ describe('TIC hold, retry and rejection', () => {
         assert.deepStrictEqual(ls(inboundDir), [], 'both TIC and payload consumed');
         assert.strictEqual(ls(rejectDir).length, 2, 'TIC and payload both archived');
         assert.deepStrictEqual(imported, []);
+    });
+
+    //
+    //  #1112, end to end: a TIC whose long name Windows would not store as
+    //  given goes the same way as a traversal -- rejected at once, archived to
+    //  the reject directory with its payload -- and the rest of the pass
+    //  carries on.
+    //
+    it('rejects a TIC with a Windows device or stream long name like any bad TIC (#1112)', async () => {
+        writeTicPair(inboundDir, {
+            ticName: 'device.tic',
+            fileName: 'DEVICE.ZIP',
+            ticOverrides: { Lfile: 'nul.zip' },
+        });
+        writeTicPair(inboundDir, {
+            ticName: 'stream.tic',
+            fileName: 'STREAM.ZIP',
+            ticOverrides: { Fullname: 'EVIL.EXE::$DATA' },
+        });
+        writeTicPair(inboundDir, {
+            ticName: 'good.tic',
+            fileName: 'GOOD.ZIP',
+            content: 'a good payload',
+        });
+
+        await processOnce();
+
+        assert.deepStrictEqual(imported, ['GOOD.ZIP']);
+        assert.deepStrictEqual(ls(inboundDir), [], 'nothing held for retry');
+        const rejected = ls(rejectDir);
+        for (const name of ['device.tic', 'DEVICE.ZIP', 'stream.tic', 'STREAM.ZIP']) {
+            assert.strictEqual(
+                rejected.filter(f => f.endsWith(name)).length,
+                1,
+                `${name} archived as a reject (${rejected.join(', ')})`
+            );
+        }
     });
 
     //

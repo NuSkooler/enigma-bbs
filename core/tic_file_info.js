@@ -5,6 +5,7 @@
 const Address = require('./ftn_address.js');
 const { Errors, ErrorCodes, ErrorReasons } = require('./enig_error.js');
 const EnigAssert = require('./enigma_assert.js');
+const { windowsFileNameProblem } = require('./file_util.js');
 
 //  deps
 const fs = require('graceful-fs');
@@ -236,7 +237,15 @@ module.exports = class TicFileInfo {
         return req.every(f => undefined !== this.get(f));
     }
 
-    //  A "File" value we are willing to look for: a bare name, no traversal.
+    //
+    //  A "File", "Lfile" or "Fullname" value we are willing to look for or
+    //  store under: a bare name, no traversal, and one Windows would store as
+    //  given (see windowsFileNameProblem(): no ':' streams, no < > " | ? *, no
+    //  trailing dot or space, no device name such as CON or NUL.ZIP). The
+    //  same on every platform, so which TICs are accepted does not depend on
+    //  the host OS. htick refuses a "File" with '/', '\\' or ':' in it the
+    //  same way, whatever the platform.
+    //
     static isSafeFileName(fileName) {
         return !(
             !fileName ||
@@ -259,7 +268,8 @@ module.exports = class TicFileInfo {
             //  "." is not a file name at all: joined to a directory it
             //  names the directory itself
             '.' === fileName ||
-            paths.isAbsolute(fileName)
+            paths.isAbsolute(fileName) ||
+            null !== windowsFileNameProblem(fileName)
         );
     }
 
@@ -353,10 +363,18 @@ module.exports = class TicFileInfo {
                     //  it in file base storage and are just as dangerous -- they
                     //  reach paths.join(areaStorageDir, ...) unchanged.
                     //
-                    if (!TicFileInfo.isSafeFileName(self.getAsString('File'))) {
-                        return callback(
-                            Errors.Invalid('Invalid or unsafe File field in TIC')
+                    //  A name refused only because Windows would not store it
+                    //  as given says why: on any other host it looks fine.
+                    //
+                    const unsafeFieldError = field => {
+                        const why = windowsFileNameProblem(self.getAsString(field));
+                        return Errors.Invalid(
+                            `Invalid or unsafe ${field} field in TIC${why ? `: ${why}` : ''}`
                         );
+                    };
+
+                    if (!TicFileInfo.isSafeFileName(self.getAsString('File'))) {
+                        return callback(unsafeFieldError('File'));
                     }
 
                     //  ...these two are optional, so only checked when present
@@ -366,11 +384,7 @@ module.exports = class TicFileInfo {
                     });
 
                     if (unsafeLongName) {
-                        return callback(
-                            Errors.Invalid(
-                                `Invalid or unsafe ${unsafeLongName} field in TIC`
-                            )
-                        );
+                        return callback(unsafeFieldError(unsafeLongName));
                     }
 
                     const area = self.getAsString('Area').toUpperCase();
