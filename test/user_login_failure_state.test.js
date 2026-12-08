@@ -1145,6 +1145,26 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             assert.deepEqual(setThemeIds, []);
             assert.equal(state.client.currentTheme.info.themeId, UserThemeId);
         });
+
+        //
+        //  The login set the user's theme while the session was still ANSI;
+        //  the session turned out to be PETSCII or ATASCII once 'ready'
+        //  settled it. Their theme is set again for that emulation, from
+        //  their id, which is left as it is (#1297).
+        //
+        ['petscii', 'atascii'].forEach(emulation => {
+            it(`a password login, then the session is ${emulation.toUpperCase()}: the user's theme set again for it`, async () => {
+                const state = makeClient();
+                delete state.user.properties[UserProps.ThemeId];
+                assert.ifError(await login(state.client));
+                state.client.term = { emulation: { name: emulation } };
+                const setThemeIds = [];
+                prepareClient(state.client, setThemeIds);
+                assert.deepEqual(setThemeIds, [UserThemeId]);
+                assert.equal(state.user.properties[UserProps.ThemeId], UserThemeId);
+                assert.equal(state.client.preLoginState, undefined, 'nothing left over');
+            });
+        });
     });
 
     //
