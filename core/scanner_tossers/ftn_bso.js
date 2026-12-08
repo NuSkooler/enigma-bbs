@@ -2936,9 +2936,17 @@ function FTNMessageScanTossModule() {
                         }
                     }
 
+                    //
+                    //  A date field that could not be read goes into the UUID
+                    //  as it arrived: the stored date is the time of import,
+                    //  and a UUID built from that would let every later toss
+                    //  of the same message store it again.
+                    //
                     message.messageUuid = Message.createMessageUUID(
                         localAreaTag,
-                        message.modTimestamp,
+                        _.isString(message.ftnUnparsedDateTime)
+                            ? message.ftnUnparsedDateTime
+                            : message.modTimestamp,
                         message.subject,
                         message.message
                     );

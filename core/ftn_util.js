@@ -23,6 +23,7 @@ const { getReleaseVersion } = require('./version.js');
 //  :TODO: Remove "Ftn" from most of these -- it's implied in the module
 exports.stringToNullPaddedBuffer = stringToNullPaddedBuffer;
 exports.getMessageSerialNumber = getMessageSerialNumber;
+exports.parseFtnDateTime = parseFtnDateTime;
 exports.getDateFromFtnDateTime = getDateFromFtnDateTime;
 exports.getDateTimeString = getDateTimeString;
 
@@ -140,10 +141,10 @@ function stringToNullPaddedBuffer(s, bufLen) {
 }
 
 //
-//  Convert a FTN style DateTime string to a Date object
+//  The moment a packed message's DateTime field gives, or null when it
+//  cannot be read.
 //
-//  :TODO: Name the next couple methods better - for FTN *packets* e.g. parsePacketDateTime()
-function getDateFromFtnDateTime(dateTime) {
+function parseFtnDateTime(dateTime) {
     //
     //  Examples seen in the wild:
     //      "12 Sep 88 18:17:59"
@@ -164,6 +165,15 @@ function getDateFromFtnDateTime(dateTime) {
     const fallback = moment(Date.parse(dateTime));
     if (fallback.isValid()) {
         return fallback;
+    }
+    return null;
+}
+
+//  As parseFtnDateTime(), with the current time for a field that cannot be read
+function getDateFromFtnDateTime(dateTime) {
+    const m = parseFtnDateTime(dateTime);
+    if (m) {
+        return m;
     }
     //  Logger.log is set by logger.init() during startup; may be undefined if
     //  this is called before init (shouldn't happen in normal flow).

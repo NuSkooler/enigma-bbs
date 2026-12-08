@@ -337,18 +337,29 @@ module.exports = class Message {
         return _.get(this, 'meta.System.external_flavor', Message.AddressFlavor.Local);
     }
 
+    //
+    //  |modTimestamp| is a Date or moment, or a string taken as given: the
+    //  date field of an imported message whose date could not be read.
+    //
     static createMessageUUID(areaTag, modTimestamp, subject, body) {
         assert(_.isString(areaTag));
-        assert(_.isDate(modTimestamp) || moment.isMoment(modTimestamp));
+        assert(
+            _.isDate(modTimestamp) ||
+                moment.isMoment(modTimestamp) ||
+                _.isString(modTimestamp)
+        );
         assert(_.isString(subject));
         assert(_.isString(body));
 
-        if (!moment.isMoment(modTimestamp)) {
-            modTimestamp = moment(modTimestamp);
+        if (!_.isString(modTimestamp)) {
+            if (!moment.isMoment(modTimestamp)) {
+                modTimestamp = moment(modTimestamp);
+            }
+            modTimestamp = modTimestamp.format('DD MMM YY  HH:mm:ss');
         }
 
         areaTag = iconvEncode(areaTag.toUpperCase(), 'CP437');
-        modTimestamp = iconvEncode(modTimestamp.format('DD MMM YY  HH:mm:ss'), 'CP437');
+        modTimestamp = iconvEncode(modTimestamp, 'CP437');
         subject = iconvEncode(subject.toUpperCase().trim(), 'CP437');
         body = iconvEncode(
             body.replace(/\r\n|[\n\v\f\r\x85\u2028\u2029]/g, '').trim(),
