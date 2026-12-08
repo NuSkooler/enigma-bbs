@@ -150,11 +150,29 @@ module.exports = class LoginServerModule extends ServerModule {
     }
 
     prepareClient(client, cb) {
+        const theme = require('./theme.js');
+
+        //
+        //  A login already done: SSH without 2FA, where the login comes
+        //  before the connection is accepted, and so before the session's
+        //  emulation is settled (see applyLogin() in core/user_login.js).
+        //  The user's theme was set for ANSI then. When the session turned
+        //  out to be another emulation (PETSCII, ATASCII), their theme is
+        //  set again for it, as for a login waiting for its second factor
+        //  below (#1297): a theme they saved for this emulation, otherwise
+        //  its default (see theme.setClientTheme()). Their theme id is left
+        //  as it is. An ANSI session, RIP included (a layer on ANSI), keeps
+        //  the theme it has, untouched.
+        //
         if (client.user.isAuthenticated()) {
+            if (
+                theme.getThemeEmulation(client.currentTheme) !==
+                theme.getSessionEmulation(client)
+            ) {
+                theme.setClientTheme(client, client.user.properties[UserProps.ThemeId]);
+            }
             return cb(null);
         }
-
-        const theme = require('./theme.js');
 
         //
         //  A login waiting for its second factor: the client is already the
