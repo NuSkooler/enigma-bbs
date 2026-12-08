@@ -19,7 +19,7 @@ const Config = (...args) => configModule.get(...args);
 const SysProps = require('./system_property');
 const UserProps = require('./user_property');
 const { numToMbf32 } = require('./mbf');
-const { getEncodingFromCharacterSetIdentifier } = require('./ftn_util');
+const { getExportEncodingFromCharacterSet } = require('./ftn_util');
 
 const { EventEmitter } = require('events');
 const temptmp = require('temptmp');
@@ -1312,7 +1312,7 @@ class QWKPacketWriter extends EventEmitter {
         encoding = _.get(message.meta, 'FtnKludge.CHRS');
         if (encoding) {
             //  Convert from CHRS to something standard
-            encoding = getEncodingFromCharacterSetIdentifier(encoding);
+            encoding = getExportEncodingFromCharacterSet(encoding, message);
             if (encoding) {
                 return encoding;
             }

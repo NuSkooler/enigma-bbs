@@ -486,9 +486,8 @@ describe('processMessageBody — kludge line parsing', () => {
 
 describe('processMessageBody — tear line and AREA: placement (#1270)', () => {
     const ORIGIN = ' * Origin: Some BBS (1:2/3)';
-    //  the NUL that ends a packed message; with no origin or SEEN-BY to end
-    //  the text, it lands in the body, as it always has
-    const NUL = String.fromCharCode(0);
+    //  the NUL that ends a packed message is not text: with no origin or
+    //  SEEN-BY to end the text, it used to land in the body (#1298)
 
     it('keeps a "--- " divider in the text, in its place', async () => {
         const data = await processBody(
@@ -548,7 +547,7 @@ describe('processMessageBody — tear line and AREA: placement (#1270)', () => {
             makeMessageBody(['AREA:REAL', 'Quoting a packet:', 'AREA:OTHER', 'Done'])
         );
         assert.equal(data.area, 'REAL');
-        assert.equal(data.message, `Quoting a packet:\nAREA:OTHER\nDone\n${NUL}`);
+        assert.equal(data.message, `Quoting a packet:\nAREA:OTHER\nDone\n`);
     });
 
     it('falls back to the first AREA: line in the text when none comes first', async () => {
@@ -573,7 +572,7 @@ describe('processMessageBody — tear line and AREA: placement (#1270)', () => {
             makeMessageBody(['\x01MSGID: 1:2/3 12345678', 'AREA:TEST', 'Hello'])
         );
         assert.equal(data.area, 'TEST');
-        assert.equal(data.message, `Hello\n${NUL}`);
+        assert.equal(data.message, `Hello\n`);
     });
 
     it('takes the tear line at the end, with or without text after "---"', async () => {
@@ -601,7 +600,7 @@ describe('processMessageBody — tear line and AREA: placement (#1270)', () => {
 
     it('no tear line and no origin: the text is untouched', async () => {
         const data = await processBody(makeMessageBody(['Hello', 'World']));
-        assert.equal(data.message, `Hello\nWorld\n${NUL}`);
+        assert.equal(data.message, `Hello\nWorld\n`);
         assert.equal(data.tearLine, undefined);
         assert.equal(data.originLine, undefined);
     });
@@ -610,11 +609,11 @@ describe('processMessageBody — tear line and AREA: placement (#1270)', () => {
         const data = await processBody(
             makeMessageBody(['Hello', '--- ENiGMA', '\x01Via 1:2/3 20260101.000000'])
         );
-        assert.equal(data.message, `Hello\n${NUL}`);
+        assert.equal(data.message, `Hello\n`);
         assert.equal(data.tearLine, '--- ENiGMA');
 
         const bare = await processBody(makeMessageBody(['Hello', '--- ENiGMA']));
-        assert.equal(bare.message, `Hello\n${NUL}`);
+        assert.equal(bare.message, `Hello\n`);
         assert.equal(bare.tearLine, '--- ENiGMA');
     });
 

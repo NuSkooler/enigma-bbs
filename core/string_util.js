@@ -41,6 +41,9 @@ exports.stripAllLineFeeds = stripAllLineFeeds;
 exports.debugEscapedString = debugEscapedString;
 exports.stringFromNullTermBuffer = stringFromNullTermBuffer;
 exports.stringToNullTermBuffer = stringToNullTermBuffer;
+exports.getUtf8Profile = getUtf8Profile;
+exports.decodeUtf8WithFallback = decodeUtf8WithFallback;
+exports.getCodePageHighHalf = getCodePageHighHalf;
 exports.charDisplayWidth = charDisplayWidth;
 exports.strDisplayWidth = strDisplayWidth;
 exports.renderSubstr = renderSubstr;
@@ -420,6 +423,141 @@ function stringFromNullTermBuffer(buf, encoding) {
     }
 
     return iconv.decode(buf.slice(0, nullPos), encoding || 'utf-8');
+}
+
+//
+//  Length of the UTF-8 sequence that starts at |buf[i]|: 1 for a byte below
+//  0x80, 2 to 4 for a well-formed multi-byte sequence (RFC 3629: no overlong
+//  forms, no surrogates, nothing past U+10FFFF), or 0 when the byte does not
+//  start one.
+//
+function utf8SequenceLength(buf, i) {
+    const lead = buf[i];
+    if (lead < 0x80) {
+        return 1;
+    }
+
+    let trailing;
+    let codePoint;
+    let lowest;
+    if (lead >= 0xc2 && lead <= 0xdf) {
+        trailing = 1;
+        codePoint = lead & 0x1f;
+        lowest = 0x80;
+    } else if (lead >= 0xe0 && lead <= 0xef) {
+        trailing = 2;
+        codePoint = lead & 0x0f;
+        lowest = 0x800;
+    } else if (lead >= 0xf0 && lead <= 0xf4) {
+        trailing = 3;
+        codePoint = lead & 0x07;
+        lowest = 0x10000;
+    } else {
+        return 0;
+    }
+
+    for (let n = 1; n <= trailing; ++n) {
+        const next = buf[i + n];
+        if (undefined === next || 0x80 !== (next & 0xc0)) {
+            return 0;
+        }
+        codePoint = (codePoint << 6) | (next & 0x3f);
+    }
+
+    if (
+        codePoint < lowest ||
+        codePoint > 0x10ffff ||
+        (codePoint >= 0xd800 && codePoint <= 0xdfff)
+    ) {
+        return 0;
+    }
+
+    return trailing + 1;
+}
+
+//
+//  How |buf| reads as UTF-8:
+//
+//  * highBytes  - bytes 0x80 and up
+//  * sequences  - well-formed multi-byte sequences
+//  * illFormed  - high bytes that are part of no well-formed sequence
+//
+//  A buffer with high bytes and no ill-formed ones is valid UTF-8. Text in a
+//  legacy code page is rarely that, but it often holds a few pairs that happen
+//  to be well-formed (CP437 "─┐" is C4 BF), so only the whole buffer says much.
+//
+//  |onSequence|, when given, is called as (codePoint, start, length) for each
+//  well-formed multi-byte sequence, so a caller can look at what it decodes to.
+//
+function getUtf8Profile(buf, onSequence) {
+    const profile = { highBytes: 0, sequences: 0, illFormed: 0 };
+    for (let i = 0; i < buf.length;) {
+        if (buf[i] < 0x80) {
+            i += 1;
+            continue;
+        }
+
+        const len = utf8SequenceLength(buf, i);
+        if (len > 1) {
+            profile.highBytes += len;
+            profile.sequences += 1;
+            if (onSequence) {
+                onSequence(buf.toString('utf8', i, i + len).codePointAt(0), i, len);
+            }
+            i += len;
+        } else {
+            profile.highBytes += 1;
+            profile.illFormed += 1;
+            i += 1;
+        }
+    }
+    return profile;
+}
+
+//
+//  What bytes 0x80-0xFF of the single-byte |encoding| decode to: an array of
+//  128 characters, the first for 0x80.
+//
+const highHalfCache = new Map();
+
+function getCodePageHighHalf(encoding) {
+    let chars = highHalfCache.get(encoding);
+    if (!chars) {
+        const bytes = Buffer.alloc(0x80);
+        for (let b = 0; b < 0x80; ++b) {
+            bytes[b] = 0x80 + b;
+        }
+        chars = Array.from(iconv.decode(bytes, encoding));
+        highHalfCache.set(encoding, chars);
+    }
+    return chars;
+}
+
+//
+//  Decode |buf| as UTF-8, except that a byte which is part of no well-formed
+//  sequence is decoded on its own as |fallbackEncoding| rather than becoming
+//  U+FFFD. For text that is UTF-8 but for a few stray bytes: a sequence cut in
+//  two by a line wrap, or a line pasted in from a legacy code page.
+//
+//  |fallbackEncoding| must be a single-byte one (a code page).
+//
+function decodeUtf8WithFallback(buf, fallbackEncoding) {
+    const fallback = getCodePageHighHalf(fallbackEncoding);
+    let decoded = '';
+    let runStart = 0; //  start of the current well-formed run
+    for (let i = 0; i < buf.length;) {
+        const len = utf8SequenceLength(buf, i);
+        if (0 === len) {
+            //  only a high byte starts no sequence
+            decoded += buf.toString('utf8', runStart, i);
+            decoded += fallback[buf[i] - 0x80];
+            i += 1;
+            runStart = i;
+        } else {
+            i += len;
+        }
+    }
+    return decoded + buf.toString('utf8', runStart);
 }
 
 function stringToNullTermBuffer(s, options = { encoding: 'utf8', maxBufLen: -1 }) {

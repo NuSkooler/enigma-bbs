@@ -30,6 +30,203 @@ const FTN_MESSAGE_SAUCE_HEADER = Buffer.from('SAUCE00');
 
 const FTN_MESSAGE_KLUDGE_PREFIX = '\x01';
 
+//  SAUCE's DOS end-of-file marker and comment block ID
+const SAUCE_EOF = 0x1a;
+const SAUCE_EOF_COMNT = Buffer.from('\x1aCOMNT', 'latin1');
+const SAUCE_COMNT_LINE_SIZE = 64;
+const SAUCE_COMMENTS_OFFSET = 104; //  comment line count, in the record
+
+//
+//  ANSI art sent as a message keeps the SAUCE trailer of its file: the 0x1A
+//  end-of-file marker, an optional COMNT block and the 128-byte record. The
+//  tear line, origin and SEEN-BY lines follow it, so the trailer is cut out
+//  and the rest kept. A body may hold more than one (art files joined).
+//
+//  Only a SAUCE00 behind the EOF marker, or behind the marker and a COMNT
+//  block of whole 64-byte lines, is a trailer; one anywhere else is text.
+//
+//  A record cannot travel whole in a packet unless it has no NUL byte in it:
+//  the body ends at the first NUL. Its comment line count is never 0 then, and
+//  a whole record is one whose count matches the COMNT block in front of it.
+//  Mailers cut the others at the NUL, so most arrive short, ending where the
+//  line does: those are cut to the end of that line (at most a record's
+//  length).
+//
+//  Returns { body, sauce }: the body without its trailers, and the first
+//  whole record read, if any.
+//
+function removeSauceTrailers(body) {
+    let found;
+    const cuts = []; //  [ start, end ) ranges to cut, in order
+    let searchFrom = 0;
+    let lastComnt = -1; //  the last "\x1aCOMNT" in front of the record, if any
+    let nextComnt = body.indexOf(SAUCE_EOF_COMNT); //  the one after it
+    for (;;) {
+        const recordStart = body.indexOf(FTN_MESSAGE_SAUCE_HEADER, searchFrom);
+        if (recordStart < 0) {
+            break;
+        }
+        searchFrom = recordStart + FTN_MESSAGE_SAUCE_HEADER.length;
+
+        //  each COMNT is found once, however many records follow it
+        while (nextComnt > -1 && nextComnt < recordStart) {
+            lastComnt = nextComnt;
+            nextComnt = body.indexOf(SAUCE_EOF_COMNT, nextComnt + 1);
+        }
+
+        const leadIn = getSauceLeadIn(body, recordStart, lastComnt);
+        if (!leadIn || (cuts.length > 0 && leadIn.start < cuts[cuts.length - 1][1])) {
+            continue; //  "SAUCE00" in the text, not a trailer
+        }
+
+        const recordEnd = recordStart + sauce.SAUCE_SIZE;
+        let cutEnd;
+        if (
+            recordEnd <= body.length &&
+            leadIn.commentLines === body[recordStart + SAUCE_COMMENTS_OFFSET]
+        ) {
+            sauce.readSAUCE(body.subarray(recordStart, recordEnd), (err, record) => {
+                if (!err && record.numComments === leadIn.commentLines) {
+                    cutEnd = recordEnd;
+                    found = found || record;
+                }
+            });
+        }
+
+        if (undefined === cutEnd) {
+            //  cut short on the way: to the end of the line, CR or LF
+            const rest = body.subarray(recordStart, recordEnd);
+            const cr = rest.indexOf(0x0d);
+            const lf = rest.indexOf(0x0a);
+            const lineEnd = -1 === cr ? lf : -1 === lf ? cr : Math.min(cr, lf);
+            cutEnd =
+                lineEnd > -1 ? recordStart + lineEnd : Math.min(recordEnd, body.length);
+        }
+
+        cuts.push([leadIn.start, cutEnd]);
+        searchFrom = Math.max(searchFrom, cutEnd);
+    }
+
+    if (0 === cuts.length) {
+        return { body, sauce: found };
+    }
+
+    const kept = [];
+    let keepFrom = 0;
+    for (const [start, end] of cuts) {
+        kept.push(body.subarray(keepFrom, start));
+        keepFrom = end;
+    }
+    kept.push(body.subarray(keepFrom));
+    return { body: Buffer.concat(kept), sauce: found };
+}
+
+//
+//  The lead-in of a SAUCE record that starts at |recordStart|: the EOF marker
+//  right in front of it, or the marker and a COMNT block of whole 64-byte
+//  lines (|comntAt| is where the nearest "\x1aCOMNT" before the record
+//  starts, -1 for none). Returns { start, commentLines }, where |start| is the
+//  offset of the EOF marker, or undefined for neither.
+//
+function getSauceLeadIn(body, recordStart, comntAt) {
+    if (recordStart > 0 && SAUCE_EOF === body[recordStart - 1]) {
+        return { start: recordStart - 1, commentLines: 0 };
+    }
+
+    if (comntAt < 0) {
+        return;
+    }
+    const commentBytes = recordStart - comntAt - SAUCE_EOF_COMNT.length;
+    const commentLines = commentBytes / SAUCE_COMNT_LINE_SIZE;
+    if (commentBytes > 0 && Number.isInteger(commentLines) && commentLines <= 255) {
+        return { start: comntAt, commentLines };
+    }
+}
+
+//
+//  The encoding to keep with an imported message, or undefined: the one its
+//  body was decoded with (see getMessageBodyEncoding()), when that is not the
+//  one its stored CHRS kludge maps to -- CP437 when it has none -- or UTF-8
+//  when FTS-5003 has no name for it. A body without high bytes reads the same
+//  either way and keeps nothing.
+//
+function getExplicitEncoding(choice, chrs) {
+    if (!choice || 'ascii' === choice.reason) {
+        return;
+    }
+
+    let declared = chrs ? ftn.getEncodingFromCharacterSetIdentifier(chrs) : undefined;
+    if (declared && !iconv.encodingExists(declared)) {
+        declared = undefined;
+    }
+
+    if (choice.encoding === (declared || 'cp437')) {
+        return;
+    }
+
+    //  what export writes it in: only an encoding FTS-5003 names can go out
+    //  under a CHRS that says so (CP1254, the twin of LATIN-5, cannot)
+    return ftn.hasCharacterSetIdentifier(choice.encoding) ? choice.encoding : 'utf8';
+}
+
+//
+//  The values of the body's CHRS kludge lines, in order (FTS-5003), or of its
+//  CHARSET lines, the older name, when it has no CHRS. undefined for neither.
+//  Matched the way kludge lines are read: any case, spaces around the ':' or
+//  none, ending at a CR, an LF or the end of the body.
+//
+const CHARSET_KLUDGE_MAX_LENGTH = 64;
+
+function getCharacterSetKludges(body) {
+    const chrs = [];
+    const charset = [];
+    let lineStart = 0;
+    while (lineStart < body.length) {
+        let lineEnd = lineStart;
+        while (
+            lineEnd < body.length &&
+            0x0d !== body[lineEnd] &&
+            0x0a !== body[lineEnd]
+        ) {
+            ++lineEnd;
+        }
+
+        if (0x01 === body[lineStart]) {
+            //  "CHRS" or "CHARSET", spaces, ':', spaces, then a value of a few
+            //  characters: look no further than that
+            const name = /^(CHRS|CHARSET)[ \t]*:/i.exec(
+                body.toString('latin1', lineStart + 1, Math.min(lineEnd, lineStart + 32))
+            );
+            if (name) {
+                let valueStart = lineStart + 1 + name[0].length;
+                while (
+                    valueStart < lineEnd &&
+                    (0x20 === body[valueStart] || 0x09 === body[valueStart])
+                ) {
+                    ++valueStart;
+                }
+                const value = body
+                    .toString(
+                        'latin1',
+                        valueStart,
+                        Math.min(lineEnd, valueStart + CHARSET_KLUDGE_MAX_LENGTH)
+                    )
+                    .trim();
+                if (value) {
+                    ('CHRS' === name[1].toUpperCase() ? chrs : charset).push(value);
+                }
+            }
+        }
+
+        lineStart = lineEnd + 1;
+    }
+
+    if (chrs.length > 0) {
+        return chrs;
+    }
+    return charset.length > 0 ? charset : undefined;
+}
+
 class PacketHeader {
     constructor(origAddr, destAddr, version, createdMoment) {
         const EMPTY_ADDRESS = {
@@ -551,116 +748,68 @@ function Packet(options) {
             }
         }
 
-        let encoding = 'cp437';
+        //
+        //  Everything below needs a Buffer of the body alone. Packet reading
+        //  hands one over; a caller may still pass the plain Array of bytes,
+        //  closing NUL included, that binary-parser used to produce (#1298:
+        //  read as an Array, the CHRS kludge and SAUCE were never found).
+        //
+        if (!Buffer.isBuffer(messageBodyBuffer)) {
+            messageBodyBuffer = Buffer.from(messageBodyBuffer);
+        }
+        if (
+            messageBodyBuffer.length > 0 &&
+            0x00 === messageBodyBuffer[messageBodyBuffer.length - 1]
+        ) {
+            messageBodyBuffer = messageBodyBuffer.subarray(
+                0,
+                messageBodyBuffer.length - 1
+            );
+        }
 
         async.series(
             [
                 function extractSauce(callback) {
-                    //  :TODO: This is wrong: SAUCE may not have EOF marker for one, also if it's
-                    //  present, we need to extract it but keep the rest of hte message intact as it likely
-                    //  has SEEN-BY, PATH, and other kludge information *appended*
-                    const sauceHeaderPosition = messageBodyBuffer.indexOf(
-                        FTN_MESSAGE_SAUCE_HEADER
-                    );
-                    if (sauceHeaderPosition > -1) {
-                        sauce.readSAUCE(
-                            messageBodyBuffer.slice(
-                                sauceHeaderPosition,
-                                sauceHeaderPosition + sauce.SAUCE_SIZE
-                            ),
-                            (err, theSauce) => {
-                                if (!err) {
-                                    //  we read some SAUCE - don't re-process that portion into the body
-                                    messageBodyBuffer = Buffer.concat([
-                                        messageBodyBuffer.slice(0, sauceHeaderPosition),
-                                        messageBodyBuffer.slice(
-                                            sauceHeaderPosition + sauce.SAUCE_SIZE
-                                        ),
-                                    ]);
-                                    messageBodyData.sauce = theSauce;
-                                } else {
-                                    Log.warn(
-                                        { error: err.message },
-                                        'Found what looks like to be a SAUCE record, but failed to read'
-                                    );
-                                }
-                                return callback(null); //  failure to read SAUCE is OK
-                            }
-                        );
-                    } else {
-                        callback(null);
-                    }
-                },
-                function extractChrsAndDetermineEncoding(callback) {
-                    //
-                    //  From FTS-5003.001:
-                    //  "The CHRS control line is formatted as follows:
-                    //
-                    //  ^ACHRS: <identifier> <level>
-                    //
-                    //  Where <identifier> is a character string of no more than eight (8)
-                    //  ASCII characters identifying the character set or character encoding
-                    //  scheme used, and level is a positive integer value describing what
-                    //  level of CHRS the  message is written in."
-                    //
-                    //  Also according to the spec, the deprecated "CHARSET" value may be used
-                    //  :TODO: Look into CHARSET more - should we bother supporting it?
-                    //  :TODO: See encodingFromHeader() for CHRS/CHARSET support @ https://github.com/Mithgol/node-fidonet-jam
-                    const FTN_CHRS_PREFIX = Buffer.from([
-                        0x01, 0x43, 0x48, 0x52, 0x53, 0x3a, 0x20,
-                    ]); //  "\x01CHRS:"
-                    const FTN_CHRS_SUFFIX = Buffer.from([0x0d]);
-
-                    let chrsPrefixIndex = messageBodyBuffer.indexOf(FTN_CHRS_PREFIX);
-                    if (chrsPrefixIndex < 0) {
-                        return callback(null);
-                    }
-
-                    chrsPrefixIndex += FTN_CHRS_PREFIX.length;
-
-                    const chrsEndIndex = messageBodyBuffer.indexOf(
-                        FTN_CHRS_SUFFIX,
-                        chrsPrefixIndex
-                    );
-                    if (chrsEndIndex < 0) {
-                        return callback(null);
-                    }
-
-                    let chrsContent = messageBodyBuffer.slice(
-                        chrsPrefixIndex,
-                        chrsEndIndex
-                    );
-                    if (0 === chrsContent.length) {
-                        return callback(null);
-                    }
-
-                    chrsContent = iconv.decode(chrsContent, 'CP437');
-                    const chrsEncoding =
-                        ftn.getEncodingFromCharacterSetIdentifier(chrsContent);
-                    if (chrsEncoding) {
-                        encoding = chrsEncoding;
+                    const result = removeSauceTrailers(messageBodyBuffer);
+                    messageBodyBuffer = result.body;
+                    if (result.sauce) {
+                        messageBodyData.sauce = result.sauce;
                     }
                     return callback(null);
                 },
                 function extractMessageData(callback) {
                     //
-                    //  Decode |messageBodyBuffer| using |encoding| defaulted or detected above
+                    //  The CHRS kludge says what the body should be in; the
+                    //  bytes have the last word (see getMessageBodyEncoding()).
                     //
-                    //  :TODO: Look into \xec thing more - document
+                    const choice = ftn.getMessageBodyEncoding(
+                        messageBodyBuffer,
+                        getCharacterSetKludges(messageBodyBuffer)
+                    );
+                    messageBodyData.encoding = choice;
+
                     let decoded;
                     try {
-                        decoded = iconv.decode(messageBodyBuffer, encoding);
+                        decoded = ftn.decodeMessageBody(messageBodyBuffer, choice);
                     } catch (e) {
                         Log.debug(
-                            { encoding: encoding, error: e.toString() },
+                            { encoding: choice.encoding, error: e.toString() },
                             'Error decoding. Falling back to ASCII'
                         );
                         decoded = iconv.decode(messageBodyBuffer, 'ascii');
                     }
 
-                    const messageLines = strUtil.splitTextAtTerms(
-                        decoded.replace(/\xec/g, '')
-                    );
+                    //
+                    //  A "soft" carriage return, 0x8D, decodes to U+00EC in
+                    //  CP437 and CP850 and is dropped there. In any other
+                    //  encoding the character is text: U+00EC is a letter in
+                    //  ISO-8859-1 and UTF-8, and 0x8D is a letter in CP866.
+                    //
+                    if ('cp437' === choice.encoding || 'cp850' === choice.encoding) {
+                        decoded = decoded.replace(/\xec/g, '');
+                    }
+
+                    const messageLines = strUtil.splitTextAtTerms(decoded);
                     const isOriginLine = line => /^[ ]{1,2}\* Origin: /.test(line); //  to spec is " * Origin: ..."
                     const isPathLine = line =>
                         FTN_MESSAGE_KLUDGE_PREFIX === line.charAt(0) &&
@@ -678,6 +827,20 @@ function Packet(options) {
                     );
                     if (-1 === endOfText) {
                         endOfText = messageLines.length;
+                    }
+
+                    //
+                    //  The body used to arrive with its closing NUL, which made
+                    //  the last "line" "\0": dropped when past the end of the
+                    //  text, kept in it otherwise. Without the NUL that line is
+                    //  empty; drop it in the same case, so the stored text (and
+                    //  the message UUID made from it) stays as it was.
+                    //
+                    if (
+                        endOfText < messageLines.length - 1 &&
+                        '' === messageLines[messageLines.length - 1]
+                    ) {
+                        messageLines.pop();
                     }
 
                     //
@@ -919,16 +1082,8 @@ function Packet(options) {
             });
         }
 
-        //
-        //  The body as the parser has always handed it on: an array of bytes,
-        //  terminating NUL included. processMessageBody() looks for SAUCE and
-        //  CHRS with indexOf(), which finds neither in an array; handed a
-        //  Buffer it would start decoding some bodies differently, and the
-        //  message UUID is made from the decoded text.
-        //
-        msgData.message = Array.from(
-            packetBuffer.subarray(msgData.bodyOffset, bodyEnd + 1)
-        );
+        //  the body alone, without its terminating NUL
+        msgData.message = packetBuffer.subarray(msgData.bodyOffset, bodyEnd);
 
         //
         //  The message body itself is a special beast as it may
@@ -981,6 +1136,21 @@ function Packet(options) {
             //  One value for each single-valued kludge, a list for PATH/Via:
             //  everything downstream reads them that way.
             msg.meta.FtnKludge = ftn.normalizeKludges(messageBodyData.kludgeLines);
+
+            //
+            //  When the text is not in the encoding its CHRS kludge declares
+            //  (none declared means CP437, the FTN default), keep the one it
+            //  is in: export and relay read it ahead of the kludge, so the
+            //  text goes out as it arrived, with a CHRS that says so.
+            //
+            const explicitEncoding = getExplicitEncoding(
+                messageBodyData.encoding,
+                msg.meta.FtnKludge.CHRS
+            );
+            if (explicitEncoding) {
+                msg.meta.System[Message.SystemMetaNames.ExplicitEncoding] =
+                    explicitEncoding;
+            }
 
             if (messageBodyData.tearLine) {
                 msg.meta.FtnProperty.ftn_tear_line = messageBodyData.tearLine;

@@ -788,8 +788,9 @@ function FTNMessageScanTossModule() {
         if (explicitEncoding) {
             encoding = explicitEncoding;
         } else if (message.meta.FtnKludge.CHRS) {
-            const encFromChars = ftnUtil.getEncodingFromCharacterSetIdentifier(
-                message.meta.FtnKludge.CHRS
+            const encFromChars = ftnUtil.getExportEncodingFromCharacterSet(
+                message.meta.FtnKludge.CHRS,
+                message
             );
             if (encFromChars) {
                 encoding = encFromChars;
