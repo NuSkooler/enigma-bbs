@@ -1002,4 +1002,100 @@ describe('BSO .bsy flow file lock', function () {
             assert.equal(await waiting, true);
         });
     });
+
+    //
+    //  #1082: Node's default SIGINT/SIGTERM action ends the process without
+    //  the 'exit' event, so a ^C'd oputil command left its .bsy behind. A
+    //  process that opts in (oputil) releases its locks and exits 130 / 143,
+    //  but only while it holds one.
+    //
+    describe('exitOnSignalWhileHeld (#1082)', function () {
+        this.timeout(10000);
+
+        const { spawn } = require('child_process');
+        const lockModule = JSON.stringify(require.resolve('../core/bso_lock.js'));
+
+        //  A child that opts in, runs |script| (with bsoLock and the lock
+        //  path in scope), prints "ready" and waits to be signalled.
+        function runChild(script, signal) {
+            return new Promise((resolve, reject) => {
+                const child = spawn(
+                    process.execPath,
+                    [
+                        '-e',
+                        `const bsoLock = require(${lockModule});
+                        const bsyPath = process.argv[1];
+                        bsoLock.exitOnSignalWhileHeld();
+                        setInterval(() => {}, 1000);
+                        (async () => { ${script} })().then(
+                            () => process.stdout.write('ready\\n'),
+                            err => { console.error(err); process.exit(99); }
+                        );`,
+                        bsyPath,
+                    ],
+                    { stdio: ['ignore', 'pipe', 'pipe'] }
+                );
+                let stderr = '';
+                child.stderr.on('data', d => (stderr += d));
+                child.stdout.on('data', d => {
+                    if (String(d).includes('ready')) {
+                        child.kill(signal);
+                    }
+                });
+                child.on('error', reject);
+                child.on('exit', (code, sig) => resolve({ code, signal: sig, stderr }));
+            });
+        }
+
+        it('releases a held lock and exits 130 on SIGINT', async () => {
+            const res = await runChild(
+                'if (!(await bsoLock.acquire(bsyPath))) throw new Error("not taken");',
+                'SIGINT'
+            );
+            assert.equal(res.code, 130, res.stderr);
+            assert.ok(!fs.existsSync(bsyPath), 'the .bsy was left behind');
+        });
+
+        it('releases a held lock and exits 143 on SIGTERM', async () => {
+            const res = await runChild(
+                'if (!(await bsoLock.acquire(bsyPath))) throw new Error("not taken");',
+                'SIGTERM'
+            );
+            assert.equal(res.code, 143, res.stderr);
+            assert.ok(!fs.existsSync(bsyPath), 'the .bsy was left behind');
+        });
+
+        it('leaves the default action alone once nothing is held', async () => {
+            const res = await runChild(
+                'await bsoLock.acquire(bsyPath); await bsoLock.release(bsyPath);',
+                'SIGINT'
+            );
+            assert.equal(res.code, null, res.stderr);
+            assert.equal(res.signal, 'SIGINT');
+        });
+
+        it('has a handler installed only while a lock is held, and only when opted in', async () => {
+            const before = process.listenerCount('SIGINT');
+            const beforeTerm = process.listenerCount('SIGTERM');
+
+            assert.ok(await bsoLock.acquire(bsyPath));
+            assert.equal(process.listenerCount('SIGINT'), before, 'not opted in');
+            await bsoLock.release(bsyPath);
+
+            bsoLock.exitOnSignalWhileHeld();
+            try {
+                assert.equal(process.listenerCount('SIGINT'), before, 'nothing held');
+                assert.ok(await bsoLock.acquire(bsyPath));
+                assert.equal(process.listenerCount('SIGINT'), before + 1);
+                assert.equal(process.listenerCount('SIGTERM'), beforeTerm + 1);
+                await bsoLock.release(bsyPath);
+                assert.equal(process.listenerCount('SIGINT'), before);
+                assert.equal(process.listenerCount('SIGTERM'), beforeTerm);
+            } finally {
+                bsoLock.exitOnSignalWhileHeld(false);
+                await bsoLock.release(bsyPath);
+            }
+            assert.equal(process.listenerCount('SIGINT'), before);
+        });
+    });
 });
