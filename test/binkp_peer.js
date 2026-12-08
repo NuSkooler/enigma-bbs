@@ -88,6 +88,13 @@ class ScriptedPeer {
     //                             whenever ND mode is not in play
     //    optsAfterOk: boolean   — send the OPT frame after M_OK rather than
     //                             before it, as clrghouz does
+    //    optsAfterOkDelayMs: number — with |optsAfterOk|, send that OPT this
+    //                             long after M_OK, so it arrives in a read of
+    //                             its own rather than with M_OK
+    //    verText    : string    — the whole VER value to send, in place of
+    //                             binkd's
+    //    afterOk    : (peer) => void — called once M_OK (and any OPT sent
+    //                             with it) has gone out, to send more frames
     //    eobWithoutGots: boolean — send M_EOB once the queue is empty, without
     //                             waiting for the files to be acknowledged,
     //                             the way an ENiGMA sender does (issue #1043).
@@ -157,7 +164,10 @@ class ScriptedPeer {
         this._send(Commands.M_NUL, 'SYS Scripted Peer');
         //  |noVer| models a peer that never identifies its protocol version,
         //  which has to be read conservatively rather than assumed to be 1.1.
-        if (!this.opts.noVer) {
+        //  |verText| replaces the whole VER value.
+        if (this.opts.verText) {
+            this._send(Commands.M_NUL, `VER ${this.opts.verText}`);
+        } else if (!this.opts.noVer) {
             this._send(
                 Commands.M_NUL,
                 `VER binkd/1.1a-115/Linux binkp/${this.opts.protocolVer || '1.1'}`
@@ -228,9 +238,17 @@ class ScriptedPeer {
         this._send(Commands.M_OK, this.opts.secure ? 'secure' : 'non-secure');
         if (opts.length && this.opts.optsAfterOk) {
             //  clrghouz confirms its options after M_OK, not before as binkd does
-            this._send(Commands.M_NUL, `OPT ${opts.join(' ')}`);
+            const sendOpts = () => this._send(Commands.M_NUL, `OPT ${opts.join(' ')}`);
+            if (this.opts.optsAfterOkDelayMs > 0) {
+                setTimeout(sendOpts, this.opts.optsAfterOkDelayMs);
+            } else {
+                sendOpts();
+            }
         }
         this.state = 'transfer';
+        if (this.opts.afterOk) {
+            this.opts.afterOk(this);
+        }
         this._sendNext();
     }
 
