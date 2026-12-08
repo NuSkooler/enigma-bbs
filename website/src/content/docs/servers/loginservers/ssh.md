@@ -70,7 +70,7 @@ loginServers: {
 
 ## Generate a SSH Private Key
 
-To utilize the SSH server, an SSH Private Key (PK) will need generated. `oputil`, OpenSSH or (with some versions) OpenSSL can be used for this task. All of them should write the key to `config/security/ssh_private_key.pem`, the default for `privateKeyPem`.
+To utilize the SSH server, an SSH Private Key (PK) will need generated. `oputil`, OpenSSH or (with some versions) OpenSSL can be used for this task. `oputil` writes the key to the file set in `privateKeyPem`; with the other tools, write it to `config/security/ssh_private_key.pem` (the default for `privateKeyPem`) or set `privateKeyPem` to where you put it.
 
 ### oputil (Simplest)
 
@@ -80,9 +80,21 @@ From the root directory of the ENiGMA BBS, run:
 ./oputil.js ssh create
 ```
 
-You are asked to confirm (the default is no), then for a password of at least 8 characters. The tool creates `config/security/` if needed and writes a 2048 bit RSA key there as an encrypted PEM (PKCS#1, AES-128), using `openssl`, which must be installed and on your path. Use the password you entered as the value of `privateKeyPass` in the configuration.
+The key is written to the file the SSH server reads: `privateKeyPem` from your configuration, which by default is `config/security/ssh_private_key.pem` under the ENiGMA install directory, wherever you run the command from. A relative `privateKeyPem` is taken relative to the current directory, as it is when the server reads it. The full path is shown when you are asked to confirm (the default is no).
 
-*Note:* If `config/security/ssh_private_key.pem` already exists, make sure you want to replace it before running the command. Existing callers' clients will see a changed host key.
+If a key already exists there, you are asked a second time whether to replace it (again the default is no): callers' SSH clients will see a new host key and may warn about it or refuse to connect until they accept it. `--force` skips that second question; the first confirmation is still asked.
+
+You are then asked for the SSH host key passphrase, at least 8 characters, twice. It is not shown as you type. The tool creates the directory if needed and writes a 2048 bit RSA key as an encrypted PEM (PKCS#1, AES-128) with mode `0600`. It needs nothing besides Node.js; `openssl` is not used.
+
+When it finishes it prints where the key was written. Set `privateKeyPass` in the configuration to the passphrase you entered (the tool does not change your configuration):
+
+```hjson
+loginServers: {
+    ssh: {
+        privateKeyPass: "the passphrase you entered"
+    }
+}
+```
 
 ### OpenSSH
 
