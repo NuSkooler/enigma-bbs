@@ -82,9 +82,11 @@ From the root directory of the ENiGMA BBS, run:
 
 The key is written to the file the SSH server reads: `privateKeyPem` from your configuration, which by default is `config/security/ssh_private_key.pem` under the ENiGMA install directory, wherever you run the command from. A relative `privateKeyPem` is taken relative to the current directory, as it is when the server reads it. The full path is shown when you are asked to confirm (the default is no).
 
-If a key already exists there, you are asked a second time whether to replace it (again the default is no): callers' SSH clients will see a new host key and may warn about it or refuse to connect until they accept it. `--force` skips that second question; the first confirmation is still asked.
+If a key already exists there, you are asked a second time whether to replace it (again the default is no): callers' SSH clients will see a new host key and may warn about it or refuse to connect until they accept it. `--force` skips that second question; the first confirmation is still asked. If the path is a symbolic link, the question says so: the link is replaced by the new file, and the file it pointed to is left alone.
 
-You are then asked for the SSH host key passphrase, at least 8 characters, twice. It is not shown as you type. The tool creates the directory if needed and writes a 2048 bit RSA key as an encrypted PEM (PKCS#1, AES-128) with mode `0600`. It needs nothing besides Node.js; `openssl` is not used.
+You are then asked for the SSH host key passphrase, twice. It is not shown as you type, must be at least 8 characters, and cannot start or end with a space. The tool creates the directory if needed (with mode `0700`; an existing directory is left as it is) and writes a 2048 bit RSA key as an encrypted PEM (PKCS#1, AES-128) with mode `0600`. It needs nothing besides Node.js; `openssl` is not used.
+
+The key file is new, even when it replaces one, and is owned by the account that runs the command. Run it as the account the BBS runs under, or the server cannot read the key. After a replace, the tool says so if the old key had a different owner.
 
 When it finishes it prints where the key was written. Set `privateKeyPass` in the configuration to the passphrase you entered (the tool does not change your configuration):
 

@@ -22,6 +22,8 @@ exports.handleSSHKeyCommand = handleSSHKeyCommand;
 
 //  for tests
 exports.getHostKeyPath = getHostKeyPath;
+exports.getExistingTarget = getExistingTarget;
+exports.getOwnershipHint = getOwnershipHint;
 exports.getCreateQuestions = getCreateQuestions;
 exports.checkPassphrase = checkPassphrase;
 exports.generateHostKey = generateHostKey;
@@ -31,6 +33,7 @@ exports.MINIMUM_PASSPHRASE_LENGTH = 8;
 
 const MINIMUM_PASSPHRASE_LENGTH = exports.MINIMUM_PASSPHRASE_LENGTH;
 const HOST_KEY_FILE_MODE = 0o600;
+const HOST_KEY_DIR_MODE = 0o700;
 
 //
 //  The file the SSH server reads: loginServers.ssh.privateKeyPem. Its default
@@ -47,7 +50,63 @@ function getHostKeyPath(config) {
     return paths.resolve(keyPath);
 }
 
-function getCreateQuestions({ keyPath, exists, force }) {
+//
+//  What is at |keyPath| now, or null for nothing. lstat, so a symbolic link
+//  counts even when what it points to is gone. |uid| is the owner of the file
+//  the server reads (the link's target, when there is one).
+//
+function getExistingTarget(keyPath) {
+    let lst;
+    try {
+        lst = fs.lstatSync(keyPath);
+    } catch (e) {
+        if ('ENOENT' === e.code) {
+            return null;
+        }
+        throw e;
+    }
+
+    const existing = { isSymbolicLink: lst.isSymbolicLink(), uid: lst.uid };
+    if (existing.isSymbolicLink) {
+        existing.linkTarget = fs.readlinkSync(keyPath);
+        try {
+            existing.uid = fs.statSync(keyPath).uid;
+        } catch (e) {
+            //  dangling: keep the link's own owner
+        }
+    }
+    return existing;
+}
+
+//
+//  A replaced key is a new file, owned by whoever runs oputil. If that is not
+//  who owned the old one, the BBS (running as that owner) may not be able to
+//  read it.
+//
+function getOwnershipHint(existing, uid) {
+    if (!existing || 'number' !== typeof uid || existing.uid === uid) {
+        return null;
+    }
+    return (
+        `The new key is owned by the account that ran this command (uid ${uid}); ` +
+        `the old one was owned by uid ${existing.uid}. ` +
+        'Make sure the account the BBS runs under can read it.'
+    );
+}
+
+//  Returns an error message, or null when |input| can be the passphrase.
+function checkPassphraseValue(input) {
+    input = input || '';
+    if (input.length < MINIMUM_PASSPHRASE_LENGTH) {
+        return `The passphrase must be at least ${MINIMUM_PASSPHRASE_LENGTH} characters.`;
+    }
+    if (input !== input.trim()) {
+        return 'The passphrase cannot start or end with a space.';
+    }
+    return null;
+}
+
+function getCreateQuestions({ keyPath, existing, force }) {
     const questions = [
         {
             name: 'createNew',
@@ -57,10 +116,13 @@ function getCreateQuestions({ keyPath, exists, force }) {
         },
     ];
 
-    if (exists && !force) {
+    if (existing && !force) {
+        const what = existing.isSymbolicLink
+            ? `${keyPath} is a symbolic link to ${existing.linkTarget}; replacing it writes a new file in its place.`
+            : `${keyPath} already exists.`;
         questions.push({
             name: 'replaceExisting',
-            message: `${keyPath} already exists. Replace it? Callers will see a new host key.`,
+            message: `${what} Replace it? Callers will see a new host key.`,
             type: 'confirm',
             default: false,
             when: answers => answers.createNew,
@@ -68,7 +130,7 @@ function getCreateQuestions({ keyPath, exists, force }) {
     }
 
     const wanted = answers =>
-        answers.createNew && (!exists || force || answers.replaceExisting);
+        answers.createNew && (!existing || force || answers.replaceExisting);
 
     questions.push(
         {
@@ -77,9 +139,7 @@ function getCreateQuestions({ keyPath, exists, force }) {
             type: 'password',
             mask: '*',
             when: wanted,
-            validate: input =>
-                (input || '').trim().length >= MINIMUM_PASSPHRASE_LENGTH ||
-                `The passphrase must be at least ${MINIMUM_PASSPHRASE_LENGTH} characters.`,
+            validate: input => checkPassphraseValue(input) || true,
         },
         {
             name: 'passphraseConfirm',
@@ -93,13 +153,17 @@ function getCreateQuestions({ keyPath, exists, force }) {
     return questions;
 }
 
-//  Returns an error message, or null when the passphrase can be used.
+//
+//  Returns an error message, or null when the passphrase can be used. Taken
+//  as typed: the server hands privateKeyPass to ssh2 as it is, so trimming
+//  here would make the key and the configuration disagree.
+//
 function checkPassphrase(passphrase, confirm) {
-    passphrase = (passphrase || '').trim();
-    if (passphrase.length < MINIMUM_PASSPHRASE_LENGTH) {
-        return `The passphrase must be at least ${MINIMUM_PASSPHRASE_LENGTH} characters.`;
+    const problem = checkPassphraseValue(passphrase);
+    if (problem) {
+        return problem;
     }
-    if (passphrase !== (confirm || '').trim()) {
+    if (passphrase !== confirm) {
         return 'The passphrases do not match.';
     }
     return null;
@@ -133,7 +197,8 @@ function generateHostKey(passphrase, cb) {
 }
 
 //
-//  Writes |pem| to |keyPath| with mode 0600, creating the directory. Without
+//  Writes |pem| to |keyPath| with mode 0600, creating the directory (0700) if
+//  it is not there; an existing directory is left as it is. Without
 //  |replace| an existing file is an error (EEXIST) and is left alone. With it,
 //  the key goes to a temporary file in the same directory that is then renamed
 //  over the old one, so the new file has 0600 whatever the old one had, and a
@@ -141,7 +206,10 @@ function generateHostKey(passphrase, cb) {
 //
 function writeHostKey(keyPath, pem, { replace = false } = {}, cb) {
     try {
-        fs.mkdirSync(paths.dirname(keyPath), { recursive: true });
+        fs.mkdirSync(paths.dirname(keyPath), {
+            recursive: true,
+            mode: HOST_KEY_DIR_MODE,
+        });
 
         if (!replace) {
             fs.writeFileSync(keyPath, pem, { mode: HOST_KEY_FILE_MODE, flag: 'wx' });
@@ -171,7 +239,7 @@ function writeHostKey(keyPath, pem, { replace = false } = {}, cb) {
 }
 
 function createHostKey({ keyPath, passphrase, replace = false }, cb) {
-    if (!replace && fs.existsSync(keyPath)) {
+    if (!replace && getExistingTarget(keyPath)) {
         const err = new Error(`${keyPath} already exists`);
         err.code = 'EEXIST';
         return cb(err);
@@ -202,11 +270,16 @@ function createNew(cb) {
                     );
                 }
 
-                const exists = fs.existsSync(keyPath);
-                getAnswers(getCreateQuestions({ keyPath, exists, force }), answers => {
+                let existing;
+                try {
+                    existing = getExistingTarget(keyPath);
+                } catch (e) {
+                    return callback(e);
+                }
+                getAnswers(getCreateQuestions({ keyPath, existing, force }), answers => {
                     if (
                         !answers.createNew ||
-                        (exists && !force && !answers.replaceExisting)
+                        (existing && !force && !answers.replaceExisting)
                     ) {
                         console.info('No key was written.');
                         return callback('exit');
@@ -222,8 +295,9 @@ function createNew(cb) {
 
                     return callback(null, {
                         keyPath,
-                        passphrase: answers.passphrase.trim(),
-                        replace: exists,
+                        passphrase: answers.passphrase,
+                        replace: !!existing,
+                        existing,
                     });
                 });
             },
@@ -238,6 +312,13 @@ function createNew(cb) {
                     console.info(
                         'Set loginServers.ssh.privateKeyPass in your configuration to the passphrase you entered.'
                     );
+                    const hint = getOwnershipHint(
+                        opts.existing,
+                        process.getuid ? process.getuid() : undefined
+                    );
+                    if (hint) {
+                        console.info(hint);
+                    }
                     return callback(null);
                 });
             },

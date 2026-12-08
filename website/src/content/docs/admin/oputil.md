@@ -194,7 +194,8 @@ Actions:
                               loginServers.ssh.privateKeyPem. Asks to confirm,
                               and asks again before replacing an existing key.
                               Set loginServers.ssh.privateKeyPass to the
-                              passphrase you enter.
+                              passphrase you enter. Run it as the account the
+                              BBS runs under, or the server cannot read the key.
 
 create arguments:
   --force                     Replace an existing key without the second
@@ -203,7 +204,7 @@ create arguments:
 
 | Action    | Description       | Examples                              |
 |-----------|-------------------|---------------------------------------|
-| `create`  | Generates a 2048 bit RSA host key and writes it, with mode `0600`, to `loginServers.ssh.privateKeyPem` (by default `config/security/ssh_private_key.pem` under the install directory). You are asked to confirm, and asked again before an existing key is replaced (`--force` skips the second question). The passphrase is asked for twice, masked, and must be at least 8 characters; set it as `privateKeyPass`. Does not need `openssl`. See [Generate a SSH Private Key](../servers/loginservers/ssh.md#generate-a-ssh-private-key). | `./oputil.js ssh create`<br/>`./oputil.js ssh create --force` |
+| `create`  | Generates a 2048 bit RSA host key and writes it, with mode `0600`, to `loginServers.ssh.privateKeyPem` (by default `config/security/ssh_private_key.pem` under the install directory). You are asked to confirm, and asked again before an existing key is replaced (`--force` skips the second question). The passphrase is asked for twice, masked, must be at least 8 characters and cannot start or end with a space; set it as `privateKeyPass`. Run it as the account the BBS runs under, since the key file it writes is owned by whoever runs it. Does not need `openssl`. See [Generate a SSH Private Key](../servers/loginservers/ssh.md#generate-a-ssh-private-key). | `./oputil.js ssh create`<br/>`./oputil.js ssh create --force` |
 
 ## ActivityPub
 The `ap` command manages ActivityPub for local users. The web server and the ActivityPub handler must be enabled; see [ActivityPub Handler](../servers/contentservers/activitypub-handler.md).

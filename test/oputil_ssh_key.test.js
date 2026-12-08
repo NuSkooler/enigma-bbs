@@ -98,12 +98,14 @@ describe('oputil ssh create', function () {
     });
 
     describe('createHostKey()', () => {
-        it('writes a 0600 key the server loads with the passphrase, creating the directory', async () => {
+        it('writes a 0600 key the server loads with the passphrase, creating the directory 0700', async () => {
             const keyPath = path.join(tmpDir, 'new', 'security', 'ssh_private_key.pem');
             await createHostKeyAsync(sshKey, { keyPath, passphrase: PASSPHRASE });
 
             if (checkMode) {
                 assert.equal(fs.statSync(keyPath).mode & 0o777, 0o600);
+                assert.equal(fs.statSync(path.dirname(keyPath)).mode & 0o777, 0o700);
+                assert.equal(fs.statSync(path.join(tmpDir, 'new')).mode & 0o777, 0o700);
             }
 
             //  the same form as `openssl rsa -aes128 -traditional`
@@ -117,6 +119,30 @@ describe('oputil ssh create', function () {
             assert.equal(parsed.type, 'ssh-rsa');
 
             assert.doesNotThrow(() => loadLikeServer(keyPath, PASSPHRASE));
+        });
+
+        it('leaves the mode of an existing directory alone', async () => {
+            const dir = path.join(tmpDir, 'existing-dir');
+            await fsp.mkdir(dir);
+            await fsp.chmod(dir, 0o755);
+
+            await createHostKeyAsync(sshKey, {
+                keyPath: path.join(dir, 'host.pem'),
+                passphrase: PASSPHRASE,
+            });
+
+            if (checkMode) {
+                assert.equal(fs.statSync(dir).mode & 0o777, 0o755);
+            }
+        });
+
+        it('uses the passphrase as typed, edge spaces and all', async () => {
+            const keyPath = path.join(tmpDir, 'as-typed', 'host.pem');
+            const spaced = ' spaced passphrase ';
+            await createHostKeyAsync(sshKey, { keyPath, passphrase: spaced });
+
+            assert.doesNotThrow(() => loadLikeServer(keyPath, spaced));
+            assert.throws(() => loadLikeServer(keyPath, spaced.trim()));
         });
 
         it('produces a key the server refuses with the wrong passphrase or none', async () => {
@@ -161,18 +187,99 @@ describe('oputil ssh create', function () {
         });
     });
 
+    (checkMode ? describe : describe.skip)('symbolic links', () => {
+        it('counts a dangling link as an existing key, and leaves it alone unless told to replace it', async () => {
+            const dir = path.join(tmpDir, 'dangling');
+            const keyPath = path.join(dir, 'host.pem');
+            await fsp.mkdir(dir);
+            await fsp.symlink(path.join(dir, 'gone.pem'), keyPath);
+
+            assert.deepEqual(sshKey.getExistingTarget(keyPath), {
+                isSymbolicLink: true,
+                linkTarget: path.join(dir, 'gone.pem'),
+                uid: fs.lstatSync(keyPath).uid,
+            });
+
+            await assert.rejects(
+                createHostKeyAsync(sshKey, { keyPath, passphrase: PASSPHRASE }),
+                err => 'EEXIST' === err.code
+            );
+            assert.ok(fs.lstatSync(keyPath).isSymbolicLink());
+
+            await createHostKeyAsync(sshKey, {
+                keyPath,
+                passphrase: PASSPHRASE,
+                replace: true,
+            });
+            assert.ok(fs.lstatSync(keyPath).isFile());
+            assert.doesNotThrow(() => loadLikeServer(keyPath, PASSPHRASE));
+        });
+
+        it('replaces a link with a new file, leaving the file it pointed to alone', async () => {
+            const dir = path.join(tmpDir, 'live-link');
+            const target = path.join(dir, 'real.pem');
+            const keyPath = path.join(dir, 'host.pem');
+            await fsp.mkdir(dir);
+            await fsp.writeFile(target, 'OLD KEY');
+            await fsp.symlink(target, keyPath);
+
+            await createHostKeyAsync(sshKey, {
+                keyPath,
+                passphrase: PASSPHRASE,
+                replace: true,
+            });
+
+            assert.ok(fs.lstatSync(keyPath).isFile());
+            assert.equal(await fsp.readFile(target, 'utf8'), 'OLD KEY');
+        });
+    });
+
+    describe('getExistingTarget()', () => {
+        it('returns null for nothing, and the owner for a file', async () => {
+            assert.equal(
+                sshKey.getExistingTarget(path.join(tmpDir, 'nothing.pem')),
+                null
+            );
+
+            const keyPath = path.join(tmpDir, 'plain.pem');
+            await fsp.writeFile(keyPath, 'KEY');
+            assert.deepEqual(sshKey.getExistingTarget(keyPath), {
+                isSymbolicLink: false,
+                uid: fs.statSync(keyPath).uid,
+            });
+        });
+    });
+
+    describe('getOwnershipHint()', () => {
+        it('speaks up only when the old key had another owner', () => {
+            assert.equal(sshKey.getOwnershipHint(null, 1000), null);
+            assert.equal(sshKey.getOwnershipHint({ uid: 1000 }, 1000), null);
+            assert.equal(sshKey.getOwnershipHint({ uid: 1000 }, undefined), null);
+
+            const hint = sshKey.getOwnershipHint({ uid: 1001 }, 1000);
+            assert.match(hint, /uid 1000/);
+            assert.match(hint, /uid 1001/);
+            assert.match(hint, /account the BBS runs under/);
+        });
+    });
+
     describe('getCreateQuestions()', () => {
         const keyPath = '/bbs/config/security/ssh_private_key.pem';
+        const file = { isSymbolicLink: false, uid: 1000 };
         const names = qs => qs.map(q => q.name);
         const byName = (qs, name) => qs.find(q => q.name === name);
 
         it('asks again, defaulting to no, when a key exists', () => {
-            const qs = sshKey.getCreateQuestions({ keyPath, exists: true, force: false });
+            const qs = sshKey.getCreateQuestions({
+                keyPath,
+                existing: file,
+                force: false,
+            });
             const replace = byName(qs, 'replaceExisting');
             assert.ok(replace);
             assert.equal(replace.type, 'confirm');
             assert.equal(replace.default, false);
-            assert.ok(replace.message.includes(keyPath));
+            assert.ok(replace.message.includes(`${keyPath} already exists.`));
 
             //  declining the replace asks for no passphrase
             const passphrase = byName(qs, 'passphrase');
@@ -186,10 +293,26 @@ describe('oputil ssh create', function () {
             );
         });
 
+        it('says when the key is a symbolic link, and to what', () => {
+            const qs = sshKey.getCreateQuestions({
+                keyPath,
+                existing: {
+                    isSymbolicLink: true,
+                    linkTarget: '/elsewhere/key.pem',
+                    uid: 0,
+                },
+                force: false,
+            });
+            assert.match(
+                byName(qs, 'replaceExisting').message,
+                /is a symbolic link to \/elsewhere\/key\.pem; replacing it writes a new file in its place/
+            );
+        });
+
         it('does not ask again with --force, or when there is no key', () => {
             for (const opts of [
-                { exists: true, force: true },
-                { exists: false, force: false },
+                { existing: file, force: true },
+                { existing: null, force: false },
             ]) {
                 const qs = sshKey.getCreateQuestions({ keyPath, ...opts });
                 assert.deepEqual(names(qs), [
@@ -202,7 +325,11 @@ describe('oputil ssh create', function () {
         });
 
         it('keeps the first confirmation, defaulting to no', () => {
-            const qs = sshKey.getCreateQuestions({ keyPath, exists: true, force: true });
+            const qs = sshKey.getCreateQuestions({
+                keyPath,
+                existing: file,
+                force: true,
+            });
             assert.equal(qs[0].name, 'createNew');
             assert.equal(qs[0].type, 'confirm');
             assert.equal(qs[0].default, false);
@@ -212,7 +339,7 @@ describe('oputil ssh create', function () {
         it('asks for the passphrase twice, masked', () => {
             const qs = sshKey.getCreateQuestions({
                 keyPath,
-                exists: false,
+                existing: null,
                 force: false,
             });
             for (const name of ['passphrase', 'passphraseConfirm']) {
@@ -225,15 +352,34 @@ describe('oputil ssh create', function () {
             const validate = byName(qs, 'passphrase').validate;
             assert.match(validate('1234567'), /at least 8 characters/);
             assert.equal(validate('12345678'), true);
+            assert.equal(validate('abc defg'), true);
+            assert.match(validate(' 12345678'), /cannot start or end with a space/);
+            assert.match(validate('12345678 '), /cannot start or end with a space/);
+            assert.match(validate('12345678\t'), /cannot start or end with a space/);
         });
     });
 
     describe('checkPassphrase()', () => {
-        it('needs at least 8 characters and a matching confirmation', () => {
+        it('needs at least 8 characters as typed and a matching confirmation', () => {
             assert.ok(sshKey.checkPassphrase('short', 'short'));
             assert.ok(sshKey.checkPassphrase('long enough', 'long enougH'));
             assert.equal(sshKey.checkPassphrase('long enough', 'long enough'), null);
-            assert.equal(sshKey.checkPassphrase(' long enough ', 'long enough'), null);
+        });
+
+        it('refuses a passphrase that starts or ends with whitespace, rather than trimming it', () => {
+            assert.match(
+                sshKey.checkPassphrase(' long enough', ' long enough'),
+                /cannot start or end with a space/
+            );
+            assert.match(
+                sshKey.checkPassphrase('long enough ', 'long enough '),
+                /cannot start or end with a space/
+            );
+            //  a confirmation with a stray space does not match
+            assert.match(
+                sshKey.checkPassphrase('long enough', 'long enough '),
+                /do not match/
+            );
         });
     });
 });

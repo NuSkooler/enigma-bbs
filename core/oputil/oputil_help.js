@@ -444,7 +444,8 @@ Actions:
                               loginServers.ssh.privateKeyPem. Asks to confirm,
                               and asks again before replacing an existing key.
                               Set loginServers.ssh.privateKeyPass to the
-                              passphrase you enter.
+                              passphrase you enter. Run it as the account the
+                              BBS runs under, or the server cannot read the key.
 
 create arguments:
   --force                     Replace an existing key without the second
