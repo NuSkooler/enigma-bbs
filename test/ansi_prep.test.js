@@ -245,11 +245,22 @@ describe('ansiPrep', () => {
             assert.ok(rows[2999].includes('line 2999'));
         });
 
-        it('renders a run of 20000 line feeds, up to the row ceiling, quickly', async () => {
+        it('renders a run of 20000 line feeds quickly', async () => {
             const start = Date.now();
             const out = await prep('top' + '\n'.repeat(20000) + 'bottom', { ...AUTO });
-            assert.equal(out.split('\r\n').length - 1, 0x3fff);
+            const rows = out.split('\r\n');
+            assert.equal(rows.length - 1, 20001);
+            assert.ok(rows[20000].includes('bottom'));
             assert.ok(Date.now() - start < 2000);
+        });
+
+        it('keeps every line of a body longer than 0x3fff lines', async () => {
+            const lines = Array.from({ length: 20000 }, (_, n) => `line ${n + 1}`);
+            const out = await prep(lines.join('\r\n'), { ...AUTO, cols: 79 });
+            const rows = out.split('\r\n');
+            assert.equal(rows.length - 1, 20000);
+            assert.ok(rows[16383].includes('line 16384'));
+            assert.ok(rows[19999].includes('line 20000'));
         });
 
         it('never fails and never lets a control through, on random input', () => {
