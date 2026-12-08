@@ -186,15 +186,25 @@ Colour is used when output is a terminal. Use `--no-colors` to turn it off (`--n
 The `ssh` command manages the SSH host key used by the [SSH login server](../servers/loginservers/ssh.md).
 
 ```
-usage: oputil.js ssh <action>
+usage: oputil.js ssh <action> [<arguments>]
 
 Actions:
-  create                      Create new SSH Keys
+  create                      Generate a new SSH host key and write it, with
+                              mode 0600, to the file the SSH server reads:
+                              loginServers.ssh.privateKeyPem. Asks to confirm,
+                              and asks again before replacing an existing key.
+                              Set loginServers.ssh.privateKeyPass to the
+                              passphrase you enter. Run it as the account the
+                              BBS runs under, or the server cannot read the key.
+
+create arguments:
+  --force                     Replace an existing key without the second
+                              question (the first confirmation is still asked)
 ```
 
 | Action    | Description       | Examples                              |
 |-----------|-------------------|---------------------------------------|
-| `create`  | Generates the host key at `config/security/ssh_private_key.pem`. You are asked to confirm and for a password of at least 8 characters, which becomes `privateKeyPass`. Requires `openssl`. See [Generate a SSH Private Key](../servers/loginservers/ssh.md#generate-a-ssh-private-key). | `./oputil.js ssh create` |
+| `create`  | Generates a 2048 bit RSA host key and writes it, with mode `0600`, to `loginServers.ssh.privateKeyPem` (by default `config/security/ssh_private_key.pem` under the install directory). You are asked to confirm, and asked again before an existing key is replaced (`--force` skips the second question). The passphrase is asked for twice, masked, must be at least 8 characters and cannot start or end with a space; set it as `privateKeyPass`. Run it as the account the BBS runs under, since the key file it writes is owned by whoever runs it. Does not need `openssl`. See [Generate a SSH Private Key](../servers/loginservers/ssh.md#generate-a-ssh-private-key). | `./oputil.js ssh create`<br/>`./oputil.js ssh create --force` |
 
 ## ActivityPub
 The `ap` command manages ActivityPub for local users. The web server and the ActivityPub handler must be enabled; see [ActivityPub Handler](../servers/contentservers/activitypub-handler.md).
