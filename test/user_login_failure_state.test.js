@@ -29,6 +29,8 @@ const ConfigLoader = require('../core/config_loader.js');
 
 const PreLoginThemeId = 'pre_login_theme';
 const UserThemeId = 'users_theme';
+//  theme.getPreLoginThemeId()'s answer, as prepareClient() chooses it
+const PreLoginRuleThemeId = 'pre_login_rule_theme';
 
 //
 //  The available themes, as the theme manager keeps them: a ConfigLoader per
@@ -132,6 +134,10 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             setClientTheme: (client, themeId) => {
                 themeSetWhenRecorded = recorded;
                 setTheme(client, themeId);
+            },
+            getPreLoginThemeId: client => {
+                assert.ok(client.user, 'asked for a client');
+                return PreLoginRuleThemeId;
             },
         },
         //  read once, as user_login.js loads
@@ -961,6 +967,93 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             checks.release();
             assert.ifError(await first);
             assert.deepEqual(oneMenu.calls, ['nextMenu']);
+        });
+    });
+
+    //
+    //  On SSH the login runs before the connection is accepted, so before
+    //  prepareClient() gives the client its pre-login theme: the theme id
+    //  kept to put back is undefined. A 2FA login that fails after the
+    //  second factor then gets the pre-login theme as prepareClient()
+    //  chooses it, not the emulation's default (#1277).
+    //
+    describe('SSH: a login that started before the client had a theme (#1277)', () => {
+        function sshClient() {
+            const state = makeClient({ twoFactor: true });
+            //  a new User, as the SSH client has before the login
+            delete state.user.properties[UserProps.ThemeId];
+            return state;
+        }
+
+        //
+        //  prepareClient() once the connection is accepted, with
+        //  theme.preLogin "*": its random pick, which the login under way
+        //  is given to put back (see LoginServerModule.prepareClient())
+        //
+        const RandomPickThemeId = 'random_pick';
+        function prepareClient(client) {
+            const LoginServerModule = require('../core/login_server_module.js');
+            const theme = require('../core/theme.js');
+            const saved = {
+                getPreLoginThemeId: theme.getPreLoginThemeId,
+                setClientTheme: theme.setClientTheme,
+            };
+            theme.getPreLoginThemeId = () => RandomPickThemeId;
+            theme.setClientTheme = setTheme;
+            try {
+                new LoginServerModule().prepareClient(client, err => assert.ifError(err));
+            } finally {
+                Object.assign(theme, saved);
+            }
+        }
+
+        it('recording fails after the second factor: the pre-login theme picked, not the default', async () => {
+            const state = sshClient();
+            assert.ifError(await login(state.client));
+            prepareClient(state.client);
+            assert.equal(state.client.currentTheme.info.themeId, RandomPickThemeId);
+
+            statErr = new Error('SQLITE_IOERR');
+            assert.equal(await secondFactor(state.client), statErr);
+
+            //  the theme picked then, not another (PreLoginRuleThemeId)
+            assert.equal(state.client.currentTheme.info.themeId, RandomPickThemeId);
+            assert.deepEqual(state.user.properties, {
+                [UserProps.ThemeId]: RandomPickThemeId,
+            });
+            assert.equal(state.user.userId, 0);
+            assert.equal(state.client.log, state.log, 'the pre-login logger');
+        });
+
+        it('before the client was themed at all (no prepareClient yet): the pre-login theme', async () => {
+            const state = sshClient();
+            assert.ifError(await login(state.client));
+
+            //  another login on the client that fails, before the
+            //  connection is accepted
+            alreadyOnline();
+            const err = await login(state.client);
+            assert.equal(err.reasonCode, ErrorReasons.AlreadyLoggedIn);
+            assert.equal(state.client.currentTheme.info.themeId, PreLoginRuleThemeId);
+            assert.equal(state.user.properties[UserProps.ThemeId], PreLoginRuleThemeId);
+        });
+
+        it('a refusal before anything was applied: the User keeps no theme id, as before', async () => {
+            const state = makeClient();
+            delete state.user.properties[UserProps.ThemeId];
+            alreadyOnline();
+            const err = await login(state.client);
+            assert.equal(err.reasonCode, ErrorReasons.AlreadyLoggedIn);
+            assert.deepEqual(state.user.properties, {});
+            assert.equal(state.client.currentTheme, state.theme, 'theme untouched');
+        });
+
+        it('a pre-login theme id that was kept is still the one put back', async () => {
+            const state = makeClient({ twoFactor: true });
+            assert.ifError(await login(state.client));
+            statErr = new Error('SQLITE_IOERR');
+            assert.equal(await secondFactor(state.client), statErr);
+            assert.equal(state.client.currentTheme.info.themeId, PreLoginThemeId);
         });
     });
 

@@ -2,7 +2,7 @@
 'use strict';
 
 //  ENiGMA½
-const setClientTheme = require('./theme.js').setClientTheme;
+const { setClientTheme, getPreLoginThemeId } = require('./theme.js');
 const clientConnections = require('./client_connections.js').clientConnections;
 const StatLog = require('./stat_log.js');
 const logger = require('./logger.js');
@@ -379,7 +379,11 @@ function failLogin(client, user, err, why) {
 //  prepareClient() in core/login_server_module.js), not from a copy of
 //  client.currentTheme: that reads the theme's current contents, not the
 //  theme itself (see Client), and a theme reloaded or disabled meanwhile is
-//  then resolved as it is now.
+//  then resolved as it is now. A login that started before the client had
+//  a theme (SSH, where the connection is accepted only once the login
+//  checks out) has the id prepareClient() then chose, or if it has not run
+//  yet, none: the client gets the pre-login theme as prepareClient()
+//  chooses it (#1277).
 //
 function resetLogin(client, user) {
     const preLogin = client.preLoginState || {};
@@ -393,7 +397,10 @@ function resetLogin(client, user) {
     const applied = preLogin.applied;
     if (applied) {
         client.log = applied.log;
-        setClientTheme(client, preLogin.themeId);
+        if (_.isUndefined(preLogin.themeId)) {
+            user.properties[UserProps.ThemeId] = getPreLoginThemeId(client);
+        }
+        setClientTheme(client, user.properties[UserProps.ThemeId]);
     }
 }
 

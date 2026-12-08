@@ -160,15 +160,17 @@ module.exports = class LoginServerModule extends ServerModule {
         //  Choose initial theme before we have user context. Both the setting
         //  and a random pick follow the session's terminal emulation; for
         //  ANSI with no theme.emulations block that is theme.preLogin and
-        //  every theme, as before (#593).
+        //  every theme, as before (#593). See theme.getPreLoginThemeId().
         //
-        const emulation = theme.getSessionEmulation(client);
-        const preLoginTheme = theme.getThemeSetting(emulation, 'preLogin');
-        if ('*' === preLoginTheme) {
-            client.user.properties[UserProps.ThemeId] =
-                theme.getRandomTheme(emulation) || '';
-        } else {
-            client.user.properties[UserProps.ThemeId] = preLoginTheme;
+        client.user.properties[UserProps.ThemeId] = theme.getPreLoginThemeId(client);
+
+        //
+        //  A login already under way that kept no theme to put back (SSH,
+        //  where a 2FA login's first factor comes before this) puts back
+        //  this one if it fails, the same random pick included (#1277).
+        //
+        if (client.preLoginState && _.isUndefined(client.preLoginState.themeId)) {
+            client.preLoginState.themeId = client.user.properties[UserProps.ThemeId];
         }
 
         theme.setClientTheme(client, client.user.properties[UserProps.ThemeId]);
