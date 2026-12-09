@@ -875,6 +875,25 @@ describe('Achievements earned at login, before the theme is applied (#1311)', fu
         });
     });
 
+    it("formats the timestamp with the user's theme while the login is applied (#1326)", done => {
+        const Theme = require('../core/theme.js');
+        const real = Theme.getUserThemeHelpers;
+        Theme.getUserThemeHelpers = () => ({
+            getDateTimeFormat: () => 'DD.MM.YYYY HH:mm',
+        });
+        const user = makeLoginUser(34);
+        const instance = makeAchievements();
+        const info = makeRecordInfo(user, {
+            client: makeLoginClient(user, []),
+        });
+        instance.createAchievementInterruptItems(info, err => {
+            Theme.getUserThemeHelpers = real;
+            assert.ifError(err);
+            assert.equal(info.dateTimeFormat, 'DD.MM.YYYY HH:mm');
+            done();
+        });
+    });
+
     it("still uses the theme's format once the theme is applied", done => {
         const user = makeLoginUser(32);
         const instance = makeAchievements();

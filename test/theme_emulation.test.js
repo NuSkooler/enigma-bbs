@@ -811,4 +811,53 @@ describe('Theme emulation binding (#593)', function () {
             assert.equal(theme.getThemeIdToPersist(client, 'fake_two'), 'fake_two');
         });
     });
+
+    describe('getUserThemeHelpers() (#1326)', () => {
+        //  each theme's helpers answer with the theme's own id
+        const installWithHelpers = themes => {
+            installThemes(themes);
+            for (const [themeId, themeConfig] of theme.getAvailableThemes()) {
+                themeConfig.get().helpers = {
+                    getDateTimeFormat: () => `format-${themeId}`,
+                };
+            }
+        };
+        const formatFor = client => theme.getUserThemeHelpers(client).getDateTimeFormat();
+
+        it("is the saved theme's, while the session is still on the pre-login theme", () => {
+            installWithHelpers(MIXED);
+            const client = makeClient({ themeId: 'ansi_two' });
+            theme.setClientTheme(client, 'ansi_one'); //  pre-login
+            assert.equal(sessionThemeId(client), 'ansi_one');
+            assert.equal(formatFor(client), 'format-ansi_two');
+        });
+
+        it("is the saved theme's on a session with no theme yet (SSH)", () => {
+            installWithHelpers(MIXED);
+            const client = makeClient({ themeId: 'ansi_two' });
+            assert.equal(client.currentTheme.helpers, undefined);
+            assert.equal(formatFor(client), 'format-ansi_two');
+        });
+
+        it('is the theme setClientTheme() then applies', () => {
+            installWithHelpers(MIXED);
+            for (const [emulation, themeId] of [
+                [undefined, 'ansi_two'], //  the saved theme
+                [undefined, undefined], //  none saved: the default
+                [undefined, 'no_such_theme'], //  gone: the default
+                [undefined, 'fake_one'], //  another emulation's: the default
+                ['fakemu', 'fake_two'],
+                ['fakemu', 'ansi_two'], //  for ANSI: the emulation's first
+            ]) {
+                const client = makeClient({ emulation, themeId });
+                const helpers = theme.getUserThemeHelpers(client);
+                theme.setClientTheme(client, themeId);
+                assert.equal(
+                    helpers.getDateTimeFormat(),
+                    `format-${sessionThemeId(client)}`,
+                    `${emulation} / ${themeId}`
+                );
+            }
+        });
+    });
 });
