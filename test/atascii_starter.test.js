@@ -736,7 +736,6 @@ describe('oputil config new and the starters (#593)', function () {
     function stubInquirer(answers) {
         const inq = require('inquirer');
         const prompt = inq.prompt;
-        const BottomBar = inq.ui.BottomBar;
         inq.prompt = questions => {
             questions.forEach(q => asked.push(q));
             return Promise.resolve(
@@ -746,14 +745,8 @@ describe('oputil config new and the starters (#593)', function () {
                 )
             );
         };
-        inq.ui.BottomBar = class {
-            constructor() {
-                this.log = { write() {} };
-            }
-        };
         restore.push(() => {
             inq.prompt = prompt;
-            inq.ui.BottomBar = BottomBar;
         });
     }
 
