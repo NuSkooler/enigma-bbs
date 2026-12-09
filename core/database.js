@@ -24,6 +24,8 @@ exports.loadDatabaseForMod = loadDatabaseForMod;
 exports.openDatabase = openDatabase;
 exports.getISOTimestampString = getISOTimestampString;
 exports.coerceToText = coerceToText;
+exports.isConstraintError = isConstraintError;
+exports.isDuplicateKeyError = isDuplicateKeyError;
 exports.initializeDatabases = initializeDatabases;
 exports.scheduledEventOptimizeDatabases = scheduledEventOptimizeDatabases;
 exports.scheduledEventCheckpointDatabases = scheduledEventCheckpointDatabases;
@@ -47,6 +49,33 @@ exports.dbs = dbs;
 //
 function coerceToText(v) {
     return typeof v === 'number' ? String(v) : v;
+}
+
+//
+//  True for a constraint failure such as a duplicate key. better-sqlite3
+//  reports the extended code (SQLITE_CONSTRAINT_UNIQUE,
+//  SQLITE_CONSTRAINT_PRIMARYKEY, ...), not the plain SQLITE_CONSTRAINT, so
+//  compare the prefix rather than the code.
+//
+function isConstraintError(err) {
+    return !!err && _.isString(err.code) && err.code.startsWith('SQLITE_CONSTRAINT');
+}
+
+//
+//  True only for a duplicate key: the row is already stored. Other constraint
+//  failures (NOT NULL, CHECK, FOREIGN KEY) mean a row could not be stored at
+//  all, and must not be taken for a duplicate. The plain SQLITE_CONSTRAINT is
+//  what drivers without extended codes report for any of them, and is taken
+//  as a duplicate, as it always was.
+//
+const DuplicateKeyCodes = new Set([
+    'SQLITE_CONSTRAINT_UNIQUE',
+    'SQLITE_CONSTRAINT_PRIMARYKEY',
+    'SQLITE_CONSTRAINT',
+]);
+
+function isDuplicateKeyError(err) {
+    return !!err && DuplicateKeyCodes.has(err.code);
 }
 
 //
@@ -300,6 +329,23 @@ function messageTableSql(tableName) {
 const MESSAGE_INDEX_AND_TRIGGERS_SQL = `
             CREATE INDEX IF NOT EXISTS message_by_area_tag_index
                 ON message (area_tag);
+
+            --  An area's messages by date, for "the lowest ID dated after X"
+            --  (a new scan floor, set_newscan_date): it holds the date, so
+            --  answering does not read each row. The date is a late column,
+            --  after the body, so reading it from the table reads the message.
+            --  Runs on every start: an existing database builds it once.
+            CREATE INDEX IF NOT EXISTS message_by_area_tag_modified_timestamp_index
+                ON message (area_tag, modified_timestamp);
+
+            --  Messages by addressee, for "messages to me" across every area
+            --  (findMessages() with toUserName, as my_messages uses it). Its
+            --  test is LIKE, which ignores ASCII case, so the index is NOCASE:
+            --  only then can SQLite answer a LIKE from it. Without it the
+            --  whole table, bodies included, is read for each call.
+            --  Runs on every start: an existing database builds it once.
+            CREATE INDEX IF NOT EXISTS message_by_to_user_name_index
+                ON message (to_user_name COLLATE NOCASE);
 
             CREATE TRIGGER IF NOT EXISTS message_before_update BEFORE UPDATE ON message BEGIN
                 DELETE FROM message_fts WHERE docid=old.rowid;

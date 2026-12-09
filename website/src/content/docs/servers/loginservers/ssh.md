@@ -16,7 +16,7 @@ Entries available under `config.loginServers.ssh`:
 
 | Item | Required | Description |
 |------|----------|-------------|
-| `privateKeyPem` | No | Path to private key file. If not set, defaults to `./config/ssh_private_key.pem` |
+| `privateKeyPem` | No | Path to private key file. If not set, defaults to `config/security/ssh_private_key.pem` |
 | `privateKeyPass` | Yes | Password to private key file. *
 | `firstMenu` | No | First menu an SSH connected user is presented with. Defaults to `sshConnected`. |
 | `firstMenuNewUser` | No | Menu presented to user when logging in with one of the usernames found within `users.newUserNames` in your `config.hjson`. Examples include `new` and `apply`.|
@@ -70,9 +70,35 @@ loginServers: {
 
 ## Generate a SSH Private Key
 
-To utilize the SSH server, an SSH Private Key (PK) will need generated. OpenSSH or (with some versions) OpenSSL can be used for this task:
+To utilize the SSH server, an SSH Private Key (PK) will need generated. `oputil`, OpenSSH or (with some versions) OpenSSL can be used for this task. `oputil` writes the key to the file set in `privateKeyPem`; with the other tools, write it to `config/security/ssh_private_key.pem` (the default for `privateKeyPem`) or set `privateKeyPem` to where you put it.
 
-### OpenSSH (Preferred)
+### oputil (Simplest)
+
+From the root directory of the ENiGMA BBS, run:
+
+```shell
+./oputil.js ssh create
+```
+
+The key is written to the file the SSH server reads: `privateKeyPem` from your configuration, which by default is `config/security/ssh_private_key.pem` under the ENiGMA install directory, wherever you run the command from. A relative `privateKeyPem` is taken relative to the current directory, as it is when the server reads it. The full path is shown when you are asked to confirm (the default is no).
+
+If a key already exists there, you are asked a second time whether to replace it (again the default is no): callers' SSH clients will see a new host key and may warn about it or refuse to connect until they accept it. `--force` skips that second question; the first confirmation is still asked. If the path is a symbolic link, the question says so: the link is replaced by the new file, and the file it pointed to is left alone.
+
+You are then asked for the SSH host key passphrase, twice. It is not shown as you type, must be at least 8 characters, and cannot start or end with a space. The tool creates the directory if needed (with mode `0700`; an existing directory is left as it is) and writes a 2048 bit RSA key as an encrypted PEM (PKCS#1, AES-128) with mode `0600`. It needs nothing besides Node.js; `openssl` is not used.
+
+The key file is new, even when it replaces one, and is owned by the account that runs the command. Run it as the account the BBS runs under, or the server cannot read the key. After a replace, the tool says so if the old key had a different owner.
+
+When it finishes it prints where the key was written. Set `privateKeyPass` in the configuration to the passphrase you entered (the tool does not change your configuration):
+
+```hjson
+loginServers: {
+    ssh: {
+        privateKeyPass: "the passphrase you entered"
+    }
+}
+```
+
+### OpenSSH
 
 #### OpenSSH Install - Linux / Mac
 
@@ -109,7 +135,7 @@ Option descriptions:
 | `-t rsa` | Use the RSA algorithm needed for the `ssh2` library |
 | `-m PEM` | Set the output format to `PEM`, compatible with the `ssh2` library |
 | `-h` | Generate a host key |
-| `-f config/ssh_private_key.pem` | Filename for the private key. Used in the `privateKeyPem` option in the configuration |
+| `-f config/security/ssh_private_key.pem` | Filename for the private key. Used in the `privateKeyPem` option in the configuration |
 
 When you execute the `ssh-keygen` command it will ask for a passphrase (and a confirmation.) This should then be used as the value for `privateKeyPass` in the configuration.
 
@@ -152,7 +178,7 @@ openssl.exe genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -pkeyopt rsa_ke
 For older OpenSSL versions, the following command has been known to work:
 
 ```shell
-openssl genrsa -aes128 -out ./config/ssh_private_key.pem 2048
+openssl genrsa -aes128 -out ./config/security/ssh_private_key.pem 2048
 ```
 
 *Note:* that you may need `-3des` for very old implementations or SSH clients!

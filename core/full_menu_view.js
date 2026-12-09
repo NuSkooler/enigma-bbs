@@ -4,8 +4,6 @@
 const { MenuView } = require('./menu_view.js');
 const ansi = require('./ansi_term.js');
 const strUtil = require('./string_util.js');
-const formatString = require('./string_format');
-const { pipeToAnsi } = require('./color_codes.js');
 
 //  Items are drawn already rendered: only ANSI escapes are codes.
 const ANSI_ONLY = { dialect: 'ansi' };
@@ -212,7 +210,7 @@ class FullMenuView extends MenuView {
     //  focusItemFrames its widest frame as well, so no frame runs into the
     //  next column and a narrow frame covers a wide one
     columnItemWidth(item) {
-        const width = strUtil.renderStringLength(item.text, ANSI_ONLY);
+        const width = strUtil.renderStringLength(this.drawnItemText(item), ANSI_ONLY);
         return this.hasFocusItemFrames()
             ? Math.max(width, this.focusItemFrameWidth(item))
             : width;
@@ -240,16 +238,14 @@ class FullMenuView extends MenuView {
             frame = true;
         } else if (item.focused && this.hasFocusItems()) {
             const focusItem = this.focusItems[index];
-            text = focusItem ? focusItem.text : item.text;
+            text = focusItem ? focusItem.text : this.drawnItemText(item);
             sgr = '';
         } else if (this.complexItems) {
-            text = pipeToAnsi(
-                formatString(
-                    item.focused && this.focusItemFormat
-                        ? this.focusItemFormat
-                        : this.itemFormat,
-                    item
-                )
+            text = this.renderItemFormat(
+                item.focused && this.focusItemFormat
+                    ? this.focusItemFormat
+                    : this.itemFormat,
+                item
             );
             sgr = this.focusItemFormat
                 ? ''
@@ -257,7 +253,7 @@ class FullMenuView extends MenuView {
                   ? this.getFocusSGR()
                   : this.getSGR();
         } else {
-            text = strUtil.stylizeString(
+            text = this.styledItemText(
                 item.text,
                 item.focused ? this.focusTextStyle : this.textStyle
             );
@@ -278,12 +274,14 @@ class FullMenuView extends MenuView {
         let textWidth = renderLength;
         if (relativeColumn + renderLength > this.dimens.width) {
             if (this.hasTextOverflow()) {
-                text = strUtil.renderTruncate(text, {
+                const cut = strUtil.renderTruncate(text, {
                     length:
                         this.dimens.width - (relativeColumn + this.textOverflow.length),
                     omission: this.textOverflow,
                     dialect: 'ansi',
                 });
+                //  cut: cleaned again (a link cut short of its address goes)
+                text = cut === text ? text : this.cleanRowText(cut);
                 textWidth = ANSI_ONLY;
             }
         }
@@ -297,19 +295,22 @@ class FullMenuView extends MenuView {
             textWidth = ANSI_ONLY;
             padLength = Math.min(padLength, room);
         }
+        //  a cursor forward stays inside the view
+        const moveRoom = Math.max(0, this.rowWidth() - relativeColumn);
+        const kept = this.keepInRow(text, moveRoom);
+        if (kept !== text) {
+            text = kept;
+            textWidth = ANSI_ONLY;
+        }
         if (frame) {
             //  the padding after the frame in the normal SGR, as before it
             text = `${text}${this.getSGR()}`;
         }
 
-        text = `${sgr}${strUtil.pad(
-            text,
-            padLength,
-            this.fillChar,
-            this.justify,
-            '',
-            '',
-            textWidth
+        //  padded (justified) text is kept inside the view too
+        text = `${sgr}${this.keepInRow(
+            strUtil.pad(text, padLength, this.fillChar, this.justify, '', '', textWidth),
+            moveRoom
         )}${this.getSGR()}`;
         this.client.term.write(`${ansi.goto(item.row, item.col)}${text}`);
         this.setRenderCacheItem(index, text, item.focused);

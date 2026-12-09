@@ -189,6 +189,9 @@ class BinkpSession extends EventEmitter {
         this._useND = false;
         this._useGZ = false;
         this._useEXTCMD = false;
+        //  Set by an NZ on M_GET: compression stays off for the session,
+        //  whatever OPT the remote sends after it (#1261).
+        this._nzForced = false;
 
         // Transfer state
         this._sendQueue = []; // { name, path, size, timestamp, disposition }
@@ -603,8 +606,20 @@ class BinkpSession extends EventEmitter {
 
         if (keyword !== 'OPT') {
             if ('VER' === keyword) {
+                //  The first VER naming a binkp version is kept, as the first
+                //  M_ADR is (_onAdr): it decides whether another batch
+                //  follows, and a later one must not change that mid-session
+                //  (#1261). One without a version says nothing, and does not
+                //  stop a later one from being read.
                 //  e.g. "binkd/1.1a-115/Linux binkp/1.1"
                 const m = /binkp\/(\d+)\.(\d+)/i.exec(value);
+                if (m && this._remoteVer) {
+                    Log.debug(
+                        { ver: value, kept: this._remoteVer },
+                        '[BinkP] Ignoring a repeated VER'
+                    );
+                    return;
+                }
                 if (m) {
                     this._remoteVer = {
                         major: parseInt(m[1], 10),
@@ -802,6 +817,12 @@ class BinkpSession extends EventEmitter {
     //  honoured. Without that the compressed stream was taken for the plain
     //  file and the session waited for bytes that never came, until timeout.
     //
+    //  Known gap (#1261): a file we have already started to send when a late
+    //  OPT arrives -- usually our first -- goes out as it was offered, in
+    //  plain mode at offset 0, without the NR or GZ the OPT asks for. That
+    //  is valid binkp and the remote takes it; waiting for a late OPT before
+    //  the first send would delay every session with a peer that sends none.
+    //
     _applyRemoteOpts() {
         if (this._remoteOpts.has(Opts.NR)) {
             this._useNR = true;
@@ -811,7 +832,9 @@ class BinkpSession extends EventEmitter {
         }
         if (this._remoteOpts.has(Opts.EXTCMD)) {
             this._useEXTCMD = true;
-            if (this._remoteOpts.has(Opts.GZ) && this._gzAllowed()) {
+            //  Not after an NZ: the remote asked us to stop compressing, and
+            //  an OPT repeating GZ later does not take that back.
+            if (this._remoteOpts.has(Opts.GZ) && this._gzAllowed() && !this._nzForced) {
                 this._useGZ = true;
             }
         }
@@ -1062,6 +1085,7 @@ class BinkpSession extends EventEmitter {
                 Log.info({ name }, '[BinkP] Remote asked for uncompressed transfer (NZ)');
             }
             this._useGZ = false;
+            this._nzForced = true;
             if (this._currentSend) {
                 this._currentSend.useGZ = false;
             }

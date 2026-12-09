@@ -34,6 +34,7 @@ exports.getThemeArt = getThemeArt;
 exports.getAvailableThemes = getAvailableThemes;
 exports.getMenuNames = getMenuNames;
 exports.getRandomTheme = getRandomTheme;
+exports.getPreLoginThemeId = getPreLoginThemeId;
 exports.setClientTheme = setClientTheme;
 exports.getThemeEmulation = getThemeEmulation;
 exports.getThemeEmulationById = getThemeEmulationById;
@@ -730,6 +731,20 @@ function getRandomTheme(emulation) {
     }
 }
 
+//
+//  The theme |client| gets before there is a user: theme.preLogin for its
+//  session's emulation, or with "*" a random theme of that emulation (''
+//  when there is none). See LoginServerModule.prepareClient().
+//
+function getPreLoginThemeId(client) {
+    const emulation = getSessionEmulation(client);
+    const preLoginTheme = getThemeSetting(emulation, 'preLogin');
+    if ('*' === preLoginTheme) {
+        return getRandomTheme(emulation) || '';
+    }
+    return preLoginTheme;
+}
+
 //  once per emulation per process: it is a configuration gap, not an event
 const warnedNoThemeEmulations = new Set();
 
@@ -812,10 +827,12 @@ function setClientTheme(client, themeId) {
 //  theme suits the session's emulation -- which on an ANSI-only board is
 //  always, including an id that names no theme (looked up, missed, and the
 //  default theme used, as before). Reading |client.currentTheme| instead
-//  would change two things on such a board: art for a disabled or broken
-//  theme still in a user's profile comes from that theme's directory today,
-//  and the "already logged in" screen shows art from the theme of the user
-//  who tried to log in. Neither is touched here.
+//  would change that on such a board: art for a disabled or broken theme
+//  still in a user's profile comes from that theme's directory today, and
+//  that is not touched here. (A login refused as already logged in leaves
+//  the caller nobody, with the theme id from before it, so its screen's art
+//  is that theme's, not the refused user's; see resetLogin() in
+//  core/user_login.js, #1252.)
 //
 //  Only when the property names a theme of another emulation -- the session
 //  was given its emulation's default instead (see setClientTheme()) -- does
@@ -1063,10 +1080,11 @@ function displayThemeArt(options, cb) {
                     !artInfo.rip
                 ) {
                     AnsiPrep(artInfo.data, options.ansiPrepOptions, (err, prepped) => {
+                        //  art that could not be prepared is shown as it is
                         if (!err && prepped) {
                             artInfo.data = prepped;
-                            return callback(null, artInfo);
                         }
+                        return callback(null, artInfo);
                     });
                 } else {
                     return callback(null, artInfo);

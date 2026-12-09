@@ -285,9 +285,11 @@ describe('message ID AUTOINCREMENT migration (#958)', function () {
         assert.deepEqual(db.pragma('foreign_key_check'), []);
         assert.equal(db.pragma('integrity_check', { simple: true }), 'ok');
 
-        //  the index and all four FTS triggers are back on the new table
+        //  the indexes and all four FTS triggers are back on the new table
         assert.deepEqual(schemaObjectsOn(db, 'index'), [
             'message_by_area_tag_index',
+            'message_by_area_tag_modified_timestamp_index',
+            'message_by_to_user_name_index',
             'sqlite_autoindex_message_1',
         ]);
         assert.deepEqual(schemaObjectsOn(db, 'trigger'), [

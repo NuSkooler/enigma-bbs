@@ -12,7 +12,7 @@ const userDb = require('./database.js').dbs.user;
 const getISOTimestampString = require('./database.js').getISOTimestampString;
 const Log = require('./logger.js').log;
 const UserProps = require('./user_property.js');
-const { buildUrl } = require('./web_util');
+const { buildUrl, getRequestQuery } = require('./web_util');
 const { readTextBody, isTooLarge } = require('./http_body');
 
 //  Form posts here carry a few short fields; anything larger is refused
@@ -22,7 +22,6 @@ const MaxFormBodyBytes = 32 * 1024;
 const async = require('async');
 const crypto = require('crypto');
 const fs = require('graceful-fs');
-const url = require('url');
 const querystring = require('querystring');
 const _ = require('lodash');
 
@@ -282,8 +281,8 @@ class WebPasswordReset {
             return;
         }
 
-        const urlParts = url.parse(req.url, true);
-        const token = urlParts.query && urlParts.query.token;
+        const query = getRequestQuery(req.url);
+        const token = query.token;
 
         if (!token) {
             return WebPasswordReset.accessDenied(webServer, resp);

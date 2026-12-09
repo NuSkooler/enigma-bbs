@@ -20,6 +20,7 @@ const fs = require('fs');
 const os = require('os');
 const paths = require('path');
 const Database = require('better-sqlite3');
+const moment = require('moment');
 
 const configModule = require('../core/config.js');
 const loggerModule = require('../core/logger.js');
@@ -62,7 +63,15 @@ function makeConfig() {
 
 //  One packed message (FTS-0001 "packed message"): header, date, the three
 //  NUL-terminated strings, then the body with its kludges.
-function packedMessage({ to = 'All', from = 'Someone', subject, body, attr = 0 }) {
+//  |date| is the 20 byte date field, NUL padded ('' leaves it all NULs).
+function packedMessage({
+    to = 'All',
+    from = 'Someone',
+    subject,
+    body,
+    attr = 0,
+    date = '07 Oct 26  02:30:00',
+}) {
     const head = Buffer.alloc(14);
     head.writeUInt16LE(2, 0); //  messageType
     head.writeUInt16LE(HUB.node, 2);
@@ -71,14 +80,14 @@ function packedMessage({ to = 'All', from = 'Someone', subject, body, attr = 0 }
     head.writeUInt16LE(LOCAL.net, 8);
     head.writeUInt16LE(attr, 10);
 
-    const date = Buffer.alloc(20);
-    date.write('07 Oct 26  02:30:00\x00', 'ascii');
+    const dateField = Buffer.alloc(20);
+    dateField.write(date, 'ascii');
 
     const strings = Buffer.from(
         `${to}\x00${from}\x00${subject}\x00${body}\x00`,
         'latin1'
     );
-    return Buffer.concat([head, date, strings]);
+    return Buffer.concat([head, dateField, strings]);
 }
 
 describe('ftn_bso — importMailToArea', function () {
@@ -315,6 +324,262 @@ describe('ftn_bso — importMailToArea', function () {
         const b = echo('no msgid b');
         assert.ok(!(await importPacket(writePacket([a, b]))));
         assert.equal(messageCount(), 2);
+    });
+
+    it('skips a message with no MSGID that is already stored, and imports the rest', async () => {
+        //  No MSGID, so only the message UUID (area, date, subject, body) says
+        //  it is the same message: better-sqlite3 reports that as
+        //  SQLITE_CONSTRAINT_UNIQUE, which used to fail the whole packet.
+        const first = echo('already here');
+        assert.ok(!(await importPacket(writePacket([first]))));
+
+        const fresh = echo('new one');
+        logged.length = 0;
+        const err = await importPacket(writePacket([first, fresh]));
+
+        assert.ok(!err, err && `the packet must not be rejected: ${err.message}`);
+        assert.ok(stored(fresh.subject), 'the message after the duplicate imports');
+        assert.equal(messageCount(), 2);
+        assert.ok(
+            logged.some(
+                l => 'info' === l.level && /Skipping duplicate message/.test(l.a[1])
+            ),
+            'the duplicate is counted as a duplicate'
+        );
+        assert.ok(
+            logged.some(
+                l =>
+                    'info' === l.level &&
+                    /imported with 1 new message\(s\), 1 duplicate\(s\) skipped/.test(
+                        l.a[1]
+                    )
+            ),
+            'and the packet reports it so'
+        );
+    });
+
+    it('rejects a packet whose message fails to store for another constraint', async () => {
+        //  NOT NULL and the like mean the message was not stored: a failure,
+        //  not a duplicate to skip
+        const rejectDir = paths.join(tmpDir, `reject${++seq}`);
+        const inbound = paths.join(tmpDir, `inbound${seq}`);
+        fs.mkdirSync(inbound);
+        mod.moduleConfig = Object.assign(makeConfig().scannerTossers.ftn_bso, {
+            paths: { reject: rejectDir },
+        });
+        fs.renameSync(writePacket([echo('not stored')]), paths.join(inbound, 'a.pkt'));
+
+        const origPersist = Message.prototype.persist;
+        Message.prototype.persist = function (cb) {
+            const err = new Error('NOT NULL constraint failed: message.subject');
+            err.code = 'SQLITE_CONSTRAINT_NOTNULL';
+            return cb(err);
+        };
+        try {
+            await new Promise(resolve =>
+                mod.importPacketFilesFromDirectory(inbound, '', null, resolve)
+            );
+        } finally {
+            Message.prototype.persist = origPersist;
+        }
+
+        assert.ok(
+            !logged.some(l => /Skipping duplicate message/.test(l.a[1])),
+            'not counted as a duplicate'
+        );
+        assert.ok(
+            logged.some(l => 'warn' === l.level && /reported 1 error/.test(l.a[1])),
+            'reported as a failure'
+        );
+        assert.deepEqual(
+            fs.readdirSync(rejectDir).map(f => f.replace(/--.*-a\.pkt$/, '')),
+            ['reject-pkt'],
+            'and the packet is rejected'
+        );
+    });
+
+    it('counts a message in the system stats only once it is stored', async () => {
+        const StatLog = require('../core/stat_log.js');
+        const origIncrement = StatLog.incrementNonPersistentSystemStat;
+        const counted = [];
+        StatLog.incrementNonPersistentSystemStat = name => counted.push(name);
+        try {
+            const msg = echo('counted once'); //  no MSGID: a dupe by UUID
+            assert.ok(!(await importPacket(writePacket([msg]))));
+            assert.ok(!(await importPacket(writePacket([msg]))));
+        } finally {
+            StatLog.incrementNonPersistentSystemStat = origIncrement;
+        }
+
+        assert.equal(messageCount(), 1);
+        assert.equal(counted.length, 2, counted.join(', ')); //  total + today, once
+    });
+
+    it('tosses a kept toolong copy again once the limit is raised (#1293)', async () => {
+        const rejectDir = paths.join(tmpDir, `reject${++seq}`);
+        const inbound = paths.join(tmpDir, `inbound${seq}`);
+        fs.mkdirSync(rejectDir);
+        fs.mkdirSync(inbound);
+        mod.moduleConfig = Object.assign(makeConfig().scannerTossers.ftn_bso, {
+            paths: { reject: rejectDir },
+            maxMessageLength: 16384,
+        });
+
+        const long = echo('long', '\x01MSGID: 21:1/100 0000dd01\r');
+        long.body += `${'x'.repeat(20000)}\r`;
+        const others = [
+            echo('with msgid', '\x01MSGID: 21:1/100 0000dd02\r'),
+            echo('without msgid'), //  a duplicate by its message UUID alone
+            netmail('netmail with msgid', { kludges: '\x01MSGID: 21:1/100 0000dd03\r' }),
+            netmail('netmail without msgid'),
+        ];
+        fs.renameSync(
+            writePacket([others[0], others[1], long, others[2], others[3]]),
+            paths.join(inbound, 'abcd0001.pkt')
+        );
+
+        const toss = () =>
+            new Promise(resolve =>
+                mod.importPacketFilesFromDirectory(inbound, '', null, resolve)
+            );
+
+        //  first toss: everything but the long message, and a copy kept
+        let err = await toss();
+        assert.ok(!err, err && err.message);
+        assert.equal(messageCount(), 4);
+        assert.equal(stored(long.subject), undefined);
+        assert.deepEqual(fs.readdirSync(inbound), []);
+        const kept = fs.readdirSync(rejectDir);
+        assert.equal(kept.length, 1, kept.join(', '));
+        assert.match(kept[0], /^toolong-pkt--/);
+
+        //  the sysop raises the limit and puts the copy back in the inbound
+        mod.moduleConfig.maxMessageLength = 1024 * 1024;
+        fs.renameSync(paths.join(rejectDir, kept[0]), paths.join(inbound, kept[0]));
+        logged.length = 0;
+
+        err = await toss();
+        assert.ok(!err, err && err.message);
+        assert.equal(messageCount(), 5, 'only the long message is new');
+        assert.ok(stored(long.subject));
+        assert.ok(
+            logged.some(
+                l =>
+                    'info' === l.level &&
+                    /imported with 1 new message\(s\), 4 duplicate\(s\) skipped/.test(
+                        l.a[1]
+                    )
+            ),
+            'the rest are counted as duplicates'
+        );
+        assert.deepEqual(fs.readdirSync(rejectDir), [], 'nothing rejected or kept');
+        assert.deepEqual(fs.readdirSync(inbound), []);
+    });
+
+    // ─── Message UUIDs and the date field (#1300) ────────────────────────────
+
+    //  A date field that neither the FTN formats nor Date.parse() can read
+    const UNREADABLE_DATE = '?? ??? ??  ??:??:??';
+
+    //  Runs |fn| with moment() -- the import time an unreadable date falls
+    //  back to -- reading as |ms|
+    async function atTime(ms, fn) {
+        const origNow = moment.now;
+        moment.now = () => ms;
+        try {
+            return await fn();
+        } finally {
+            moment.now = origNow;
+        }
+    }
+
+    function storedUuid(subjectText) {
+        const row = stored(subjectText);
+        return row && row.message_uuid;
+    }
+
+    it('keeps the message UUID of a message whose date reads (#1300)', async () => {
+        //  Message UUIDs drive duplicate detection and NNTP article mapping:
+        //  these are the UUIDs such messages have always had.
+        const pinned = [
+            {
+                subject: 'Pinned FTN date',
+                body: 'AREA:FSX_GEN\rBody of a pinned message\r',
+                date: '07 Oct 26  02:30:00',
+                uuid: '418924cc-e97c-5ed5-bcd4-081a0e477ffe',
+            },
+            {
+                //  not an FTN format, read by the Date.parse() fallback
+                subject: 'Pinned other date',
+                body: 'AREA:FSX_GEN\rBody of another pinned message\r',
+                date: '7 Oct 2026 02:30',
+                uuid: '581101a4-8beb-5bbb-a1bd-561971015439',
+            },
+        ];
+        const err = await importPacket(writePacket(pinned));
+        assert.ok(!err, err && err.message);
+
+        for (const p of pinned) {
+            assert.equal(storedUuid(p.subject), p.uuid, p.subject);
+        }
+    });
+
+    it('stores a message with an unreadable date and no MSGID once, however often it is tossed (#1300)', async () => {
+        const firstToss = Date.UTC(2026, 11, 8, 12, 0, 0);
+        for (const date of [UNREADABLE_DATE, '']) {
+            const m = Object.assign(echo('unreadable date'), { date });
+
+            let err = await atTime(firstToss, () => importPacket(writePacket([m])));
+            assert.ok(!err, err && err.message);
+
+            //  the stored date is still the time it was first tossed
+            const row = stored(m.subject);
+            assert.ok(row, `stored (date field "${date}")`);
+            assert.equal(moment(row.modified_timestamp).valueOf(), firstToss);
+
+            //  from a second link, an hour later, or tossed again
+            logged.length = 0;
+            err = await atTime(firstToss + 60 * 60 * 1000, () =>
+                importPacket(writePacket([m]))
+            );
+            assert.ok(!err, err && err.message);
+            assert.equal(
+                testDb
+                    .prepare('SELECT COUNT(*) AS n FROM message WHERE subject = ?;')
+                    .get(m.subject).n,
+                1,
+                `stored once (date field "${date}")`
+            );
+            assert.ok(
+                logged.some(
+                    l => 'info' === l.level && /Skipping duplicate message/.test(l.a[1])
+                ),
+                'the second copy is counted as a duplicate'
+            );
+        }
+    });
+
+    it('gives different messages with unreadable dates their own UUIDs (#1300)', async () => {
+        //  the same unreadable date on two messages
+        const a = Object.assign(echo('same date a'), { date: UNREADABLE_DATE });
+        const b = Object.assign(echo('same date b'), { date: UNREADABLE_DATE });
+
+        //  the same subject and text under two different unreadable dates
+        const s = subject('two dates');
+        const body = `AREA:FSX_GEN\rBody of ${s}\r`;
+        const c = { subject: s, body, date: UNREADABLE_DATE };
+        const d = { subject: s, body, date: '!! !!! !!  !!:!!:!!' };
+
+        const err = await atTime(Date.UTC(2026, 11, 8, 12, 0, 0), () =>
+            importPacket(writePacket([a, b, c, d]))
+        );
+        assert.ok(!err, err && err.message);
+        assert.equal(messageCount(), 4);
+        assert.equal(
+            new Set(testDb.prepare('SELECT message_uuid FROM message;').pluck().all())
+                .size,
+            4
+        );
     });
 
     it('resolves a REPLY kludge to the message it answers', async () => {

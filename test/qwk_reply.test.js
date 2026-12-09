@@ -171,6 +171,84 @@ describe('QWK reply packets', () => {
 });
 
 //
+//  Only the tear line at the end of the text is the tear line: a "--- " line
+//  anywhere else is text, and the text after it is kept (#1270).
+//
+describe('QWK import: tear line and origin', () => {
+    const readOne = (text, cb) => {
+        const body = textBlocks(text);
+        readReplyPacket(
+            {
+                'ENIGMA.MSG': Buffer.concat([
+                    Buffer.alloc(BlockSize, 0x20),
+                    messageHeader({
+                        confNumber: 1000,
+                        blocks: 1 + body.length / BlockSize,
+                    }),
+                    body,
+                ]),
+            },
+            (err, messages) => {
+                assert.equal(err, null);
+                assert.equal(messages.length, 1);
+                return cb(messages[0]);
+            }
+        );
+    };
+    const ORIGIN = ' * Origin: Some BBS (1:2/3)';
+
+    it('keeps a "--- " divider and the text after it', done => {
+        readOne('Line one\n--- snip ---\nLine after the divider\nLast line', msg => {
+            assert.equal(
+                msg.message,
+                'Line one\n--- snip ---\nLine after the divider\nLast line'
+            );
+            assert.equal(msg.meta.FtnProperty, undefined);
+            done();
+        });
+    });
+
+    it('keeps a divider, and takes the tear line and origin at the end', done => {
+        readOne(`Before\n--- Part two\nAfter\n--- MultiMail\n${ORIGIN}`, msg => {
+            assert.equal(
+                msg.message,
+                `Before\n--- Part two\nAfter\r\n--- MultiMail\r\n${ORIGIN}\r\n`
+            );
+            assert.equal(msg.meta.FtnProperty.ftn_tear_line, '--- MultiMail');
+            assert.equal(msg.meta.FtnProperty.ftn_origin, ORIGIN);
+            done();
+        });
+    });
+
+    it('a "--- " line with text after it and an origin: all of the text is kept', done => {
+        readOne(`Hello\n--- not the end\nWorld\n${ORIGIN}`, msg => {
+            assert.equal(msg.message, `Hello\n--- not the end\nWorld\r\n${ORIGIN}\r\n`);
+            assert.equal(msg.meta.FtnProperty.ftn_tear_line, undefined);
+            done();
+        });
+    });
+
+    it('reads an ordinary message with a tear line and origin as before', done => {
+        readOne(`Hello\n\n--- MultiMail\n${ORIGIN}`, msg => {
+            assert.equal(msg.message, `Hello\n\r\n--- MultiMail\r\n${ORIGIN}\r\n`);
+            assert.equal(msg.meta.FtnProperty.ftn_tear_line, '--- MultiMail');
+            done();
+        });
+    });
+
+    it('a tear line with no origin as before; a bare "---" stays in the text', done => {
+        readOne('Hello\n--- MultiMail', msg => {
+            assert.equal(msg.message, 'Hello\r\n--- MultiMail\r\n');
+            readOne(`Hello\n---\n${ORIGIN}`, bare => {
+                assert.equal(bare.message, `Hello\n---\r\n${ORIGIN}\r\n`);
+                assert.equal(bare.meta.FtnProperty.ftn_tear_line, undefined);
+                done();
+            });
+        });
+    });
+});
+
+//
 //  A reply names a conference number and nothing else, so an import has to
 //  reproduce the numbering the export used to find its way back to an area.
 //

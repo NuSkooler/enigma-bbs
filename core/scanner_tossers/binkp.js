@@ -136,6 +136,9 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
         this._pullTimer = null;
         this._crashmailTimer = null;
         this._crashmailPending = new Map(); // zone:net/node -> Address
+        //  A hold flavour event arrived in the current window; see
+        //  _startCrashmailListener().
+        this._crashmailHoldSeen = false;
         this._crashmailListener = null;
         this._configChangedListener = null;
         this._listenerConfig = null; // boot-time LISTENER_BOUND_KEYS snapshot
@@ -186,6 +189,7 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
             this._crashmailTimer = null;
         }
         this._crashmailPending.clear();
+        this._crashmailHoldSeen = false;
         if (this._configChangedListener) {
             Events.removeListener(
                 Events.getSystemEvents().ConfigChanged,
@@ -476,7 +480,7 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
     //  window elapses, dial whatever set of addresses accumulated.
     //
     _startCrashmailListener(cb) {
-        this._crashmailListener = ({ address }) => {
+        this._crashmailListener = ({ address, hold } = {}) => {
             //  Drop malformed events: a crashmail entry with an undefined
             //  net/node would dedupe to "0:undefined/0" and corrupt the
             //  pending map. Trust ftn_bso to emit valid Address instances
@@ -485,8 +489,17 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
             if (!address || typeof address.isValid !== 'function' || !address.isValid()) {
                 return;
             }
-            const key = addressKey(address);
-            this._crashmailPending.set(key, address);
+            //  Held mail (.hlo) waits for the node to call us; it is sent then,
+            //  or in a session started for another reason (#1106). So the
+            //  node is not dialled for it as such: the dispatch still runs,
+            //  and pollNodes() dials it only if it has mail of another
+            //  flavour waiting (getNodesWithPendingMail()), such as a .cut
+            //  left by an earlier call that failed.
+            if (true === hold) {
+                this._crashmailHoldSeen = true;
+            } else {
+                this._crashmailPending.set(addressKey(address), address);
+            }
 
             if (this._crashmailTimer) return; // window already open
 
@@ -499,12 +512,15 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
             this._crashmailTimer = setTimeout(() => {
                 this._crashmailTimer = null;
                 const addrs = Array.from(this._crashmailPending.values());
+                const holdSeen = this._crashmailHoldSeen;
                 this._crashmailPending.clear();
-                if (addrs.length === 0) return;
+                this._crashmailHoldSeen = false;
+                if (addrs.length === 0 && !holdSeen) return;
                 Log.info(
                     {
                         count: addrs.length,
                         addrs: addrs.map(a => a.toString()),
+                        ...(holdSeen ? { holdQueued: true } : {}),
                     },
                     '[BinkP] Crashmail dispatch'
                 );

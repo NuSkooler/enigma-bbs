@@ -61,4 +61,4 @@ A few of the offline readers that have been tested with QWK packet files produce
 | MultiMail/Win v0.52 | Supported | Private mail seems to break even with bundles from other systems |
 | SkyReader/W32 v1.00 | Supported | Works well. No QWKE or HEADERS.DAT support. Gets confused with low conference numbers. |
 
-There are also [many other readers](https://www.softwolves.pp.se/old/2000/faq/bwprod) for various systems.
+There are also [many other readers](https://www.synchro.net/files/BBS.Archives/Off-Line-Mail-Readers/) for various systems.

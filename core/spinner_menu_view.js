@@ -3,11 +3,9 @@
 const { MenuView } = require('./menu_view.js');
 const ansi = require('./ansi_term.js');
 const strUtil = require('./string_util.js');
-const { pipeToAnsi } = require('./color_codes.js');
 
 //  Items are drawn already rendered: only ANSI escapes are codes.
 const ANSI_ONLY = { dialect: 'ansi' };
-const formatString = require('./string_format');
 
 const assert = require('assert');
 const _ = require('lodash');
@@ -55,13 +53,11 @@ class SpinnerMenuView extends MenuView {
             );
             sgr = this.getSGR();
         } else if (this.complexItems) {
-            text = pipeToAnsi(
-                formatString(
-                    this.hasFocus && this.focusItemFormat
-                        ? this.focusItemFormat
-                        : this.itemFormat,
-                    item
-                )
+            text = this.renderItemFormat(
+                this.hasFocus && this.focusItemFormat
+                    ? this.focusItemFormat
+                    : this.itemFormat,
+                item
             );
             sgr = this.focusItemFormat
                 ? ''
@@ -69,12 +65,15 @@ class SpinnerMenuView extends MenuView {
                   ? this.getFocusSGR()
                   : this.getSGR();
         } else {
-            text = strUtil.stylizeString(
+            text = this.styledItemText(
                 item.text,
                 this.hasFocus ? this.focusTextStyle : this.textStyle
             );
             sgr = this.hasFocus ? this.getFocusSGR() : this.getSGR();
         }
+
+        //  a cursor forward stays inside the view
+        text = this.keepInRow(text, this.rowWidth());
 
         text = `${sgr}${strUtil.pad(
             text,

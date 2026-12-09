@@ -11,6 +11,7 @@ const ansi = require('./ansi_term.js');
 const theme = require('./theme.js');
 const User = require('./user.js');
 const stringFormat = require('./string_format.js');
+const { stripRowFields } = require('./string_util.js');
 
 //  deps
 const async = require('async');
@@ -236,7 +237,11 @@ exports.getModule = class BBSListModule extends MenuModule {
                         this.setViewText(
                             'view',
                             MciViewIds.view.SelectedBBSSubmitter,
-                            stringFormat(youSubmittedFormat, entry)
+                            //  fields cleaned before they are filled in
+                            stringFormat(
+                                youSubmittedFormat,
+                                stripRowFields(entry, this.client, { lineSpaces: false })
+                            )
                         );
                     } else {
                         this.setViewText('view', MciViewIds.view[mciName], t);

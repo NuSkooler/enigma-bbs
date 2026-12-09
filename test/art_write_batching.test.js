@@ -19,6 +19,8 @@ const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const paths = require('path');
 
+const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
+const { parserThrowsOn } = require('./helpers/parser_throws.js');
 const { ClientTerminal } = require('../core/client_term.js');
 const { attachRipLayer, selectClientEmulation } = require('../core/term/select.js');
 
@@ -316,10 +318,17 @@ describe('Art output batching (WP3)', function () {
         });
 
         it('what was parsed before the parser throws still goes out', function () {
-            //  ESC 7 throws in ANSIEscapeParser (pre-existing); the text before
-            //  it was on the wire when each piece was written as parsed
+            //  a parse that fails at ESC 7; the text before it was on the wire
+            //  when each piece was written as parsed
             const s = session('cp437');
-            assert.throws(() => art.display(s.client, 'before\x1b7after', {}, () => {}));
+            const restore = parserThrowsOn(ANSIEscapeParser, '7');
+            try {
+                assert.throws(() =>
+                    art.display(s.client, 'before\x1b7after', {}, () => {})
+                );
+            } finally {
+                restore();
+            }
             assert.equal(s.wire().toString('latin1'), 'before');
         });
     });

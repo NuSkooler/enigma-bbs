@@ -121,7 +121,7 @@ class StatusBarView extends TextView {
         if (formatObj) {
             result = stringFormat(text, formatObj, { client: this.client });
         }
-        return pipeToAnsi(stripAllLineFeeds(result), this.client);
+        return this.cleanRowText(pipeToAnsi(stripAllLineFeeds(result), this.client));
     }
 
     //  ── Public panel API ─────────────────────────────────────────────────────
@@ -176,11 +176,13 @@ class StatusBarView extends TextView {
     }
 
     //  Process a value string the same way TextView.setText() would:
-    //  pipeToAnsi → stripAllLineFeeds → stylizeString with panel textStyle.
+    //  pipeToAnsi → stripAllLineFeeds → stylizeString with panel textStyle
+    //  (and cleaned the same way: a value may come from elsewhere).
     _processPanelValue(value, textStyle) {
         value = String(value == null ? '' : value);
-        value = pipeToAnsi(stripAllLineFeeds(value), this.client);
-        return stylizeString(value, textStyle);
+        value = this.cleanRowText(pipeToAnsi(stripAllLineFeeds(value), this.client));
+        const styled = stylizeString(value, textStyle);
+        return styled === value ? styled : this.cleanRowText(styled);
     }
 
     //  ── Render ───────────────────────────────────────────────────────────────
@@ -228,10 +230,12 @@ class StatusBarView extends TextView {
             let val = panel.value;
             const vLen = renderStringLength(val, ANSI_ONLY);
             if (vLen > w) {
-                val =
+                //  cut: cleaned again (a link cut short of its address goes)
+                val = this.cleanRowText(
                     'clip-left' === panel.overflow
                         ? renderSubstr(val, vLen - w, w, ANSI_ONLY)
-                        : renderSubstr(val, 0, w, ANSI_ONLY);
+                        : renderSubstr(val, 0, w, ANSI_ONLY)
+                );
             }
 
             //  pad(s, len, padChar, justify, stringSGR, padSGR, useRenderLen)

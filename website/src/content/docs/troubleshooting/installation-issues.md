@@ -1,34 +1,61 @@
 ---
 title: Installation & Upgrade Issues
-description: "Native module compile failures, and the menu and theme entries an upgrade can leave behind."
+description: "Startup errors from a native module that did not install, compile failures, and the menu and theme entries an upgrade can leave behind."
 sidebar:
     order: 0
 ---
-## Native Module Compile Errors
+## Could Not Locate the Bindings File
 
-Several of ENiGMA½'s dependencies include C bindings — `sqlite3` and `node-pty`
-among them — and need compiling when a prebuilt binary is not published for your
-system and architecture. Older Linux distributions and some ARM devices hit this
-routinely.
+If ENiGMA½ stops at startup with
 
-If `npm install` fails with compiler errors, rebuild the offending package from
-source explicitly:
-
-```bash
-npm rebuild --build-from-source sqlite3
+```
+Error initializing: Error: Could not locate the bindings file. Tried:
+ → ...\node_modules\better-sqlite3\build\better_sqlite3.node
 ```
 
-With Yarn:
+or with *"Cannot find module ...better_sqlite3.node"*, the native module for
+SQLite is not installed: `npm ci` did not finish. Run `npm ci` again in the
+ENiGMA½ directory and read its output to the end; the last error it prints is
+the one to fix, usually one of the compile errors below. Start ENiGMA½ only once
+`npm ci` completes without an error.
+
+With ENiGMA½ 0.7.0 on Node.js 26, `better-sqlite3` had no prebuilt binary and
+had to be compiled, so on Windows without the build tools `npm ci` stopped and
+startup gave this error. Newer releases have a prebuilt binary for Node.js 26;
+alternatively, run 0.7.0 on Node.js 24 or 22 (delete `node_modules` and run
+`npm ci` again). See [Native Module Compile Errors](#native-module-compile-errors).
+
+## Native Module Compile Errors
+
+Two of ENiGMA½'s dependencies include C++ bindings, `better-sqlite3` and
+`node-pty`. `node-pty` ships prebuilt binaries for Windows (x64 and ARM64) and
+macOS in its package. `better-sqlite3` downloads a prebuilt binary for your
+Node.js version from GitHub during `npm ci`, for Windows and macOS (x64 and
+ARM64) and Linux (x64, ARM64 and 32-bit ARM). `npm ci` compiles:
+
+* `node-pty` on Linux and other UNIX-like systems, always;
+* `better-sqlite3` where it has no prebuilt binary to download: 32-bit Windows,
+  FreeBSD and other less common systems, a Node.js major newer than the
+  `better-sqlite3` version in use, or when the download fails (no access to
+  github.com).
+
+Compiling needs Python 3, `make` and a C++ compiler (`sudo apt install
+build-essential python3` on Debian, Ubuntu and Raspberry Pi OS). Errors from
+ssh2's optional crypto binding or `cpu-features` can be ignored as long as
+`npm ci` finishes: both are optional.
+
+Once the toolchain is fixed, run `npm ci` again. To compile `better-sqlite3`
+even where a prebuilt binary exists:
 
 ```bash
-env npm_config_build_from_source=true yarn install sqlite3
+npm rebuild --build-from-source better-sqlite3
 ```
 
 Where the failure is the compiler itself rather than the package, override which
 one is used:
 
 ```bash
-env CC=gcc CXX=gcc npm rebuild --build-from-source node-pty
+env CC=gcc CXX=g++ npm rebuild --build-from-source node-pty
 ```
 
 :::tip

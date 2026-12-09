@@ -458,7 +458,11 @@ class EditTextView extends TextView {
     setText(text, redraw) {
         redraw = _.isBoolean(redraw) ? redraw : true; //  match TextView's default
 
-        let raw = strUtil.stripAllLineFeeds(text == null ? '' : String(text));
+        //  a reply's subject or a name may come from elsewhere: only plain
+        //  text is edited (no escape, colour included), TAB is a space
+        let raw = strUtil.stripEditControls(
+            strUtil.stripAllLineFeeds(text == null ? '' : String(text))
+        );
         if (this.maxLength > 0 && raw.length > this.maxLength) {
             raw = raw.slice(0, this.maxLength);
         }

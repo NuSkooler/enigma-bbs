@@ -591,6 +591,33 @@ module.exports = () => {
                 //
                 publicMessageConferences: {},
 
+                //
+                //  With allowPosts, the longest article, in bytes and headers
+                //  included, a POST may send. A longer one is read to its end
+                //  but not posted: the client gets a 441 answer.
+                //
+                //  Set to 0 for no limit. A value below 16384 (16 KiB) is taken
+                //  as a mistake (64 meant as KB, say): a warning is logged and
+                //  the default is used.
+                //
+                maxArticleLength: 1024 * 1024, //  1 MiB
+
+                //
+                //  The longest line, in bytes, accepted from a client; a longer
+                //  line closes the connection. A value below 1024 is raised
+                //  to 1024.
+                //
+                maxLineLength: 16384,
+
+                //
+                //  Seconds after which a connection that has sent nothing and
+                //  taken nothing is closed, as is one that has taken nothing of
+                //  a waiting reply for that long. 0 never closes it. 180 (3
+                //  minutes) to 2147483; a value outside that is raised or
+                //  lowered to it.
+                //
+                idleTimeoutSeconds: 600,
+
                 nntp: {
                     enabled: false,
                     port: 8119,
@@ -688,12 +715,12 @@ module.exports = () => {
                 ],
             },
             XDMS2Desc: {
-                //  http://manpages.ubuntu.com/manpages/trusty/man1/xdms.1.html
+                //  https://manpages.ubuntu.com/manpages/noble/man1/xdms.1.html
                 cmd: 'xdms',
                 args: ['d', '{filePath}'],
             },
             XDMS2LongDesc: {
-                //  http://manpages.ubuntu.com/manpages/trusty/man1/xdms.1.html
+                //  https://manpages.ubuntu.com/manpages/noble/man1/xdms.1.html
                 cmd: 'xdms',
                 args: ['f', '{filePath}'],
             },
@@ -1375,6 +1402,21 @@ module.exports = () => {
                 //  waiting for the next export cycle.
                 //
                 flowLockTimeoutMs: 5000,
+
+                //
+                //  The longest message body, in bytes, accepted from an inbound
+                //  packet. A longer message is not imported: it is logged at
+                //  warn level (packet, area, from, to, subject, size), the rest
+                //  of the packet imports as usual, and a copy of the packet is
+                //  kept in |paths.reject| (toolong-pkt--...) to toss again once
+                //  the limit is raised. The default is far above real mail,
+                //  nodelists posted as text included.
+                //
+                //  Set to 0 for no limit. A value below 16384 (16 KiB) is taken
+                //  as a mistake (64 meant as KB, say): a warning is logged and
+                //  the default is used.
+                //
+                maxMessageLength: 1024 * 1024, //  1 MiB
 
                 packetTargetByteSize: 512000, //  512k, before placing messages in a new pkt
                 bundleTargetByteSize: 2048000, //  2M, before creating another archive

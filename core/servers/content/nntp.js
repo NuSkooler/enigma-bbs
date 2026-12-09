@@ -5,6 +5,7 @@
 const Log = require('../../logger.js').log;
 const { ServerModule } = require('../../server_module.js');
 const Config = require('../../config.js').get;
+const { sizeLimitFromConfig, SizeLimitMinimum } = require('../../config_util.js');
 const {
     openDatabase,
     getModDatabasePath,
@@ -22,6 +23,7 @@ const FTNAddress = require('../../ftn_address.js');
 const {
     isAnsi,
     stripAllControlCodes,
+    stripTerminalControls,
     splitTextAtTerms,
 } = require('../../string_util.js');
 const AnsiPrep = require('../../ansi_prep.js');
@@ -43,6 +45,8 @@ const asyncSeries = require('async/series');
 const asyncWaterfall = require('async/waterfall');
 const { LRUCache: LRU } = require('lru-cache');
 const paths = require('path');
+const tls = require('tls');
+const { performance } = require('perf_hooks');
 
 //
 //  Network News Transfer Protocol (NNTP)
@@ -138,6 +142,94 @@ const PostCommand = {
     },
 };
 
+//
+//  Reads a number from contentServers.nntp.<name>: unset uses the default;
+//  a value that is not a number warns and uses the default; one below the
+//  minimum (or above the maximum, when given) warns and uses that bound.
+//  |offValue|, when given, is accepted as is (it turns the setting off).
+//
+function nntpConfigNumber(log, name, { defaultValue, minimum, maximum, offValue }) {
+    const value = _.get(Config(), ['contentServers', 'nntp', name]);
+    if (undefined === value) {
+        return defaultValue;
+    }
+
+    if (!Number.isFinite(value)) {
+        log.warn(
+            { [name]: value, using: defaultValue },
+            `contentServers.nntp.${name} must be a number; using ${defaultValue}`
+        );
+        return defaultValue;
+    }
+
+    if (undefined !== offValue && offValue === value) {
+        return value;
+    }
+
+    if (value < minimum) {
+        log.warn(
+            { [name]: value, using: minimum },
+            `contentServers.nntp.${name} is below the minimum of ${minimum}; using ${minimum}`
+        );
+        return minimum;
+    }
+
+    if (undefined !== maximum && value > maximum) {
+        log.warn(
+            { [name]: value, using: maximum },
+            `contentServers.nntp.${name} is above the maximum of ${maximum}; using ${maximum}`
+        );
+        return maximum;
+    }
+
+    return value;
+}
+
+//
+//  The longest line, in bytes and not counting its CRLF, accepted from a
+//  client; a longer one closes the connection. See maxLineLength in
+//  config_default.js.
+//
+function getMaxLineLength(log) {
+    return Math.floor(
+        nntpConfigNumber(log, 'maxLineLength', {
+            defaultValue: 16 * 1024,
+            minimum: 1024,
+        })
+    );
+}
+
+//  The longest timer Node keeps (2^31 - 1 ms), in whole seconds
+const MaxIdleTimeoutSeconds = 2147483;
+
+//
+//  Seconds a connection may go without receiving anything from the client
+//  or making progress sending to it before it is closed; 0 never closes
+//  it. RFC 3977 section 3.1: no less than 3 minutes. See
+//  idleTimeoutSeconds in config_default.js.
+//
+function getIdleTimeoutSeconds(log) {
+    return nntpConfigNumber(log, 'idleTimeoutSeconds', {
+        defaultValue: 600,
+        minimum: 180,
+        maximum: MaxIdleTimeoutSeconds,
+        offValue: 0,
+    });
+}
+
+//
+//  Commands read and waiting to run at which a session stops taking more
+//  lines until fewer wait (see _holdInputWhileRepliesWait()).
+//
+const MaxQueuedCommands = 64;
+
+//  The longest time between checks for idle connections
+const IdleSweepMaxIntervalMs = 5 * 1000;
+
+//  An NNTPS connection that has not completed its TLS handshake by then is
+//  closed.
+const TlsHandshakeTimeoutMs = 30 * 1000;
+
 class NNTPServer extends NNTPServerBase {
     constructor(options, serverName) {
         super(options);
@@ -149,6 +241,306 @@ class NNTPServer extends NNTPServerBase {
             max: _.get(config, 'contentServers.nntp.cache.maxItems', 200),
             ttl: _.get(config, 'contentServers.nntp.cache.maxAge', 1000 * 60 * 5), //  default=5min
         });
+
+        this.maxLineLength = getMaxLineLength(this.log);
+        this.idleTimeoutSeconds = getIdleTimeoutSeconds(this.log);
+        this.idleConnections = new Set(); //  see _closeWhenIdle()
+        this.idleSweep = null;
+
+        //  nntp-server creates each connection's session through
+        //  options.session.create(); every session, whichever class is
+        //  configured, gets the input handling below.
+        const sessionClass = this.options.session;
+        this.options.session = {
+            create: (server, stream) => {
+                const session = sessionClass.create(server, stream);
+                const repliesWaiting = this._holdInputWhileRepliesWait(session);
+                this._limitLineLength(session);
+                this._closeWhenIdle(session, repliesWaiting);
+                return session;
+            },
+        };
+
+        //  NNTPS: a connection gets a session only once its TLS handshake is
+        //  done; one that does not finish it in time is closed (see listen()).
+        if (this.options.tls && undefined === this.options.tls.handshakeTimeout) {
+            this.options.tls = Object.assign({}, this.options.tls, {
+                handshakeTimeout: TlsHandshakeTimeoutMs,
+            });
+        }
+    }
+
+    listen(address) {
+        const listening = super.listen(address);
+
+        //  A connection whose TLS handshake fails or times out is reported
+        //  here, and Node leaves it open: close it.
+        if (this.server instanceof tls.Server) {
+            this.server.on('tlsClientError', (err, socket) => {
+                this.log.debug(
+                    { error: err.message, ip: socket.remoteAddress },
+                    'NNTPS connection closed before its TLS handshake completed'
+                );
+                socket.destroy();
+            });
+        }
+
+        return listening;
+    }
+
+    //
+    //  nntp-server reads and queues every line a client sends, runs each
+    //  command, and queues its reply, whether or not the client reads the
+    //  replies. Here a session waits while replies are waiting to be sent:
+    //
+    //  - the next queued command does not start until the previous reply
+    //    has been taken in full by the session's output, so a client that
+    //    is not reading has at most one reply waiting
+    //  - lines are not taken while 64 commands wait to run (or the output
+    //    is backed up), and are taken again once fewer wait
+    //
+    //  Taking lines is held on the session's line reader (session.lines):
+    //  with it paused, the reader fills, and the pipe from the connection
+    //  into it stops reading the connection until it drains, so the
+    //  connection's own flow control holds the client back.
+    //
+    _holdInputWhileRepliesWait(session) {
+        const lines = session.lines;
+        const out = session.out_stream;
+        let holdingLines = false;
+        let repliesInOutput = 0; //  replies written, not yet taken in full
+        let tickWaiting = false; //  a tick was put off until they are
+
+        const updateLines = () => {
+            const backedUp =
+                true === out.writableNeedDrain ||
+                session.pipeline.length >= MaxQueuedCommands;
+
+            if (backedUp === holdingLines) {
+                return;
+            }
+
+            holdingLines = backedUp;
+            if (holdingLines) {
+                lines.pause();
+            } else {
+                lines.resume();
+            }
+        };
+
+        //  Session.write() hands each reply to out.write(); count it until
+        //  the output calls back to say it has taken all of it
+        const write = out.write;
+        out.write = function (chunk, encoding, cb) {
+            if ('function' === typeof encoding) {
+                cb = encoding;
+                encoding = undefined;
+            }
+
+            repliesInOutput += 1;
+            return write.call(this, chunk, encoding, (...args) => {
+                repliesInOutput -= 1;
+                if ('function' === typeof cb) {
+                    cb(...args);
+                }
+
+                if (0 === repliesInOutput && tickWaiting) {
+                    tickWaiting = false;
+                    session.tick();
+                }
+            });
+        };
+
+        //  tick() writes replies of commands done and starts the next
+        //  queued command; nntp-server calls it after each line taken, after
+        //  each command is done, and again after each reply it writes
+        const tick = session.tick;
+        session.tick = function () {
+            if (repliesInOutput > 0) {
+                tickWaiting = true; //  run by the write callback above
+            } else {
+                tick.call(this);
+            }
+            updateLines();
+        };
+
+        //  after each line taken
+        const parse = session.parse;
+        session.parse = function (data) {
+            parse.call(this, data);
+            updateLines();
+        };
+
+        out.on('drain', updateLines);
+
+        //  whether a reply is waiting to be taken in full by the output
+        return () => repliesInOutput > 0;
+    }
+
+    //
+    //  A connection is closed when, for idleTimeoutSeconds:
+    //
+    //  - nothing has been received from the client and nothing more has
+    //    been written to the connection, or
+    //  - a reply has been waiting to be sent and nothing more has been
+    //    written to the connection, whatever the client sent meanwhile
+    //
+    //  "Written" is socket.bytesWritten, on NNTPS the bytes before
+    //  encryption. The session's output writes to the connection only as it
+    //  accepts more (the pipe stops while the connection is backed up), so
+    //  it goes up while the client keeps taking data and stays put while the
+    //  client takes nothing; how much one write is depends on the network,
+    //  and can be megabytes.
+    //
+    //  One sweep per server checks the open connections; a connection that
+    //  has closed is dropped at the next sweep, and the sweep stops once
+    //  there are none: after the server stops listening too, so connections
+    //  still open are closed when idle. (No 'close' listener per connection:
+    //  a TLS connection already has as many as Node allows before it warns.)
+    //  Times are monotonic, so a change of the system clock does not count
+    //  as idle time.
+    //
+    _closeWhenIdle(session, repliesWaiting) {
+        const seconds = this.idleTimeoutSeconds;
+        if (!(seconds > 0)) {
+            return;
+        }
+
+        const stream = session.in_stream;
+        const now = performance.now();
+        const connection = {
+            session,
+            stream,
+            repliesWaiting,
+            periodMs: seconds * 1000,
+            lastReceived: now,
+            lastWritten: now,
+            bytesWritten: stream.bytesWritten,
+        };
+
+        stream.prependListener('data', () => {
+            connection.lastReceived = performance.now();
+        });
+
+        this.idleConnections.add(connection);
+        this._startIdleSweep(connection.periodMs);
+    }
+
+    _startIdleSweep(periodMs) {
+        const intervalMs = Math.max(1, Math.min(periodMs / 4, IdleSweepMaxIntervalMs));
+        if (this.idleSweep && this.idleSweepIntervalMs <= intervalMs) {
+            return;
+        }
+
+        this._stopIdleSweep();
+        this.idleSweepIntervalMs = intervalMs;
+        this.idleSweep = setInterval(() => this._sweepIdleConnections(), intervalMs);
+        this.idleSweep.unref();
+    }
+
+    _stopIdleSweep() {
+        if (this.idleSweep) {
+            clearInterval(this.idleSweep);
+            this.idleSweep = null;
+        }
+    }
+
+    _sweepIdleConnections() {
+        const now = performance.now();
+        for (const connection of this.idleConnections) {
+            const { stream, periodMs } = connection;
+            if (stream.destroyed) {
+                this.idleConnections.delete(connection);
+                continue;
+            }
+
+            if (stream.bytesWritten !== connection.bytesWritten) {
+                connection.bytesWritten = stream.bytesWritten;
+                connection.lastWritten = now;
+            }
+
+            const writeIdle = now - connection.lastWritten >= periodMs;
+            const receiveIdle = now - connection.lastReceived >= periodMs;
+            const replyWaiting = connection.repliesWaiting();
+            if (!writeIdle || !(receiveIdle || replyWaiting)) {
+                continue;
+            }
+
+            //  closed first: the log call cannot leave it open
+            this.idleConnections.delete(connection);
+            const ip = this._address(connection.session);
+            stream.destroy();
+
+            const seconds = periodMs / 1000;
+            this.log.info(
+                { ip, idleTimeoutSeconds: seconds, replyWaiting },
+                `NNTP connection idle for ${seconds} seconds; closing it`
+            );
+        }
+
+        if (0 === this.idleConnections.size) {
+            this._stopIdleSweep();
+        }
+    }
+
+    //
+    //  nntp-server splits the input into lines itself and only hands whole
+    //  lines to the session, so the length of the line still being read is
+    //  checked here, on the connection's data as it arrives, ahead of the
+    //  session's own reader.
+    //
+    _limitLineLength(session) {
+        const stream = session.in_stream;
+        const maxLineLength = this.maxLineLength;
+
+        let lineLength = 0; //  bytes of the line not yet ended, a trailing CR included
+        let endsWithCR = false; //  the last byte seen was a CR
+
+        const tooLong = () => {
+            stream.removeListener('data', onData);
+
+            //  The rest of this chunk still reaches the session's line
+            //  reader once this returns; none of it is acted on.
+            session.parse = () => {};
+
+            this.log.warn(
+                { ip: this._address(session), maxLineLength },
+                `NNTP client sent a line longer than ${maxLineLength} bytes; closing the connection`
+            );
+            stream.destroy();
+        };
+
+        const onData = chunk => {
+            if (!Buffer.isBuffer(chunk)) {
+                chunk = Buffer.from(chunk);
+            }
+
+            let start = 0;
+            let lf;
+            while ((lf = chunk.indexOf(0x0a, start)) !== -1) {
+                const crBeforeLF = lf > start ? 0x0d === chunk[lf - 1] : endsWithCR;
+                lineLength += lf - start - (crBeforeLF ? 1 : 0);
+                if (lineLength > maxLineLength) {
+                    return tooLong();
+                }
+                lineLength = 0;
+                endsWithCR = false;
+                start = lf + 1;
+            }
+
+            if (start < chunk.length) {
+                lineLength += chunk.length - start;
+                endsWithCR = 0x0d === chunk[chunk.length - 1];
+            }
+
+            //  a CR at the very end may be the start of the line's CRLF
+            if (lineLength - (endsWithCR ? 1 : 0) > maxLineLength) {
+                return tooLong();
+            }
+        };
+
+        //  prepended: the check sees each chunk before the session's reader
+        stream.prependListener('data', onData);
     }
 
     _needAuth(session, command) {
@@ -983,8 +1375,11 @@ class NNTPServer extends NNTPServerBase {
                     fillLines: false,
                 },
                 (err, prepped) => {
+                    //  '' is a result; if rendering failed, the text as it
+                    //  is, its control sequences (OSC and the like included)
+                    //  removed first
                     message.preparedBody = stripAllControlCodes(
-                        prepped || message.message
+                        err ? stripTerminalControls(message.message) : prepped
                     );
                     return cb(null);
                 }
@@ -1262,6 +1657,146 @@ class NNTPServer extends NNTPServerBase {
 
 exports.NNTPServer = NNTPServer; //  exported for test; see content_server_body_prep.test.js
 
+//
+//  The longest article, in bytes and headers included, a POST may send. 0
+//  turns the limit off. See maxArticleLength in config_default.js, and
+//  sizeLimitFromConfig() for how the value is read.
+//
+const DEFAULT_MAX_ARTICLE_LENGTH = 1024 * 1024;
+
+function getMaxArticleLength() {
+    return sizeLimitFromConfig(_.get(Config(), 'contentServers.nntp.maxArticleLength'), {
+        name: 'contentServers.nntp.maxArticleLength',
+        defaultValue: DEFAULT_MAX_ARTICLE_LENGTH,
+        minimum: SizeLimitMinimum,
+        log: Log,
+    });
+}
+
+//  Command is not exported by nntp-server; this is the shape its pipeline
+//  runs. Maybe submit a MR to allow posting in a nicer way...
+function PostedArticleCommand(runner, articleLines, session) {
+    this.state = 0; // CMD_WAIT
+    this.cmd_line = 'POST';
+    this.resolved_value = null;
+    this.rejected_value = null;
+    this.runner = runner;
+    this.articleLines = articleLines;
+    this.session = session;
+}
+
+//
+//  As nntp-server's own Command.run(): pending before anything else. tick()
+//  runs a command still waiting at the front of the queue each time a line
+//  arrives, so one left waiting while the import is under way would import
+//  the article again for every command pipelined after it.
+//
+PostedArticleCommand.prototype.run = function () {
+    this.state = 1; // CMD_PENDING
+    return this.runner();
+};
+
+// :TODO: nntp-server doesn't currently allow posting in a nice way, so this is kludged in. Fork+MR something cleaner at some point
+class ProxySession extends NNTPServerBase.Session {
+    constructor(server, stream) {
+        super(server, stream);
+        this.resetPostArticle();
+    }
+
+    resetPostArticle() {
+        this.articleLinesBuffer = [];
+        this.articleLength = 0;
+        this.articleTooLong = false;
+    }
+
+    parse(data) {
+        if (this.receivingPostArticle) {
+            return this.receivePostArticleData(data);
+        }
+
+        super.parse(data);
+    }
+
+    receivePostArticleData(data) {
+        const lines = data.split(/\r?\n/);
+        const endOfPost = lines.some(line => line === '.');
+
+        if (!this.articleTooLong) {
+            //  as sent: every line ends in CRLF; the "." that ends the article
+            //  is not counted
+            this.articleLength += lines
+                .filter(line => line !== '.')
+                .reduce((sum, line) => sum + Buffer.byteLength(line) + 2, 0);
+
+            const maxArticleLength = getMaxArticleLength();
+            if (maxArticleLength > 0 && this.articleLength > maxArticleLength) {
+                //  Keep reading to the "." line so the next command is read as
+                //  one, but keep none of it.
+                this.articleTooLong = true;
+                this.articleLinesBuffer = [];
+
+                Log.warn(
+                    {
+                        username: _.get(this, 'authUser.username'),
+                        articleLength: this.articleLength,
+                        maxArticleLength,
+                    },
+                    `NNTP post is longer than maxArticleLength (${maxArticleLength} bytes); not posted`
+                );
+            } else {
+                this.articleLinesBuffer.push(...lines);
+            }
+        }
+
+        if (endOfPost) {
+            this.receivingPostArticle = false;
+
+            const runner = this.articleTooLong
+                ? this._rejectTooLongArticle
+                : this._processarticleLinesBuffer;
+
+            this.pipeline.push(
+                new PostedArticleCommand(runner, this.articleLinesBuffer, this)
+            );
+            this.resetPostArticle();
+            this.tick();
+        }
+    }
+
+    _rejectTooLongArticle() {
+        this.resolved_value = Responses.ArticlePostFailed;
+        this.state = 2; // CMD_RESOLVED
+        return Promise.resolve();
+    }
+
+    _processarticleLinesBuffer() {
+        return new Promise(resolve => {
+            NNTPServer._importMessage(this.session, this.articleLines, err => {
+                if (err) {
+                    this.rejected_value = err; // will be serialized and 403 sent back currently; not really ideal as we want ArticlePostFailed
+                    //  :TODO: tick() needs updated in session.js such that we can write back a proper code
+                    this.state = 3; // CMD_REJECTED
+
+                    Log.error({ error: err.message }, `NNTP post failed: ${err.message}`);
+                } else {
+                    this.resolved_value = Responses.ArticlePostedOk;
+                    this.state = 2; // CMD_RESOLVED
+                }
+
+                return resolve();
+            });
+        });
+    }
+
+    static create(server, stream) {
+        return new ProxySession(server, stream);
+    }
+}
+
+//  exported for test
+exports.ProxySession = ProxySession;
+exports.PostCommand = PostCommand;
+
 exports.getModule = class NNTPServerModule extends ServerModule {
     constructor() {
         super();
@@ -1325,79 +1860,6 @@ exports.getModule = class NNTPServerModule extends ServerModule {
         }
 
         const config = Config();
-
-        // :TODO: nntp-server doesn't currently allow posting in a nice way, so this is kludged in. Fork+MR something cleaner at some point
-        class ProxySession extends NNTPServerBase.Session {
-            constructor(server, stream) {
-                super(server, stream);
-                this.articleLinesBuffer = [];
-            }
-
-            parse(data) {
-                if (this.receivingPostArticle) {
-                    return this.receivePostArticleData(data);
-                }
-
-                super.parse(data);
-            }
-
-            receivePostArticleData(data) {
-                const lines = data.split(/\r?\n/);
-                this.articleLinesBuffer.push(...lines);
-
-                const endOfPost = lines.some(line => line === '.');
-                if (endOfPost) {
-                    this.receivingPostArticle = false;
-
-                    // Command is not exported currently; maybe submit a MR to allow posting in a nicer way...
-                    function Command(runner, articleLines, session) {
-                        this.state = 0; // CMD_WAIT
-                        this.cmd_line = 'POST';
-                        this.resolved_value = null;
-                        this.rejected_value = null;
-                        this.run = runner;
-                        this.articleLines = articleLines;
-                        this.session = session;
-                    }
-
-                    this.pipeline.push(
-                        new Command(
-                            this._processarticleLinesBuffer,
-                            this.articleLinesBuffer,
-                            this
-                        )
-                    );
-                    this.articleLinesBuffer = [];
-                    this.tick();
-                }
-            }
-
-            _processarticleLinesBuffer() {
-                return new Promise(resolve => {
-                    NNTPServer._importMessage(this.session, this.articleLines, err => {
-                        if (err) {
-                            this.rejected_value = err; // will be serialized and 403 sent back currently; not really ideal as we want ArticlePostFailed
-                            //  :TODO: tick() needs updated in session.js such that we can write back a proper code
-                            this.state = 3; // CMD_REJECTED
-
-                            Log.error(
-                                { error: err.message },
-                                `NNTP post failed: ${err.message}`
-                            );
-                        } else {
-                            this.resolved_value = Responses.ArticlePostedOk;
-                            this.state = 2; // CMD_RESOLVED
-                        }
-
-                        return resolve();
-                    });
-                });
-            }
-
-            static create(server, stream) {
-                return new ProxySession(server, stream);
-            }
-        }
 
         const commonOptions = {
             //  :TODO: How to hook into debugging?!

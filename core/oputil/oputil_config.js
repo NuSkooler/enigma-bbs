@@ -17,7 +17,6 @@ const getHelpFor = require('./oputil_help.js').getHelpFor;
 
 //	deps
 const async = require('async');
-const inq = require('inquirer');
 const mkdirsSync = require('fs-extra').mkdirsSync;
 const fs = require('graceful-fs');
 const hjson = require('hjson');
@@ -409,9 +408,29 @@ function makeMsgConfAreaName(s) {
     return s.toLowerCase().replace(/\s+/g, '_');
 }
 
-function askNewConfigQuestions(cb) {
-    const ui = new inq.ui.BottomBar();
+//
+//	Whether a new config can be written to |configPath|: calls back with
+//	'missing' (no file yet), 'writable' (exists and can be overwritten), or
+//	'notWritable' (exists but is read-only, or cannot be checked).
+//
+function checkConfigFileAccess(configPath, cb) {
+    fs.access(configPath, fs.constants.F_OK | fs.constants.W_OK, err => {
+        if (!err) {
+            return cb('writable');
+        }
+        return cb('ENOENT' === err.code ? 'missing' : 'notWritable');
+    });
+}
 
+exports.checkConfigFileAccess = checkConfigFileAccess;
+
+//
+//  No inquirer BottomBar here: one that is never closed leaves a process
+//  'exit' listener that sends the process SIGINT as it exits. On Windows that
+//  terminates it with status 1; on Linux it ends in SIGINT (130) unless a
+//  SIGINT listener happens to be installed.
+//
+function askNewConfigQuestions(cb) {
     let configPath;
     let config;
     const options = {};
@@ -433,16 +452,15 @@ function askNewConfigQuestions(cb) {
                     //
                     //	Check if the file exists and can be written to
                     //
-                    fs.access(configPath, fs.F_OK | fs.W_OK, err => {
-                        if (err) {
-                            if ('EACCES' === err.code) {
-                                ui.log.write(`${configPath} cannot be written to`);
-                                callback('exit');
-                            } else if ('ENOENT' === err.code) {
-                                callback(null, false);
-                            }
-                        } else {
-                            callback(null, true); //	exists + writable
+                    checkConfigFileAccess(configPath, access => {
+                        switch (access) {
+                            case 'missing':
+                                return callback(null, false);
+                            case 'writable':
+                                return callback(null, true); //	exists + writable
+                            default:
+                                console.error(`${configPath} cannot be written to`);
+                                return callback('exit');
                         }
                     });
                 });

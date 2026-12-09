@@ -10,10 +10,10 @@ const {
 } = require('./client_connections.js');
 const UserInterruptQueue = require('./user_interrupt_queue.js');
 const { InterruptType } = UserInterruptQueue;
-const { getThemeArt } = require('./theme.js');
+const Theme = require('./theme.js'); //  getThemeArt() looked up when called
 const { pipeToAnsi } = require('./color_codes.js');
 const stringFormat = require('./string_format.js');
-const { renderStringLength } = require('./string_util.js');
+const { renderStringLength, stripTerminalControls } = require('./string_util.js');
 const Events = require('./events.js');
 
 //  deps
@@ -208,7 +208,7 @@ exports.getModule = class NodeMessageModule extends MenuModule {
                 client: this.client,
                 random: false,
             };
-            getThemeArt(getArtOpts, (err, artInfo) => {
+            Theme.getThemeArt(getArtOpts, (err, artInfo) => {
                 //  ignore errors
                 return callback(artInfo ? artInfo.data : null);
             });
@@ -228,8 +228,9 @@ exports.getModule = class NodeMessageModule extends MenuModule {
                 },
                 (headerArt, footerArt, callback) => {
                     if (headerArt || footerArt) {
-                        item.contents = `${headerArt || ''}\r\n${pipeToAnsi(
-                            item.text
+                        //  the art is the theme's; the text is the sender's
+                        item.contents = `${headerArt || ''}\r\n${stripTerminalControls(
+                            pipeToAnsi(item.text)
                         )}\r\n${footerArt || ''}`;
                     }
                     return callback(null);

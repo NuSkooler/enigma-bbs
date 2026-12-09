@@ -35,8 +35,10 @@
 const FileScanner = require('./file_scanner.js');
 const Allowlist = require('./file_scan_allowlist.js');
 const { Errors } = require('./enig_error.js');
-const { hasInvisibleFormatChars } = require('./string_util.js');
-const { moveFileWithCollisionHandling, isWindowsDeviceName } = require('./file_util.js');
+const {
+    moveFileWithCollisionHandling,
+    untrustedFileNameProblem,
+} = require('./file_util.js');
 
 //  Read through config.js; see core/user_time.js.
 const configModule = require('./config.js');
@@ -275,23 +277,12 @@ function releaseNameProblem(name) {
     if (name.startsWith('.')) {
         return 'it starts with a dot';
     }
-    // eslint-disable-next-line no-control-regex
-    if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) {
-        return 'it has control characters';
-    }
-    //  U+202E RIGHT-TO-LEFT OVERRIDE ("EVIL<RLO>txt.exe" shows as
-    //  "EVILexe.txt"), zero widths, line and paragraph separators
-    if (hasInvisibleFormatChars(name)) {
-        return 'it has invisible format or separator characters';
-    }
-    if (/[<>:"|?*]/.test(name)) {
-        return 'it has characters Windows does not allow (< > : " | ? *)';
-    }
-    if (/[. ]$/.test(name)) {
-        return 'it ends with a dot or a space';
-    }
-    if (isWindowsDeviceName(name)) {
-        return 'it is a name Windows reserves for a device';
+    //  control characters, invisible format characters (U+202E and the
+    //  like), and names Windows would not store as given: the same rule as
+    //  a TIC's file names
+    const untrustedProblem = untrustedFileNameProblem(name);
+    if (untrustedProblem) {
+        return untrustedProblem;
     }
     if (Buffer.byteLength(name) > MAX_RELEASE_NAME_BYTES) {
         return `it is longer than ${MAX_RELEASE_NAME_BYTES} bytes`;

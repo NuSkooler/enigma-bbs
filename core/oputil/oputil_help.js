@@ -436,10 +436,20 @@ Examples:
   oputil.js bso prune 1:218/701
   oputil.js bso prune 1:218/701 --yes
 `,
-    SSH: `usage: oputil.js ssh <action>
+    SSH: `usage: oputil.js ssh <action> [<arguments>]
 
 Actions:
-  create                      Create new SSH Keys
+  create                      Generate a new SSH host key and write it, with
+                              mode 0600, to the file the SSH server reads:
+                              loginServers.ssh.privateKeyPem. Asks to confirm,
+                              and asks again before replacing an existing key.
+                              Set loginServers.ssh.privateKeyPass to the
+                              passphrase you enter. Run it as the account the
+                              BBS runs under, or the server cannot read the key.
+
+create arguments:
+  --force                     Replace an existing key without the second
+                              question (the first confirmation is still asked)
 `,
     Fat: `usage: oputil.js fat <action> <image.img> [arguments]
 

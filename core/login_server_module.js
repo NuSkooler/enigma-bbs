@@ -150,25 +150,66 @@ module.exports = class LoginServerModule extends ServerModule {
     }
 
     prepareClient(client, cb) {
+        const theme = require('./theme.js');
+
+        //
+        //  A login already done: SSH without 2FA, where the login comes
+        //  before the connection is accepted, and so before the session's
+        //  emulation is settled (see applyLogin() in core/user_login.js).
+        //  The user's theme was set for ANSI then. When the session turned
+        //  out to be another emulation (PETSCII, ATASCII), their theme is
+        //  set again for it, as for a login waiting for its second factor
+        //  below (#1297): a theme they saved for this emulation, otherwise
+        //  its default (see theme.setClientTheme()). Their theme id is left
+        //  as it is. An ANSI session, RIP included (a layer on ANSI), keeps
+        //  the theme it has, untouched.
+        //
         if (client.user.isAuthenticated()) {
+            if (
+                theme.getThemeEmulation(client.currentTheme) !==
+                theme.getSessionEmulation(client)
+            ) {
+                theme.setClientTheme(client, client.user.properties[UserProps.ThemeId]);
+            }
             return cb(null);
         }
 
-        const theme = require('./theme.js');
+        //
+        //  A login waiting for its second factor: the client is already the
+        //  user's (SSH, where the first factor is checked before the
+        //  connection is accepted, and so before this; see applyLogin() in
+        //  core/user_login.js). Their theme id is left as it is, and their
+        //  theme set again now that the session's emulation is settled, so
+        //  the one-time password prompt and the session after it are in it,
+        //  as on telnet (#1287). What a login that fails puts back is the
+        //  pre-login theme, chosen as below, the same random pick included
+        //  (#1277).
+        //
+        const preLogin = client.preLoginState;
+        if (preLogin && preLogin.applied) {
+            if (_.isUndefined(preLogin.themeId)) {
+                preLogin.themeId = theme.getPreLoginThemeId(client);
+            }
+            theme.setClientTheme(client, client.user.properties[UserProps.ThemeId]);
+            return cb(null);
+        }
 
         //
         //  Choose initial theme before we have user context. Both the setting
         //  and a random pick follow the session's terminal emulation; for
         //  ANSI with no theme.emulations block that is theme.preLogin and
-        //  every theme, as before (#593).
+        //  every theme, as before (#593). See theme.getPreLoginThemeId().
         //
-        const emulation = theme.getSessionEmulation(client);
-        const preLoginTheme = theme.getThemeSetting(emulation, 'preLogin');
-        if ('*' === preLoginTheme) {
-            client.user.properties[UserProps.ThemeId] =
-                theme.getRandomTheme(emulation) || '';
-        } else {
-            client.user.properties[UserProps.ThemeId] = preLoginTheme;
+        client.user.properties[UserProps.ThemeId] = theme.getPreLoginThemeId(client);
+
+        //
+        //  A login already under way that kept no theme to put back, and has
+        //  not made the client the user's yet (one waiting for its second
+        //  factor has, above), puts back this one if it fails, the same
+        //  random pick included (#1277).
+        //
+        if (client.preLoginState && _.isUndefined(client.preLoginState.themeId)) {
+            client.preLoginState.themeId = client.user.properties[UserProps.ThemeId];
         }
 
         theme.setClientTheme(client, client.user.properties[UserProps.ThemeId]);

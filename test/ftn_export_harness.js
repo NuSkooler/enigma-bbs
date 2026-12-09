@@ -205,6 +205,7 @@ function createHarness() {
         kludges = {},
         subject,
         body,
+        props = {},
     }) => {
         ++seq;
         const message = new h.Message({
@@ -221,6 +222,7 @@ function createHarness() {
             ftn_orig_network: net,
             ftn_orig_node: node,
             ftn_area: AREAS[areaTag].tag,
+            ...props,
         };
         if (seenBy) {
             message.meta.FtnProperty.ftn_seen_by = seenBy;

@@ -480,6 +480,295 @@ describe('processMessageBody — kludge line parsing', () => {
 });
 
 // -------------------------------------------------------------------------
+// processMessageBody — only the tear line at the end of the text is the
+// tear line, and AREA: only counts first (#1270)
+// -------------------------------------------------------------------------
+
+describe('processMessageBody — tear line and AREA: placement (#1270)', () => {
+    const ORIGIN = ' * Origin: Some BBS (1:2/3)';
+    //  the NUL that ends a packed message is not text: with no origin or
+    //  SEEN-BY to end the text, it used to land in the body (#1298)
+
+    it('keeps a "--- " divider in the text, in its place', async () => {
+        const data = await processBody(
+            makeMessageBody([
+                'AREA:TEST',
+                'Before',
+                '--- snip ---',
+                'After',
+                '--- Mystic BBS v1.12',
+                ORIGIN,
+                'SEEN-BY: 2/3',
+            ])
+        );
+        assert.equal(data.message, 'Before\n--- snip ---\nAfter');
+        assert.equal(data.tearLine, '--- Mystic BBS v1.12');
+        assert.equal(data.originLine, ORIGIN);
+    });
+
+    it('keeps every earlier "--- " line, not only the last', async () => {
+        const data = await processBody(
+            makeMessageBody([
+                'Part one',
+                '--- Part two',
+                'More',
+                '--- Part three',
+                'Last',
+                '--- ENiGMA',
+                ORIGIN,
+            ])
+        );
+        assert.equal(data.message, 'Part one\n--- Part two\nMore\n--- Part three\nLast');
+        assert.equal(data.tearLine, '--- ENiGMA');
+    });
+
+    it('a "--- " line followed by more text is text, with no tear line at the end', async () => {
+        const data = await processBody(
+            makeMessageBody(['Hello', '--- Part two', 'More text', ORIGIN])
+        );
+        assert.equal(data.message, 'Hello\n--- Part two\nMore text');
+        assert.equal(data.tearLine, undefined);
+        assert.equal(data.originLine, ORIGIN);
+    });
+
+    it('a divider stays with CR LF line ends too', async () => {
+        const buf = iconv.encode(
+            ['Before', '--- snip ---', 'After', '--- ENiGMA', ORIGIN].join('\r') +
+                '\r\n\0',
+            'CP437'
+        );
+        const data = await processBody(buf);
+        assert.equal(data.message, 'Before\n--- snip ---\nAfter');
+        assert.equal(data.tearLine, '--- ENiGMA');
+    });
+
+    it('takes AREA: only from the first line; a later one is text', async () => {
+        const data = await processBody(
+            makeMessageBody(['AREA:REAL', 'Quoting a packet:', 'AREA:OTHER', 'Done'])
+        );
+        assert.equal(data.area, 'REAL');
+        assert.equal(data.message, `Quoting a packet:\nAREA:OTHER\nDone\n`);
+    });
+
+    it('falls back to the first AREA: line in the text when none comes first', async () => {
+        //  not to spec, but such a packet imported before and still does
+        const data = await processBody(
+            makeMessageBody(['Hello', 'AREA:TEST', 'World', 'AREA:OTHER', ORIGIN])
+        );
+        assert.equal(data.area, 'TEST');
+        assert.equal(data.message, 'Hello\nWorld\nAREA:OTHER');
+    });
+
+    it('a message with a leading AREA: keeps a later AREA: line as text', async () => {
+        const data = await processBody(
+            makeMessageBody(['AREA:TEST', 'Hello', 'AREA:OTHER', ORIGIN])
+        );
+        assert.equal(data.area, 'TEST');
+        assert.equal(data.message, 'Hello\nAREA:OTHER');
+    });
+
+    it('still takes AREA: after leading kludge lines', async () => {
+        const data = await processBody(
+            makeMessageBody(['\x01MSGID: 1:2/3 12345678', 'AREA:TEST', 'Hello'])
+        );
+        assert.equal(data.area, 'TEST');
+        assert.equal(data.message, `Hello\n`);
+    });
+
+    it('takes the tear line at the end, with or without text after "---"', async () => {
+        for (const tear of ['--- ', '--- Mystic BBS v1.12']) {
+            const data = await processBody(makeMessageBody(['Hello', tear, ORIGIN]));
+            assert.equal(data.message, 'Hello', JSON.stringify(tear));
+            assert.equal(data.tearLine, tear);
+        }
+    });
+
+    it('leaves a bare "---" in the text, as before', async () => {
+        const data = await processBody(makeMessageBody(['Hello', '---', ORIGIN]));
+        assert.equal(data.message, 'Hello\n---');
+        assert.equal(data.tearLine, undefined);
+    });
+
+    it('leaves a bare "---" and the tagline after it in the text, in order', async () => {
+        const data = await processBody(
+            makeMessageBody(['Hello', '---', ' Synchronet tagline', ORIGIN])
+        );
+        assert.equal(data.message, 'Hello\n---\n Synchronet tagline');
+        assert.equal(data.tearLine, undefined);
+        assert.equal(data.originLine, ORIGIN);
+    });
+
+    it('no tear line and no origin: the text is untouched', async () => {
+        const data = await processBody(makeMessageBody(['Hello', 'World']));
+        assert.equal(data.message, `Hello\nWorld\n`);
+        assert.equal(data.tearLine, undefined);
+        assert.equal(data.originLine, undefined);
+    });
+
+    it('a tear line with no origin after it (NetMail)', async () => {
+        const data = await processBody(
+            makeMessageBody(['Hello', '--- ENiGMA', '\x01Via 1:2/3 20260101.000000'])
+        );
+        assert.equal(data.message, `Hello\n`);
+        assert.equal(data.tearLine, '--- ENiGMA');
+
+        const bare = await processBody(makeMessageBody(['Hello', '--- ENiGMA']));
+        assert.equal(bare.message, `Hello\n`);
+        assert.equal(bare.tearLine, '--- ENiGMA');
+    });
+
+    it('an origin with no tear line', async () => {
+        const data = await processBody(
+            makeMessageBody(['Hello', '--- not the end', 'World', ORIGIN])
+        );
+        assert.equal(data.message, 'Hello\n--- not the end\nWorld');
+        assert.equal(data.tearLine, undefined);
+        assert.equal(data.originLine, ORIGIN);
+    });
+
+    it('a tear line with text after it, then a line before the origin, is text', async () => {
+        //  only a bare "---" takes a tagline after it
+        const data = await processBody(
+            makeMessageBody(['Hello', '--- Tear', 'A tagline', ORIGIN])
+        );
+        assert.equal(data.message, 'Hello\n--- Tear\nA tagline');
+        assert.equal(data.tearLine, undefined);
+    });
+
+    it('of two tear lines in a row at the end, the last is the tear line', async () => {
+        const data = await processBody(
+            makeMessageBody(['Hello', '--- A', '--- B', ORIGIN])
+        );
+        assert.equal(data.message, 'Hello\n--- A');
+        assert.equal(data.tearLine, '--- B');
+    });
+
+    it('a message carrying a second trailer reads as it did before', async () => {
+        //  what a relaying system that adds its own tear and origin sends
+        const data = await processBody(
+            makeMessageBody([
+                'Hello',
+                '--- Original',
+                ' * Origin: First BBS (1:2/3)',
+                '--- Relay',
+                ' * Origin: Relay BBS (1:2/4)',
+                'SEEN-BY: 2/3 4',
+                '\x01PATH: 2/3 4',
+            ])
+        );
+        assert.equal(data.message, 'Hello');
+        assert.equal(data.tearLine, '--- Relay');
+        assert.equal(data.originLine, ' * Origin: Relay BBS (1:2/4)');
+    });
+});
+
+// -------------------------------------------------------------------------
+// FTN export, then import: the same text back, and one tear line (#1270)
+// -------------------------------------------------------------------------
+
+describe('FTN export and re-import of a body with a "--- " line (#1270)', () => {
+    const Message = require('../core/message.js');
+    const ORIGIN = ' * Origin: Some BBS (1:2/3)';
+
+    function exportThenImport(body, keepTearAndOrigin, tearLine = '--- ENiGMA') {
+        const message = {
+            toUserName: 'All',
+            fromUserName: 'Someone',
+            subject: 'Dividers',
+            message: body,
+            modTimestamp: moment(),
+            meta: {
+                FtnProperty: {
+                    ftn_orig_node: 3,
+                    ftn_dest_node: 4,
+                    ftn_orig_network: 2,
+                    ftn_dest_network: 2,
+                    ftn_attr_flags: 0,
+                    ftn_cost: 0,
+                    ftn_area: 'TEST',
+                    ftn_tear_line: tearLine,
+                    ftn_origin: ORIGIN,
+                    ftn_seen_by: ['2/3 4'],
+                },
+                FtnKludge: { MSGID: '1:2/3 12345678', PATH: '2/3' },
+            },
+        };
+        if (!tearLine) {
+            delete message.meta.FtnProperty.ftn_tear_line;
+        }
+        return new Promise((resolve, reject) => {
+            new Packet().getMessageEntryBuffer(
+                message,
+                { encoding: 'cp437' },
+                (err, entry) => {
+                    if (err) {
+                        return reject(err);
+                    }
+                    const header = new PacketHeader();
+                    header.version = '2+';
+                    let seen = null;
+                    new Packet({ keepTearAndOrigin }).parsePacketMessages(
+                        header,
+                        Buffer.concat([entry, Buffer.from([0x00, 0x00])]),
+                        (what, msg, next) => {
+                            if ('message' === what) {
+                                seen = msg;
+                            }
+                            next(null);
+                        },
+                        err => (err ? reject(err) : resolve(seen))
+                    );
+                }
+            );
+        });
+    }
+
+    it('gives back the same text, with the tear line and origin in meta', async () => {
+        const body = 'Line 1\n--- snip ---\nLine 2\n--- Part two\nLine 3';
+        const msg = await exportThenImport(body, false);
+        assert.equal(msg.message, body);
+        assert.equal(msg.meta.FtnProperty.ftn_tear_line, '--- ENiGMA');
+        assert.equal(msg.meta.FtnProperty.ftn_origin, ORIGIN);
+        assert.equal(msg.meta.FtnProperty.ftn_area, 'TEST');
+    });
+
+    it('keeps the tear line and origin at the end, where the reader finds them', async () => {
+        const body = 'Line 1\n--- snip ---\nLine 2';
+        const msg = await exportThenImport(body, true);
+        assert.equal(msg.message, `${body}\r\n--- ENiGMA\r\n${ORIGIN}\r\n`);
+        assert.equal(
+            Message.getTearLinePosition(msg.message),
+            msg.message.indexOf('--- ENiGMA')
+        );
+    });
+
+    //  an origin with no tear line used to be joined onto the last line of
+    //  the text, where the reader does not find it
+    it('puts an origin with no tear line on a line of its own', async () => {
+        const body = 'Line 1\n--- not the end\nLine 2';
+        const msg = await exportThenImport(body, true, null);
+        assert.equal(msg.message, `${body}\r\n${ORIGIN}\r\n`);
+        assert.equal(msg.meta.FtnProperty.ftn_tear_line, undefined);
+    });
+
+    it('BSO import puts an origin with no tear line on a line of its own', async () => {
+        const body = 'Line 1\n--- not the end\nLine 2';
+        const msg = await exportThenImport(body, false, null);
+        assert.equal(msg.message, body);
+
+        //  required here: loading the tosser at file load would capture config
+        const { getModule } = require('../core/scanner_tossers/ftn_bso.js');
+        new getModule().appendTearAndOrigin(msg);
+        assert.equal(msg.message, `${body}\r\n${ORIGIN}\r\n`);
+
+        //  with a tear line, as before
+        const withTear = await exportThenImport(body, false);
+        new getModule().appendTearAndOrigin(withTear);
+        assert.equal(withTear.message, `${body}\r\n--- ENiGMA\r\n${ORIGIN}\r\n`);
+    });
+});
+
+// -------------------------------------------------------------------------
 // Packet.read — malformed input must not drop the completion callback
 //
 // Regression guard for the FTN import hang: parsePacketHeader caught a parse
@@ -545,5 +834,172 @@ describe('Packet.read — malformed input invokes completion (never hangs)', () 
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }
+    });
+});
+
+//  #1248: an ANSI body is rendered for export; one that renders to nothing,
+//  or whose rendering fails, is not exported as it is
+describe('FTN export of an ANSI body that renders to nothing, or fails (#1248)', () => {
+    const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
+    const { parserThrowsOn } = require('./helpers/parser_throws.js');
+    const ESC = String.fromCharCode(0x1b);
+    const BEL = String.fromCharCode(0x07);
+
+    function bodyOf(text, cb) {
+        const message = {
+            toUserName: 'All',
+            fromUserName: 'Someone',
+            subject: 'Art',
+            message: text,
+            modTimestamp: moment(),
+            meta: {
+                FtnProperty: {
+                    ftn_orig_node: 1,
+                    ftn_dest_node: 2,
+                    ftn_orig_network: 3,
+                    ftn_dest_network: 4,
+                    ftn_attr_flags: 0,
+                    ftn_cost: 0,
+                },
+                FtnKludge: {},
+            },
+        };
+        new Packet().getMessageEntryBuffer(message, { encoding: 'cp437' }, (err, buf) => {
+            assert.ifError(err);
+            //  header (34) and three NUL terminated strings, then the body
+            let at = 34;
+            for (let i = 0; i < 3; ++i) {
+                at = buf.indexOf(0, at) + 1;
+            }
+            return cb(iconv.decode(buf.slice(at, buf.length - 1), 'cp437'));
+        });
+    }
+
+    it('a body of only control sequences exports no text', done => {
+        bodyOf(`${ESC}[1;5r`.repeat(4) + `${ESC}]0;title${BEL}`, body => {
+            assert.ok(!body.includes('title'), JSON.stringify(body));
+            assert.ok(!body.includes(BEL) && !body.includes(ESC), JSON.stringify(body));
+            done();
+        });
+    });
+
+    it('a body whose rendering fails exports only what the canvas would take', done => {
+        const restore = parserThrowsOn(ANSIEscapeParser, 'm');
+        bodyOf(
+            `${ESC}[1mbold ${ESC}[31mred ${ESC}]0;title${BEL}${ESC}c${ESC}[2J${ESC}[0mend`,
+            body => {
+                restore();
+                assert.ok(
+                    body.includes('bold') && body.includes('end'),
+                    JSON.stringify(body)
+                );
+                assert.ok(
+                    !body.includes('title') && !body.includes(BEL),
+                    JSON.stringify(body)
+                );
+                assert.ok(!body.includes(`${ESC}c`), JSON.stringify(body));
+                assert.ok(
+                    body.includes(`${ESC}[1m`),
+                    'colour kept for the receiving board'
+                );
+                done();
+            }
+        );
+    });
+});
+
+// -------------------------------------------------------------------------
+
+describe('packet body line ends are CR only (#1296)', () => {
+    const TEAR = '--- ENiGMA';
+    const ORIGIN = ' * Origin: Some BBS (1:2/3)';
+
+    function bodyOf(text, extraProps = {}) {
+        const message = {
+            toUserName: 'All',
+            fromUserName: 'Someone',
+            subject: 'Line ends',
+            message: text,
+            modTimestamp: moment(),
+            meta: {
+                FtnProperty: {
+                    ftn_orig_node: 3,
+                    ftn_dest_node: 4,
+                    ftn_orig_network: 2,
+                    ftn_dest_network: 2,
+                    ftn_attr_flags: 0,
+                    ftn_cost: 0,
+                    ftn_area: 'TEST',
+                    ftn_tear_line: TEAR,
+                    ftn_origin: ORIGIN,
+                    ftn_seen_by: ['2/3 4'],
+                    ...extraProps,
+                },
+                FtnKludge: { MSGID: '1:2/3 12345678', PATH: '2/3' },
+            },
+        };
+        return new Promise((resolve, reject) =>
+            new Packet().getMessageEntryBuffer(
+                message,
+                { encoding: 'cp437' },
+                (err, entry) => {
+                    if (err) {
+                        return reject(err);
+                    }
+                    //  the body is the last NUL-terminated string of the entry
+                    const text = entry.toString('latin1');
+                    const start = text.indexOf('AREA:');
+                    return resolve(text.slice(start, text.length - 1));
+                }
+            )
+        );
+    }
+
+    it('sends an imported (bare LF) body with CR only', async () => {
+        const body = await bodyOf('one\ntwo\nthree');
+        assert.ok(!body.includes('\n'), 'no LF');
+        assert.ok(body.includes('one\rtwo\rthree\r' + TEAR + '\r'));
+    });
+
+    it('sends a local (CRLF) body with CR only and no blank line before the tear line', async () => {
+        const body = await bodyOf('one\r\ntwo\r\n');
+        assert.ok(!body.includes('\n'), 'no LF');
+        assert.ok(body.includes('one\rtwo\r' + TEAR + '\r'));
+        assert.ok(!body.includes('\r\r'), 'no empty line');
+    });
+
+    it('keeps blank lines inside the text and all but the last line end', async () => {
+        const body = await bodyOf('one\r\n\r\ntwo\r\n\r\n');
+        assert.ok(body.includes('one\r\rtwo\r\r' + TEAR + '\r'));
+        assert.ok(!body.includes('\n'));
+    });
+
+    it('does not add a line end to text without one', async () => {
+        const body = await bodyOf('one');
+        assert.ok(body.includes('one\r' + TEAR + '\r'));
+    });
+
+    it('ends ANSI rows with CR only and leaves the escape data alone', async () => {
+        const wide = 'w'.repeat(100);
+        const ansi = `\x1b[1;31mred\x1b[0m\r\n\x1b[34m${wide}\x1b[0m\r\n\x1b[32mgreen\x1b[0m\r\n`;
+        const body = await bodyOf(ansi);
+        assert.ok(!body.includes('\n'), 'no LF');
+        assert.ok(body.includes('\x1b[1;31mred'));
+        assert.ok(body.includes('\x1b[0;32mgreen'));
+        assert.ok(/red[^\r]*\r/.test(body), 'rows end in CR');
+        assert.ok(body.includes('\r\x1b[A\x1b['), 'continuation of the wide row');
+        assert.ok(!body.includes('\r\r'), 'no stray CR or empty line');
+    });
+
+    it('sends a NetMail body (no tear line or origin) with CR only', async () => {
+        const body = await bodyOf(
+            'Your message could not be delivered.\r\n\r\nReason: none\r\n',
+            { ftn_tear_line: undefined, ftn_origin: undefined }
+        );
+        assert.ok(!body.includes('\n'));
+        assert.ok(
+            body.includes('delivered.\r\rReason: none\r'),
+            'blank line kept, no trailing one'
+        );
     });
 });

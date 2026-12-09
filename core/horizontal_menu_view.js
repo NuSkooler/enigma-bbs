@@ -2,9 +2,6 @@
 
 const { MenuView } = require('./menu_view.js');
 const strUtil = require('./string_util.js');
-const formatString = require('./string_format');
-const { pipeToAnsi } = require('./color_codes.js');
-const PipeCodes = require('./pipe_codes.js');
 const { goto } = require('./ansi_term.js');
 
 //  Items are drawn already rendered: only ANSI escapes are codes.
@@ -45,9 +42,10 @@ class HorizontalMenuView extends MenuView {
                     //  Measure the visual (rendered) width of the format string so
                     //  extra characters added by the format (e.g. brackets, pipe codes)
                     //  are accounted for and items don't overlap.
-                    itemWidth = PipeCodes.renderWithWidth(
-                        formatString(this.itemFormat, this.items[i])
-                    ).width;
+                    itemWidth = strUtil.renderStringLength(
+                        this.renderItemFormat(this.itemFormat, this.items[i]),
+                        ANSI_ONLY
+                    );
                 } else {
                     itemWidth = strUtil.renderStringLength(this.items[i].text, ANSI_ONLY);
                 }
@@ -84,16 +82,14 @@ class HorizontalMenuView extends MenuView {
         let sgr;
         if (item.focused && this.hasFocusItems()) {
             const focusItem = this.focusItems[index];
-            text = focusItem ? focusItem.text : item.text;
+            text = focusItem ? focusItem.text : this.drawnItemText(item);
             sgr = '';
         } else if (this.complexItems) {
-            text = pipeToAnsi(
-                formatString(
-                    item.focused && this.focusItemFormat
-                        ? this.focusItemFormat
-                        : this.itemFormat,
-                    item
-                )
+            text = this.renderItemFormat(
+                item.focused && this.focusItemFormat
+                    ? this.focusItemFormat
+                    : this.itemFormat,
+                item
             );
             sgr = this.focusItemFormat
                 ? ''
@@ -101,12 +97,17 @@ class HorizontalMenuView extends MenuView {
                   ? this.getFocusSGR()
                   : this.getSGR();
         } else {
-            text = strUtil.stylizeString(
+            text = this.styledItemText(
                 item.text,
                 item.focused ? this.focusTextStyle : this.textStyle
             );
             sgr = index === this.focusedItemIndex ? this.getFocusSGR() : this.getSGR();
         }
+
+        //  a cursor forward stays inside the view (an item laid out past
+        //  its right edge gets none); with no width, inside the terminal
+        const room = this.rowWidth() - (item.col - this.position.col);
+        text = this.keepInRow(text, room);
 
         const textWidth = strUtil.renderStringLength(text, ANSI_ONLY);
         //  with focusItemFrames, every item fills its slot, so it covers the
@@ -117,17 +118,12 @@ class HorizontalMenuView extends MenuView {
                 : textWidth) +
             this.getSpacer().length * 2;
 
-        this.client.term.write(
-            `${goto(this.position.row, item.col)}${sgr}${strUtil.pad(
-                text,
-                drawWidth,
-                this.fillChar,
-                'center',
-                '',
-                '',
-                textWidth
-            )}`
+        //  and again once padded: the padding before the text moves it on
+        const padded = this.keepInRow(
+            strUtil.pad(text, drawWidth, this.fillChar, 'center', '', '', textWidth),
+            room
         );
+        this.client.term.write(`${goto(this.position.row, item.col)}${sgr}${padded}`);
     }
 
     //
@@ -145,21 +141,27 @@ class HorizontalMenuView extends MenuView {
         if (item.col > this.client.term.termWidth) {
             return;
         }
+        //  a cursor forward in the frame stays inside the view, before the
+        //  padding and after it, as in drawItem()
+        const room = this.rowWidth() - (item.col - this.position.col);
         if (!cached) {
-            const text = this.renderFocusItemFrame(item);
+            const text = this.keepInRow(this.renderFocusItemFrame(item), room);
             cached = { text, textWidth: strUtil.renderStringLength(text, ANSI_ONLY) };
             this.setRenderCacheItem(index, cached, true);
         }
         const slotWidth = Math.max(item.frameSlotWidth || 0, cached.textWidth);
         //  the padding after the frame in the normal SGR, as before it
-        const text = strUtil.pad(
-            `${cached.text}${this.getSGR()}`,
-            slotWidth + this.getSpacer().length * 2,
-            this.fillChar,
-            'center',
-            '',
-            '',
-            cached.textWidth
+        const text = this.keepInRow(
+            strUtil.pad(
+                `${cached.text}${this.getSGR()}`,
+                slotWidth + this.getSpacer().length * 2,
+                this.fillChar,
+                'center',
+                '',
+                '',
+                cached.textWidth
+            ),
+            room
         );
         this.client.term.write(
             `${goto(this.position.row, item.col)}${this.getSGR()}${this.clipToTerminalWidth(

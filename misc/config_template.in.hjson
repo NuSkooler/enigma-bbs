@@ -149,11 +149,17 @@
             //  Currently ENiGMA 1/2 requires a PKCS#1 PEM formatted PK.
             //  To generate a secure PK, issue the following command:
             //
+            //  > ./oputil.js ssh create
+            //
+            //  or with OpenSSL 3 or later:
+            //
             //  > openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
             //      -pkeyopt rsa_keygen_pubexp:65537 | openssl rsa \
-            //      -out ./config/security/ssh_private_key.pem -aes128
+            //      -out ./config/security/ssh_private_key.pem -aes128 -traditional
             //
-            //  (The above is a more modern equivelant of the following):
+            //  (-traditional writes PKCS#1; without it OpenSSL 3 writes PKCS#8,
+            //  which is not supported. OpenSSL 1.x already writes PKCS#1: leave
+            //  -traditional out there, or use the older equivalent, 1.x only):
             //  > openssl genrsa -aes128 -out ./config/security/ssh_private_key.pem 2048
             //
             //  2 - Set 'privateKeyPass' to the password you used in step #1.

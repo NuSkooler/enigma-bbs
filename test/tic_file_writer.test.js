@@ -221,6 +221,25 @@ describe('TIC file writer', () => {
             assert.ok(out.includes('Lfile a-long-name.zip'));
             assert.ok(!out.includes('Fullname'));
         });
+
+        //
+        //  #1112: a receiver running ENiGMA refuses a TIC that repeats Lfile,
+        //  so one carrying both Lfile and Fullname must not go out with two.
+        //
+        it('writes one Lfile when the TIC carries both Lfile and Fullname (#1112)', async () => {
+            const out = await build(
+                {},
+                [
+                    'Area A',
+                    'File A.ZIP',
+                    'Fullname the-full-name.zip',
+                    'Lfile the-long-name.zip',
+                ].join('\n')
+            );
+            const lfiles = out.split('\r\n').filter(l => /^lfile\b/i.test(l));
+            assert.deepEqual(lfiles, ['Lfile the-long-name.zip']);
+            assert.ok(!out.includes('Fullname'));
+        });
     });
 
     describe('unknown keywords', () => {

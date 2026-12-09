@@ -54,7 +54,11 @@ describe('userLogin(): a login whose setup fails (#1182)', () => {
     //  postLoginPrep() moves the caller to a suitable area (the stored one is
     //  not configured), which is a write; |persistErr| makes it fail
     const STUBS = {
-        './theme.js': { setClientTheme: () => {} },
+        './theme.js': {
+            setClientTheme: () => {},
+            //  a 2FA reset with no theme id kept (#1277)
+            getPreLoginThemeId: () => 'pre_login_theme',
+        },
         './client_connections.js': { clientConnections: [] },
         './logger.js': { log: { child: () => makeLog() } },
         './events.js': {

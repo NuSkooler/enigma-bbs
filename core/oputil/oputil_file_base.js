@@ -1875,6 +1875,11 @@ function hatchFile() {
             if (info.longFileName !== info.fileName) {
                 console.info(`  Long name   ${info.longFileName}`);
             }
+            if (info.omittedLongFileName) {
+                console.info(
+                    `  Long name   ${info.omittedLongFileName.name} (not announced: ${info.omittedLongFileName.reason})`
+                );
+            }
             if (info.replaced) {
                 console.info(`  Replaces    ${info.replaced.fileName}`);
             }

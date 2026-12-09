@@ -481,6 +481,16 @@ function validateOutboundConfig(networks, defaultNetwork) {
     return issues;
 }
 
+//
+//  True for the hold flavour extensions, .hlo and .hut (|ext| without the
+//  dot, any case). FTS-5005.003 §3.2: hold means "wait for a poll from the
+//  remote system", so held mail is sent when the node calls us, never a
+//  reason to call it (#1106).
+//
+function isHoldFlavourExt(ext) {
+    return 'h' === String(ext).toLowerCase()[0];
+}
+
 module.exports = {
     DEFAULT_NETWORK_DIR_NAME,
     canonicalNetworkName,
@@ -497,4 +507,5 @@ module.exports = {
     companionTicIndex,
     companionTicPath,
     withCompanionTicRefs,
+    isHoldFlavourExt,
 };

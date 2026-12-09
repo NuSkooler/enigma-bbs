@@ -688,6 +688,21 @@ function getMessageListForArea(client, areaTag, filter, cb) {
 }
 
 //
+//  "dated after X" for the planner. DATETIME() of a column hides it from every
+//  index, so on its own the comparison is made row by row, and MIN(message_id)
+//  takes the area index in ID order and reads each row's date -- from the
+//  table, past the message body. With a floor a week old, nearly every message
+//  in every area is read: seconds on a large base. This range is on the
+//  column, so message_by_area_tag_modified_timestamp_index answers it, from
+//  the index alone. It is wider than the DATETIME() test that follows it and
+//  changes no result: no offset puts a stored date's wall clock a day behind
+//  its UTC (the furthest is -12:00), and a day back in 'YYYY-MM-DD HH:MM:SS'
+//  form is also below an ISO 'T' date of the same day. MIN(message_id + 0)
+//  keeps the planner from choosing the area index for its ID order instead.
+//
+const MODIFIED_AFTER_PREFILTER_SQL = "modified_timestamp > DATETIME(@ts, '-1 days')";
+
+//
 //  The lowest message ID in |areaTag| newer than |newerThanTimestamp|, or null
 //  if there is none. Not the earliest *dated* one, which is what this used to
 //  answer: an import keeps its author's date, so the earliest-dated message
@@ -707,12 +722,13 @@ function getMessageIdNewerThanTimestampByArea(areaTag, newerThanTimestamp, cb) {
     try {
         row = msgDb
             .prepare(
-                'SELECT MIN(message_id) AS message_id ' +
+                'SELECT MIN(message_id + 0) AS message_id ' +
                     'FROM message ' +
                     'WHERE area_tag = ? ' +
-                    "AND DATETIME(modified_timestamp) > DATETIME(?, '+1 seconds');"
+                    `AND ${MODIFIED_AFTER_PREFILTER_SQL} ` +
+                    "AND DATETIME(modified_timestamp) > DATETIME(@ts, '+1 seconds');"
             )
-            .get(areaTag, newerThanTimestamp);
+            .get(areaTag, { ts: newerThanTimestamp });
     } catch (err) {
         return cb(err);
     }
@@ -853,9 +869,11 @@ const MESSAGE_AREA_STATS_SQL = `
             --  getMessageIdNewerThanTimestampByArea()
             CASE WHEN r.is_private = 0 AND @floor IS NOT NULL
                 THEN (
-                    SELECT MIN(m.message_id)
+                    --  see MODIFIED_AFTER_PREFILTER_SQL
+                    SELECT MIN(m.message_id + 0)
                     FROM message m
                     WHERE m.area_tag = r.msg_tag
+                    AND m.modified_timestamp > DATETIME(@floor, '-1 days')
                     AND DATETIME(m.modified_timestamp) > DATETIME(@floor, '+1 seconds')
                 )
             END AS floor_min_id

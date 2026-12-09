@@ -8,6 +8,7 @@ const getSortedAvailableFileAreas =
     require('./file_base_area.js').getSortedAvailableFileAreas;
 const FileBaseFilters = require('./file_base_filter.js');
 const stringFormat = require('./string_format.js');
+const { stripRowFields } = require('./string_util.js');
 const UserProps = require('./user_property.js');
 
 //  deps
@@ -239,7 +240,10 @@ exports.getModule = class FileAreaFilterEdit extends MenuModule {
             const activeFormat = this.menuConfig.config.activeFormat || '{name}';
             this.setText(
                 MciViewIds.editor.activeFilterInfo,
-                stringFormat(activeFormat, activeFilter)
+                stringFormat(
+                    activeFormat,
+                    stripRowFields(activeFilter, this.client, { lineSpaces: false })
+                )
             );
         }
     }

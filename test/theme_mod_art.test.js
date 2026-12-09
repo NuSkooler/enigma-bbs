@@ -14,6 +14,8 @@ const paths = require('path');
 const configModule = require('../core/config.js');
 const loggerModule = require('../core/logger.js');
 const UserProps = require('../core/user_property.js');
+const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
+const { parserThrowsOn } = require('./helpers/parser_throws.js');
 
 //  Late bound: client_term.js captures the logger at load
 let ClientTerminal;
@@ -453,6 +455,30 @@ exports.getModule = class extends MenuModule {};
                 acceptRip: true,
             });
             assert.equal(from(info), 'mods/lampmod/art/RIPART.ans');
+        });
+    });
+
+    describe('ansiPrepOptions: art that cannot be prepared', function () {
+        it('displayThemeArt() shows the art as it is, and calls back once', function (done) {
+            write(paths.join(modArt, 'PREPFAIL.ans'), 'mod prep \x1b[1mfail\r\n');
+            const restore = parserThrowsOn(ANSIEscapeParser, 'm', 1); //  the prep, not the display
+            const s = session();
+            let calls = 0;
+            theme.displayThemeArt(
+                {
+                    client: s.client,
+                    name: 'PREPFAIL',
+                    modArtPath: modArt,
+                    ansiPrepOptions: { cols: 80, rows: 'auto' },
+                },
+                err => {
+                    calls += 1;
+                    restore();
+                    assert.ifError(err);
+                    assert.equal(calls, 1);
+                    return done();
+                }
+            );
         });
     });
 

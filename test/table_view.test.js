@@ -2272,10 +2272,10 @@ describe('TableView', function () {
                     dimens: { width: 2, height: 2 },
                     columns: { t: { width: 2, maxLines: 2, pipeCodes: true } },
                 },
-                [{ t: '\x1b[9m\x1b[1m\x1b[2m\x1b[53mab cd' }]
+                [{ t: '\x1b[9m\x1b[1m\x1b[2m\x1b[4mab cd' }]
             );
             assert.equal(drawnOnRow(client, 2), 'cd');
-            assert.ok(rawOnRow(client, 2).includes('\x1b[9;1;2;53mcd'));
+            assert.ok(rawOnRow(client, 2).includes('\x1b[9;1;2;4mcd'));
         });
 
         it('an SGR off code clears what it turns off on wrapped lines', function () {
@@ -2284,9 +2284,9 @@ describe('TableView', function () {
                     dimens: { width: 2, height: 2 },
                     columns: { t: { width: 2, maxLines: 2, pipeCodes: true } },
                 },
-                [{ t: '\x1b[9m\x1b[1m\x1b[2m\x1b[12m\x1b[29m\x1b[22m\x1b[10mab cd' }]
+                [{ t: '\x1b[9m\x1b[1m\x1b[2m\x1b[3m\x1b[29m\x1b[22m\x1b[23mab cd' }]
             );
-            assert.ok(rawOnRow(client, 2).includes('\x1b[29;22;10mcd'));
+            assert.ok(rawOnRow(client, 2).includes('\x1b[29;22;23mcd'));
         });
     });
 });

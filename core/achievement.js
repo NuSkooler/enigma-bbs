@@ -19,8 +19,9 @@ const { InterruptType } = UserInterruptQueue;
 const { getConnectionByUserId } = require('./client_connections.js');
 const UserProps = require('./user_property.js');
 const { Errors, ErrorReasons } = require('./enig_error.js');
-const { getThemeArt } = require('./theme.js');
+const Theme = require('./theme.js'); //  getThemeArt() looked up when called
 const { pipeToAnsi, stripMciColorCodes } = require('./color_codes.js');
+const { stripTerminalControls } = require('./string_util.js');
 const stringFormat = require('./string_format.js');
 const StatLog = require('./stat_log.js');
 const Log = require('./logger.js').log;
@@ -290,30 +291,42 @@ class Achievements {
     }
 
     loadAchievementHitCount(user, achievementTag, field, cb) {
+        //
+        //  |match| is VARCHAR and record() stores it as text ('7'). A JS number
+        //  is bound as REAL, which the column's TEXT affinity turns into '7.0',
+        //  so binding |field| as it comes never matched an earned tier.
+        //
+        //  |cb| is called outside the try: an exception thrown further down the
+        //  (synchronous) chain it starts would otherwise be caught here and
+        //  passed to the same callback a second time.
+        //
+        let row;
         try {
-            const row = UserDb.prepare(
+            row = UserDb.prepare(
                 `SELECT COUNT() AS count
                 FROM user_achievement
                 WHERE user_id = ? AND achievement_tag = ? AND match = ?;`
-            ).get(user.userId, achievementTag, field);
-            return cb(null, row ? row.count : 0);
+            ).get(user.userId, achievementTag, String(field));
         } catch (err) {
             return cb(err);
         }
+        return cb(null, row ? row.count : 0);
     }
 
     //  Returns a Set of already-earned match values (integers) for a given
     //  user/achievementTag pair — one query instead of N per retroactive tier.
     loadEarnedMatchFields(user, achievementTag, cb) {
+        //  |cb| outside the try, as in loadAchievementHitCount()
+        let rows;
         try {
-            const rows = UserDb.prepare(
+            rows = UserDb.prepare(
                 `SELECT match FROM user_achievement
                 WHERE user_id = ? AND achievement_tag = ?;`
             ).all(user.userId, achievementTag);
-            return cb(null, new Set(rows.map(r => parseInt(r.match))));
         } catch (err) {
             return cb(err);
         }
+        return cb(null, new Set(rows.map(r => parseInt(r.match))));
     }
 
     record(info, localInterruptItem, cb) {
@@ -689,10 +702,20 @@ class Achievements {
     }
 
     createAchievementInterruptItems(info, cb) {
+        //
+        //  Login stats are recorded before the user's theme is applied
+        //  (completeLogin() runs ahead of applyLogin(), #1263), so an
+        //  achievement earned by logging in finds the client still on the
+        //  pre-theme placeholder, which has no helpers. Fall back to the
+        //  board's format, as the theme helper itself does.
+        //
+        const themeHelpers = _.get(info.client, 'currentTheme.helpers');
         info.dateTimeFormat =
             info.details.dateTimeFormat ||
             info.achievement.data.dateTimeFormat ||
-            info.client.currentTheme.helpers.getDateTimeFormat();
+            (themeHelpers
+                ? themeHelpers.getDateTimeFormat()
+                : _.get(Config(), 'theme.dateTimeFormat.short') || 'MM/DD/YYYY h:mm a');
 
         //  Compute once; pass through to avoid redundant property reads.
         const formatObj = this.getFormatObject(info);
@@ -724,7 +747,7 @@ class Achievements {
                 client: info.client,
                 random: false,
             };
-            getThemeArt(getArtOpts, (err, artInfo) => {
+            Theme.getThemeArt(getArtOpts, (err, artInfo) => {
                 //  ignore errors
                 return callback(artInfo ? artInfo.data : null);
             });
@@ -801,8 +824,10 @@ class Achievements {
                                     message: itemText,
                                 });
 
-                                const contents = pipeToAnsi(
-                                    stringFormat(contentsFormat, artFormatObj)
+                                //  the art is the theme's; the text carries
+                                //  user names and locations
+                                const contents = stripTerminalControls(
+                                    pipeToAnsi(stringFormat(contentsFormat, artFormatObj))
                                 );
 
                                 interruptItems[itemType].contents = `${

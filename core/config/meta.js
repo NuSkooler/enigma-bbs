@@ -594,6 +594,13 @@ module.exports = {
         min: 1,
         description: 'Start a new bundle once the current one passes this size.',
     },
+    'scannerTossers.ftn_bso.maxMessageLength': {
+        type: 'number',
+        min: 0,
+        integer: true,
+        description:
+            'Longest message body, in bytes, imported from a packet; longer ones are logged, skipped and the packet copied to the reject directory. 0 for no limit; values below 16384 are taken as a mistake and the default (1048576) is used.',
+    },
     'scannerTossers.ftn_bso.packetMsgEncoding': {
         type: 'string',
         description: 'Encoding for exported message text, e.g. "cp437" or "utf8".',
@@ -611,6 +618,29 @@ module.exports = {
     'scannerTossers.ftn_bso.binkp.inbound.enabled': {
         type: 'boolean',
         description: 'Listen for inbound BinkP sessions.',
+    },
+    //  The optional TLS (binkps) listener. config_default.js only has it as a
+    //  comment, so every key the listener reads (core/scanner_tossers/binkp.js,
+    //  LISTENER_BOUND_KEYS) is declared here. The port is 0-able like
+    //  inbound.port and defaults to 24555 in code.
+    //  closed: these are every key it reads, so a typo is reported
+    'scannerTossers.ftn_bso.binkp.inbound.tls': { type: 'object', closedKeys: true },
+    'scannerTossers.ftn_bso.binkp.inbound.tls.enabled': {
+        type: 'boolean',
+        description: 'Also listen for BinkP sessions over TLS (binkps).',
+    },
+    'scannerTossers.ftn_bso.binkp.inbound.tls.port': Object.assign({}, PORT, {
+        min: 0,
+        description:
+            'Inbound BinkP TLS port; 24555 if unset. 0 listens on any free port (for testing).',
+    }),
+    'scannerTossers.ftn_bso.binkp.inbound.tls.certFile': {
+        type: 'string',
+        description: 'Path to the PEM certificate for the TLS listener.',
+    },
+    'scannerTossers.ftn_bso.binkp.inbound.tls.keyFile': {
+        type: 'string',
+        description: 'Path to the PEM private key for the TLS listener.',
     },
     //  null and '' both turn the pull cycle off: _startPullSchedule() in
     //  core/scanner_tossers/binkp.js starts nothing for a falsy schedule, and
@@ -737,6 +767,27 @@ module.exports = {
     'contentServers.nntp.nntp.port': PORT,
     'contentServers.nntp.nntps.port': PORT,
     'contentServers.nntp.allowPosts': { type: 'boolean' },
+    'contentServers.nntp.maxArticleLength': {
+        type: 'number',
+        min: 0,
+        integer: true,
+        description:
+            'Longest article, in bytes with headers, a POST may send; longer ones get 441. 0 for no limit; values below 16384 are taken as a mistake and the default (1048576) is used.',
+    },
+    'contentServers.nntp.idleTimeoutSeconds': {
+        type: 'number',
+        min: 0,
+        max: 2147483,
+        description:
+            'Seconds after which a connection that has sent nothing and taken nothing is closed; 0 never closes it. 180 to 2147483.',
+    },
+    'contentServers.nntp.maxLineLength': {
+        type: 'number',
+        integer: true,
+        min: 1024,
+        description:
+            'Longest line, in bytes, accepted from a client; a longer line closes the connection.',
+    },
     //
     //  Documented at config_default.js:435 as confTag -> [ areaTag, ... ].
     //  Its default is {}, so it is also one of the untyped nodes below.

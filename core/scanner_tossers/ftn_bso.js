@@ -17,6 +17,7 @@ const Address = require('../ftn_address.js');
 const Log = require('../logger.js').log;
 const ArchiveUtil = require('../archive_util.js');
 const msgDb = require('../database.js').dbs.message;
+const { isDuplicateKeyError } = require('../database.js');
 const Message = require('../message.js');
 const TicFileInfo = require('../tic_file_info.js');
 const Errors = require('../enig_error.js').Errors;
@@ -27,6 +28,7 @@ const FileScanner = require('../file_scanner.js');
 const getFileAreaByTag = require('../file_base_area.js').getFileAreaByTag;
 const getDescFromFileName = require('../file_base_area.js').getDescFromFileName;
 const { safeCopyFile } = require('../file_util.js');
+const { sizeLimitFromConfig, SizeLimitMinimum } = require('../config_util.js');
 const getAreaStorageDirectoryByTag =
     require('../file_base_area.js').getAreaStorageDirectoryByTag;
 const isValidStorageTag = require('../file_base_area.js').isValidStorageTag;
@@ -45,6 +47,7 @@ const {
     canonicalNetworkNameForAddress,
     withCompanionTicRefs,
     companionTicPath,
+    isHoldFlavourExt,
 } = require('../bso_util.js');
 const { withFlowFileLock, isBusyError } = require('../bso_lock.js');
 const { flowRefLineProblem } = require('../bso_flow_paths.js');
@@ -121,6 +124,12 @@ exports.moduleInfo = {
 exports.getModule = FTNMessageScanTossModule;
 
 const SCHEDULE_REGEXP = /(?:^|or )?(@watch:|@immediate)([^\0]+)?$/;
+
+//  scannerTossers.ftn_bso.maxMessageLength when it is not set
+const DEFAULT_MAX_MESSAGE_LENGTH = 1024 * 1024;
+
+//  a value from a packet, kept to a sensible length for a log record
+const truncateForLog = v => (_.isString(v) ? _.truncate(v, { length: 100 }) : v);
 
 function FTNMessageScanTossModule() {
     MessageScanTossModule.call(this);
@@ -506,10 +515,13 @@ function FTNMessageScanTossModule() {
                     //  ship. Emit so the native BinkP module can dial |destAddress|
                     //  immediately (crashmail) instead of waiting for the next
                     //  pull cycle. External mailers (binkd) are unaffected — they
-                    //  poll the spool directly.
+                    //  poll the spool directly. |hold| says the flow file is
+                    //  hold flavour (.hlo): queued for the node to collect, so
+                    //  the listener does not dial for it (#1106).
                     if (destAddress) {
                         Events.emit(Events.getSystemEvents().NewOutboundBSO, {
                             address: destAddress,
+                            hold: isHoldFlavourExt(paths.extname(filePath).slice(1)),
                         });
                     }
                     return cb(null);
@@ -638,9 +650,22 @@ function FTNMessageScanTossModule() {
             message.meta.FtnProperty.ftn_dest_point = destAddress.point;
         }
 
-        //  tear line and origin can both go in EchoMail & NetMail
-        message.meta.FtnProperty.ftn_tear_line = ftnUtil.getTearLine();
-        message.meta.FtnProperty.ftn_origin = ftnUtil.getOrigin(localAddress);
+        if (options.relay) {
+            //
+            //  A relayed message is someone else's: its own tear line and
+            //  origin are already in the stored body (appendTearAndOrigin() put
+            //  them back on import) and stay its only trailer. Drop the
+            //  ftn_tear_line / ftn_origin properties the import also stored, or
+            //  the packet writer would append them a second time, and add none
+            //  of ours. Only this export's copy of the message is changed.
+            //
+            delete message.meta.FtnProperty.ftn_tear_line;
+            delete message.meta.FtnProperty.ftn_origin;
+        } else {
+            //  tear line and origin can both go in EchoMail & NetMail
+            message.meta.FtnProperty.ftn_tear_line = ftnUtil.getTearLine();
+            message.meta.FtnProperty.ftn_origin = ftnUtil.getOrigin(localAddress);
+        }
 
         let ftnAttribute = ftnMailPacket.Packet.Attribute.Local; //  message from our system
 
@@ -763,8 +788,9 @@ function FTNMessageScanTossModule() {
         if (explicitEncoding) {
             encoding = explicitEncoding;
         } else if (message.meta.FtnKludge.CHRS) {
-            const encFromChars = ftnUtil.getEncodingFromCharacterSetIdentifier(
-                message.meta.FtnKludge.CHRS
+            const encFromChars = ftnUtil.getExportEncodingFromCharacterSet(
+                message.meta.FtnKludge.CHRS,
+                message
             );
             if (encFromChars) {
                 encoding = encFromChars;
@@ -1141,7 +1167,12 @@ function FTNMessageScanTossModule() {
     //  which the exporter has always treated as nothing to do rather than a
     //  failure. |logInfo| ({ areaTag, network }) goes on its log lines.
     //
-    this.createEchoMailDestination = function (uplink, networkName, logInfo) {
+    this.createEchoMailDestination = function (
+        uplink,
+        networkName,
+        logInfo,
+        { relay = false } = {}
+    ) {
         const nodeConfig = self.getNodeConfigByAddress(uplink);
         if (!nodeConfig) {
             return undefined;
@@ -1153,6 +1184,7 @@ function FTNMessageScanTossModule() {
             destAddress: Address.fromString(uplink),
             networkName,
             fileCase: nodeConfig.fileCase || 'lower',
+            relay,
         };
 
         if (_.isString(exportOpts.network.localAddress)) {
@@ -2695,7 +2727,8 @@ function FTNMessageScanTossModule() {
 
                     //  save to disc
                     message.persist(err => {
-                        if (!message.isPrivate()) {
+                        //  counted only once stored: not for a duplicate
+                        if (!err && !message.isPrivate()) {
                             StatLog.incrementNonPersistentSystemStat(
                                 SysProps.MessageTotalCount,
                                 1
@@ -2742,8 +2775,27 @@ function FTNMessageScanTossModule() {
         }
 
         if (message.meta.FtnProperty.ftn_origin) {
+            //  on a line of its own when there is no tear line before it
+            if (message.message && !/[\r\n]$/.test(message.message)) {
+                message.message += '\r\n';
+            }
             message.message += `${message.meta.FtnProperty.ftn_origin}\r\n`;
         }
+    };
+
+    //
+    //  The longest message body, in bytes, an inbound packet message may have;
+    //  a longer one is passed over and logged. 0 turns the limit off. See
+    //  maxMessageLength in config_default.js, and sizeLimitFromConfig() for
+    //  how the value is read.
+    //
+    this.getMaxMessageLength = function () {
+        return sizeLimitFromConfig(_.get(self.moduleConfig, 'maxMessageLength'), {
+            name: 'scannerTossers.ftn_bso.maxMessageLength',
+            defaultValue: DEFAULT_MAX_MESSAGE_LENGTH,
+            minimum: SizeLimitMinimum,
+            log: Log,
+        });
     };
 
     //
@@ -2758,7 +2810,10 @@ function FTNMessageScanTossModule() {
         //  ahead of the failure would already be in the database -- including,
         //  when the header layout is garbage, the garbage itself.
         //
-        const packetOpts = { keepTearAndOrigin: false }; //  needed so we can calc message UUID without these; we'll add later
+        const packetOpts = {
+            keepTearAndOrigin: false, //  needed so we can calc message UUID without these; we'll add later
+            maxMessageLength: self.getMaxMessageLength(),
+        };
         const entries = [];
 
         new ftnMailPacket.Packet(packetOpts).read(
@@ -2790,6 +2845,7 @@ function FTNMessageScanTossModule() {
             areaDuplicates: {}, //  areaTag->count
             areaFail: {}, //  areaTag->count
             skipCount: 0, //  messages skipped (unknown area, non-private sans area tag)
+            tooLongCount: 0, //  messages passed over for their length (maxMessageLength)
         };
 
         async.eachSeries(
@@ -2813,6 +2869,35 @@ function FTNMessageScanTossModule() {
                         }
                         return next(error);
                     }
+                    return next(null);
+                } else if ('skippedMessage' === entryType) {
+                    //
+                    //  Passed over by the parser, body unread: for now that
+                    //  only happens to a body longer than maxMessageLength.
+                    //  The rest of the packet imports as usual.
+                    //
+                    const skipped = entryData;
+                    importStats.tooLongCount += 1;
+                    Log.warn(
+                        {
+                            packetPath,
+                            origin: packetHeader
+                                ? new Address(packetHeader.origAddress).toString()
+                                : undefined,
+                            areaTag: truncateForLog(skipped.area),
+                            msgId: truncateForLog(skipped.msgId),
+                            from: skipped.fromUserName,
+                            to: skipped.toUserName,
+                            subject: skipped.subject,
+                            bodyLength: skipped.bodyLength,
+                            maxMessageLength: skipped.maxMessageLength,
+                        },
+                        `Message "${skipped.subject}" in packet ${paths.basename(
+                            packetPath
+                        )} is longer than maxMessageLength (${skipped.bodyLength} > ${
+                            skipped.maxMessageLength
+                        } bytes); not imported`
+                    );
                     return next(null);
                 } else if ('message' === entryType) {
                     const message = entryData;
@@ -2851,9 +2936,17 @@ function FTNMessageScanTossModule() {
                         }
                     }
 
+                    //
+                    //  A date field that could not be read goes into the UUID
+                    //  as it arrived: the stored date is the time of import,
+                    //  and a UUID built from that would let every later toss
+                    //  of the same message store it again.
+                    //
                     message.messageUuid = Message.createMessageUUID(
                         localAreaTag,
-                        message.modTimestamp,
+                        _.isString(message.ftnUnparsedDateTime)
+                            ? message.ftnUnparsedDateTime
+                            : message.modTimestamp,
                         message.subject,
                         message.message
                     );
@@ -2864,10 +2957,8 @@ function FTNMessageScanTossModule() {
 
                     self.importMailToArea(importConfig, packetHeader, message, err => {
                         if (err) {
-                            if (
-                                'SQLITE_CONSTRAINT' === err.code ||
-                                'DUPE_MSGID' === err.code
-                            ) {
+                            //  the message UUID already stored, or the MSGID
+                            if (isDuplicateKeyError(err) || 'DUPE_MSGID' === err.code) {
                                 importStats.areaDuplicates[localAreaTag] =
                                     (importStats.areaDuplicates[localAreaTag] || 0) + 1;
 
@@ -2898,6 +2989,8 @@ function FTNMessageScanTossModule() {
 
                         return next(err);
                     });
+                } else {
+                    return next(null); //  nothing to import
                 }
             },
             err => {
@@ -2937,11 +3030,16 @@ function FTNMessageScanTossModule() {
                                 : '') +
                             (importStats.skipCount > 0
                                 ? `, ${importStats.skipCount} message(s) skipped (unknown area)`
+                                : '') +
+                            (importStats.tooLongCount > 0
+                                ? `, ${importStats.tooLongCount} message(s) skipped (too long)`
                                 : '')
                     );
                 }
 
-                cb(err);
+                //  |importStats| lets the caller keep a packet whose messages
+                //  were not all imported (see importPacketFilesFromDirectory)
+                cb(err, importStats);
             }
         );
     };
@@ -2949,7 +3047,14 @@ function FTNMessageScanTossModule() {
     this.maybeArchiveImportFile = function (origPath, type, status, cb) {
         //
         //  type    : pkt|tic|bundle
-        //  status  : good|reject
+        //  status  : good|reject|toolong
+        //
+        //  "toolong" is a pkt that imported, but with one or more messages
+        //  left out for being longer than maxMessageLength; the copy is there
+        //  to toss again once the limit is raised.
+        //
+        //  cb(null, archivePath) when a copy was made, cb(null, undefined, err)
+        //  when making it failed: never fatal.
         //
         //  Status of "good" is only applied to pkt files & placed
         //  in |retain| if set. This is generally used for debugging only.
@@ -2998,7 +3103,7 @@ function FTNMessageScanTossModule() {
                 );
             }
 
-            return cb(null); //  never fatal
+            return err ? cb(null, undefined, err) : cb(null, archivePath); //  never fatal
         });
     };
 
@@ -3021,7 +3126,11 @@ function FTNMessageScanTossModule() {
         let networkName;
         const unknown = new Set();
 
-        new ftnMailPacket.Packet({ keepTearAndOrigin: false }).read(
+        new ftnMailPacket.Packet({
+            keepTearAndOrigin: false,
+            //  a message the import would pass over creates no area
+            maxMessageLength: self.getMaxMessageLength(),
+        }).read(
             packetPath,
             (entryType, entryData, next) => {
                 if ('header' === entryType) {
@@ -3207,13 +3316,18 @@ function FTNMessageScanTossModule() {
                 },
                 function importPacketFiles(packetFiles, callback) {
                     let rejects = [];
+                    //  packetFile -> count of messages left out for their length
+                    const tooLong = new Map();
                     async.eachSeries(
                         packetFiles,
                         (packetFile, nextFile) => {
                             self.importMessagesFromPacketFile(
                                 paths.join(importDir, packetFile),
                                 '',
-                                err => {
+                                (err, importStats) => {
+                                    if (!err && _.get(importStats, 'tooLongCount') > 0) {
+                                        tooLong.set(packetFile, importStats.tooLongCount);
+                                    }
                                     if (err) {
                                         Log.debug(
                                             {
@@ -3233,26 +3347,64 @@ function FTNMessageScanTossModule() {
                         },
                         err => {
                             //  :TODO: Handle err! we should try to keep going though...
-                            callback(err, packetFiles, rejects);
+                            callback(err, packetFiles, rejects, tooLong);
                         }
                     );
                 },
-                function handleProcessedFiles(packetFiles, rejects, callback) {
+                function handleProcessedFiles(packetFiles, rejects, tooLong, callback) {
+                    //
+                    //  A packet that imported with messages left out for their
+                    //  length is kept in the reject directory as well, so the
+                    //  sysop can raise maxMessageLength and toss it again. The
+                    //  messages imported this time are skipped as duplicates,
+                    //  by MSGID or message UUID -- except one with no MSGID in
+                    //  an area with allowDupes, which imports again.
+                    //
+                    const keepTooLongCopy = (packetFile, fullPath, next) => {
+                        if (rejects.includes(packetFile) || !tooLong.has(packetFile)) {
+                            return next();
+                        }
+
+                        self.maybeArchiveImportFile(
+                            fullPath,
+                            'pkt',
+                            'toolong',
+                            (err, archivePath, copyErr) => {
+                                const count = tooLong.get(packetFile);
+                                if (archivePath) {
+                                    Log.warn(
+                                        { packetPath: fullPath, archivePath, count },
+                                        `Packet ${packetFile} had ${count} message(s) too long to import; kept a copy at ${archivePath}`
+                                    );
+                                } else {
+                                    const reason = copyErr ? copyErr.message : 'unknown';
+                                    Log.warn(
+                                        { packetPath: fullPath, count, error: reason },
+                                        `Packet ${packetFile} had ${count} message(s) too long to import; could not keep a copy: ${reason}`
+                                    );
+                                }
+                                return next();
+                            }
+                        );
+                    };
+
                     async.each(
                         packetFiles,
                         (packetFile, nextFile) => {
                             //  possibly archive, then remove original
                             const fullPath = paths.join(importDir, packetFile);
-                            self.maybeArchiveImportFile(
-                                fullPath,
-                                'pkt',
-                                rejects.includes(packetFile) ? 'reject' : 'good',
-                                () => {
-                                    fs.unlink(fullPath, () => {
-                                        return nextFile(null);
-                                    });
-                                }
-                            );
+                            keepTooLongCopy(packetFile, fullPath, () => {
+                                self.maybeArchiveImportFile(
+                                    fullPath,
+                                    'pkt',
+                                    rejects.includes(packetFile) ? 'reject' : 'good',
+                                    () => {
+                                        fs.unlink(fullPath, () => {
+                                            return nextFile(null);
+                                        });
+                                    }
+                                );
+                            });
                         },
                         err => {
                             callback(err);
@@ -5894,7 +6046,8 @@ function FTNMessageScanTossModule() {
                             {
                                 areaTag: relayDestinationName(group),
                                 network: group.network,
-                            }
+                            },
+                            { relay: true }
                         );
                         if (dest) {
                             destinationByGroup.set(group, dest);
@@ -6229,10 +6382,20 @@ FTNMessageScanTossModule.prototype.getTicClaimedNames = function (importDir, fil
             TicFileInfo.createFromFile(
                 paths.join(importDir, fileName),
                 (err, ticInfo) => {
-                    const announced = err ? null : ticInfo.getAsString('File');
-                    if (announced && TicFileInfo.isSafeFileName(announced)) {
-                        claimed.add(announced.toLowerCase());
-                    }
+                    //
+                    //  Every announced name, refused ones included: this only
+                    //  compares names against what is in |importDir|, and
+                    //  never builds a path. A TIC whose "File" is refused
+                    //  (#1112: "nul.pkt", "what?.pkt") is rejected with its
+                    //  file left where it is, and the packet and bundle
+                    //  stages must not consume that file meanwhile.
+                    //
+                    const announced = err ? [] : [].concat(ticInfo.get('File') || []);
+                    announced.forEach(name => {
+                        if (_.isString(name) && name) {
+                            claimed.add(name.toLowerCase());
+                        }
+                    });
                     return nextFile(null);
                 }
             );
@@ -6518,6 +6681,29 @@ FTNMessageScanTossModule.prototype.processTicFilesInDirectory = function (
                         //
                         const reject = err => {
                             self.forgetTicHold(ticFileInfo);
+
+                            //
+                            //  A "File" that is refused (a directory part, a
+                            //  name Windows would not store as given, repeated)
+                            //  never becomes a path, so its payload, if it
+                            //  came, is neither archived nor removed: it stays
+                            //  where the mailer put it. Say so, by the name the
+                            //  TIC gave it relative to the inbound, without
+                            //  looking it up -- on Windows even a stat of such
+                            //  a name can open a device or reach a UNC share.
+                            //
+                            //  one string, even for a repeated File
+                            const announced = ticFileInfo.getAsString('File', ', ');
+                            if (announced && !ticFileInfo.filePath) {
+                                Log.warn(
+                                    {
+                                        tic: ticFileInfo.path,
+                                        inbound: paths.dirname(ticFileInfo.path),
+                                        leftInInbound: announced,
+                                    },
+                                    'Rejected TIC names its file unsafely; if that file arrived, it is left in the inbound for the sysop to remove'
+                                );
+                            }
 
                             if (!FileScanner.isFileRejected(err)) {
                                 return archiveAndRemove([
