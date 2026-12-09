@@ -1117,6 +1117,15 @@ exports.getModule = class SSHServerModule extends LoginServerModule {
         this.server = new ssh2.Server(serverConf);
         this.server.on('connection', (conn, info) => {
             Log.info(info, 'New SSH connection');
+
+            //  Send each SSH packet as soon as it is written. Without the
+            //  native crypto addon (it does not build on every Node.js
+            //  version) ssh2 writes one packet in several pieces, and with
+            //  Nagle's algorithm on, the later pieces can wait for the
+            //  client's delayed ACK: up to ~40ms on a small reply such as a
+            //  keystroke echo.
+            conn.setNoDelay(true);
+
             this.handleNewClient(new SSHClient(conn, info), conn._sock, ModuleInfo);
         });
 
