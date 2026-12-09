@@ -796,17 +796,24 @@ function makeLoginUser(userId) {
 describe('Achievements earned at login, before the theme is applied (#1311)', function () {
     const ClientConnections = require('../core/client_connections.js');
     const Events = require('../core/events.js');
+    const Theme = require('../core/theme.js');
 
     let rejections;
     const onRejection = reason => rejections.push(reason);
+
+    //  A ThemeManager another test file left installed must not supply the
+    //  user's theme here: each test sets the lookup it wants (#1326).
+    const realGetUserThemeHelpers = Theme.getUserThemeHelpers;
 
     before(done => applySchema(_testDb, done));
     beforeEach(() => {
         _testDb.exec('DELETE FROM user_achievement;');
         rejections = [];
         process.on('unhandledRejection', onRejection);
+        Theme.getUserThemeHelpers = () => undefined;
     });
     afterEach(() => {
+        Theme.getUserThemeHelpers = realGetUserThemeHelpers;
         process.removeListener('unhandledRejection', onRejection);
         ClientConnections.clientConnections.length = 0;
     });
@@ -876,8 +883,6 @@ describe('Achievements earned at login, before the theme is applied (#1311)', fu
     });
 
     it("formats the timestamp with the user's theme while the login is applied (#1326)", done => {
-        const Theme = require('../core/theme.js');
-        const real = Theme.getUserThemeHelpers;
         Theme.getUserThemeHelpers = () => ({
             getDateTimeFormat: () => 'DD.MM.YYYY HH:mm',
         });
@@ -887,7 +892,6 @@ describe('Achievements earned at login, before the theme is applied (#1311)', fu
             client: makeLoginClient(user, []),
         });
         instance.createAchievementInterruptItems(info, err => {
-            Theme.getUserThemeHelpers = real;
             assert.ifError(err);
             assert.equal(info.dateTimeFormat, 'DD.MM.YYYY HH:mm');
             done();
