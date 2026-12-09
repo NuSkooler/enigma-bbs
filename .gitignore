@@ -35,3 +35,7 @@ dev_util/ngrok/enigma.local.yml
 
 #   Terminal harness: throwaway instance, dumps, local pip target
 dev_util/term_harness/.work/
+
+#  per-developer mise settings (see mise.toml)
+mise.local.toml
+.mise.local.toml
