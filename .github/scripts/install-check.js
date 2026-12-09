@@ -252,6 +252,11 @@ async function main() {
     checkOputil();
     await checkStartup();
     console.log('\nInstall check passed.');
+
+    //  On Windows node-pty's ConPTY connection keeps the event loop alive
+    //  after the child exits and the terminal is killed, so the script would
+    //  never end on its own: end it here.
+    process.exit(0);
 }
 
 main().catch(err => {
