@@ -57,8 +57,8 @@ echo ENiGMA BBS @VERSION@ is unpacked in %TARGET%
 echo.
 echo Next steps:
 echo.
-echo   1. Install Node.js @NODE@, with Python 3 and the Visual Studio C++ build
-echo      tools ("Desktop development with C++") for the native modules.
+echo   1. Install Node.js @NODE@. On 64-bit Windows the native modules come
+echo      prebuilt: no Python or Visual Studio build tools are needed.
 echo   2. cd /d "%TARGET%"
 echo   3. npm ci
 echo   4. node oputil.js config new

@@ -12,7 +12,7 @@ There are multiple ways of installing ENiGMA BBS, depending on your level of exp
 | [Docker](docker.md) | Linux, BSD, macOS, Windows | You want easy upgrades and no dependencies on the host. The image tag picks the version |
 | [Release Archive](release-archive.md) | Linux, BSD, macOS, Windows | You want a release without git: download, verify, unpack, install |
 | [Manual](manual.md) | Linux, BSD, macOS | You would rather install the prerequisites and clone the source yourself, then check out a release tag |
-| [Windows](windows.md) | Windows | You are installing natively on Windows — needs Visual Studio Build Tools for the native modules |
+| [Windows](windows.md) | Windows | You are installing natively on Windows — no compiler needed on 64-bit Windows |
 | [Raspberry Pi](raspberry-pi.md) | Raspberry Pi OS | Notes specific to the Pi, then the install script |
 
 ## Choosing a Version
