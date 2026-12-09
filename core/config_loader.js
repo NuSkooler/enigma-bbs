@@ -118,7 +118,13 @@ module.exports = class ConfigLoader {
         if (_.isFunction(this.defaultConfig)) {
             defaultConfig = this.defaultConfig();
         } else if (_.isObject(this.defaultConfig)) {
-            defaultConfig = this.defaultConfig;
+            //  A copy: the merge below writes into |defaultConfig|. Handing it
+            //  the stored object would carry every earlier load into the next
+            //  one, and since includes are applied with defaultsDeep() -- which
+            //  never replaces a value already there -- an edited include would
+            //  keep its old values on a hot reload, and anything removed from
+            //  any file would linger until a restart.
+            defaultConfig = _.cloneDeep(this.defaultConfig);
         } else {
             defaultConfig = {};
         }
