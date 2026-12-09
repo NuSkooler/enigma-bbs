@@ -39,8 +39,7 @@ const PAGES = [
         description:
             'Major changes and additions in the ENiGMA½ beta releases, 0.6.3-beta and older.',
         blurb:
-            'Major changes and additions in the beta releases, 0.6.3-beta and older, newest first. ' +
-            'This page is generated from ' +
+            'Newest first. This page is generated from ' +
             '[`WHATSNEW-ARCHIVE.md`](https://github.com/NuSkooler/enigma-bbs/blob/master/WHATSNEW-ARCHIVE.md) ' +
             'in the repository. For 0.7.0 and newer, see [Release Notes](release-notes.md).',
     },

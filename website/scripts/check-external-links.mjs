@@ -31,7 +31,14 @@ import { join, relative } from 'node:path';
 
 const DOCS = 'src/content/docs';
 const ROOT = '..';
-const ALSO = ['README.md', 'UPGRADE.md', 'WHATSNEW.md', 'CONTRIBUTING.md', 'DEV.md'];
+const ALSO = [
+    'README.md',
+    'UPGRADE.md',
+    'WHATSNEW.md',
+    'WHATSNEW-ARCHIVE.md',
+    'CONTRIBUTING.md',
+    'DEV.md',
+];
 
 //  Trees whose comments carry citations worth keeping alive.
 const SOURCE = ['core', 'misc'];

@@ -12,7 +12,7 @@ On a branch from `master`:
    ```sh
    npm version X.Y.Z --no-git-tag-version
    ```
-2. In `WHATSNEW.md`, rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)` and delete its italic blurb. In `UPGRADE.md`, rename `## Unreleased` to `## A.B.C to X.Y.Z (YYYY-MM-DD)`, A.B.C being the previous release, and delete its blurb. Leave new, empty `## Unreleased` sections above them, with their blurbs, for the next release.
+2. In `WHATSNEW.md`, rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)` and delete its italic blurb. In `UPGRADE.md`, rename `## Unreleased` to `## A.B.C to X.Y.Z (YYYY-MM-DD)`, A.B.C being the previous release, and delete its blurb. Leave new, empty `## Unreleased` sections above them, with their blurbs, for the next release. When `WHATSNEW.md` gets long, move the oldest release sections, unchanged, to the top of `WHATSNEW-ARCHIVE.md` (below its intro) and update the version range in both files' intro lines and in the archive page's description and blurb in `website/scripts/build-release-notes.mjs`.
 3. If any change upgrades a database, the `UPGRADE.md` section has to say so ("the `message` table is rebuilt", "an index is added to `db/activitypub.sqlite3`"): the release notes then open with a warning to back up.
 4. Before merging, try it: **Actions > Release > Run workflow** on the branch is a dry run. It runs the build job, and you can download the archives and `notes.md` from the run's artifact, but it never creates a release. It fails, as a tag would, if `WHATSNEW.md` has no section for the version.
 
