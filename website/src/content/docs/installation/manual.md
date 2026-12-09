@@ -11,11 +11,13 @@ do things manually, read on...
 * [Node.js](https://nodejs.org/): the version in `package.json`'s `engines` field, currently **22 or higher**.
   * **Tip:** on Linux/UNIX, use a version manager such as [mise](https://mise.jdx.dev/), which the [install script](install-script.md) uses.
 
-* [Python](https://www.python.org/downloads/) for compiling Node.js packages with native extensions via `node-gyp`.
+* On Linux and other UNIX-like systems: [Python 3](https://www.python.org/downloads/), `make` and a C++
+  compiler such as GCC or Clang (`sudo apt install build-essential python3` on Debian, Ubuntu and
+  Raspberry Pi OS). `npm ci` compiles `node-pty` there. `better-sqlite3` downloads a prebuilt binary
+  on x64, ARM64 and 32-bit ARM, and is compiled only where none is published.
 
-* A compiler such as Clang or GCC for Linux/UNIX systems or a recent copy of Visual Studio
-([Visual Studio Express](https://www.visualstudio.com/en-us/products/visual-studio-express-vs.aspx) editions
-are OK) for Windows users. Note that you **should only need the Visual C++ component**.
+* On Windows (64-bit) and macOS: nothing extra. `npm ci` installs prebuilt binaries for both native
+  modules, `better-sqlite3` and `node-pty`. See [Windows](windows.md#native-modules-no-build-tools-needed).
 
 * [Git](https://git-scm.com/downloads) to check out the ENiGMA source code.
 

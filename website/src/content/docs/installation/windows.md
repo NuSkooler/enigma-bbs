@@ -1,6 +1,6 @@
 ---
 title: Windows
-description: "Install ENiGMA½ on Windows, including Visual Studio Build Tools for the native modules."
+description: "Install ENiGMA½ on Windows: Node.js, Git and 7-Zip; no compiler needed on 64-bit Windows."
 sidebar:
     order: 6
 ---
@@ -12,18 +12,24 @@ ENiGMA½ will run on both 32bit and 64bit Windows. If you want to run 16bit door
 
 Download and install Node.js from [nodejs.org](https://nodejs.org/). Use the current **LTS release** — non-LTS/bleeding-edge versions are not tested and may cause issues.
 
-### Visual Studio Build Tools
+### Native modules: no build tools needed
 
-ENiGMA½ includes native modules (`node-pty` and `sqlite3`) that must be compiled during installation. This requires Visual Studio Build Tools:
+ENiGMA½'s native modules, `better-sqlite3` and `node-pty`, have prebuilt binaries for 64-bit Windows,
+x64 and ARM64, on every Node.js version ENiGMA½ supports (22 and up, Node.js 26 included). `node-pty`
+carries them in its package; `better-sqlite3` downloads the one for your Node.js version from GitHub
+during `npm ci`. There is nothing to compile, so you do **not** need Python or the Visual Studio Build
+Tools.
 
-1. Download [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-2. Run the installer and select the **"Desktop development with C++"** workload
-3. Ensure the following are included (selected by default with the workload):
-   - MSVC build tools
-   - Windows SDK
-   - C++ CMake tools
+`npm ci` may still try to compile two optional extras, ssh2's crypto binding and `cpu-features`, and print
+errors when it cannot. Both are optional: as long as `npm ci` finishes, those errors can be ignored.
 
-> **Note:** Visual Studio Build Tools 2017 or newer is required. Older versions will not be detected by node-gyp.
+The build tools are only needed where there is no prebuilt binary to use: on 32-bit Windows (where Node.js
+22 is the last release with 32-bit Windows builds), and when `better-sqlite3` cannot download its binary
+(no access to github.com) or is installed on a Node.js major newer than it has binaries for. There, install
+[Python 3](https://www.python.org/downloads/) and the
+[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the
+**"Desktop development with C++"** workload before running `npm ci`. See
+[Troubleshooting](#troubleshooting-node-gyp--visual-studio-not-found) below if node-gyp does not find them.
 
 ### Git
 
@@ -80,13 +86,22 @@ See [Production Installation](production.md) when you are ready to go live.
 
 ---
 
+## Troubleshooting: "Could not locate the bindings file"
+
+If `node .\main.js` stops with *"Could not locate the bindings file"* or *"Cannot find module
+...better_sqlite3.node"*, `npm ci` did not finish. Run it again and read its output to the end: the last
+error it prints is the one to fix. See [Installation Issues](../troubleshooting/installation-issues.md#could-not-locate-the-bindings-file).
+
 ## Troubleshooting: node-gyp / Visual Studio Not Found
 
-If `npm install` fails with an error like *"could not find a version of Visual Studio"* or *"unknown version found"*, node-gyp is not detecting your VS Build Tools installation. Try:
+This only applies where something has to be compiled (see
+[Native modules](#native-modules-no-build-tools-needed)). If `npm ci` fails with an error like *"could not
+find a version of Visual Studio"* or *"unknown version found"*, node-gyp is not detecting your VS Build
+Tools installation. Try:
 
 ```powershell
 npm config set msvs_version 2022
-npm install
+npm ci
 ```
 
 If problems persist, see the [node-gyp Windows installation guide](https://github.com/nodejs/node-gyp#on-windows) for further troubleshooting steps.

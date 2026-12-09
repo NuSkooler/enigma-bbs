@@ -11,7 +11,7 @@ An archive install is upgraded side by side, by unpacking the next release in a 
 :::
 
 ## Prerequisites
-The same as a [manual installation](manual.md#prerequisites): Node.js, Python, and a compiler for the native modules. Git is not needed.
+The same as a [manual installation](manual.md#prerequisites): Node.js, and on Linux, Python and a compiler for the native modules. 64-bit Windows and macOS need no compiler. Git is not needed.
 
 ## Download and Verify
 From the release's page on GitHub, download the archive and `SHA256SUMS`. Then check the download:
@@ -48,7 +48,7 @@ npm ci              # or: npm ci --omit=dev, to leave out the development tools
 ./oputil.js config new
 ```
 
-On Windows, `tar -xzf` is built in (Windows 10 and later), or use `Expand-Archive` on the `.zip`. Run the last step as `node .\oputil.js config new`. See [Windows](windows.md) for the build tools the native modules need.
+On Windows, `tar -xzf` is built in (Windows 10 and later), or use `Expand-Archive` on the `.zip`. Run the last step as `node .\oputil.js config new`. See [Windows](windows.md) for the rest of a Windows install.
 
 `npm ci` installs exactly the packages the release was tested with. `./oputil.js config new` walks you through creating your configuration, as in a [manual installation](manual.md#config-files). Then read [External Binaries](../configuration/external-binaries.md), and [test your installation](testing.md).
 
