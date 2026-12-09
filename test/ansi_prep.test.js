@@ -263,6 +263,16 @@ describe('ansiPrep', () => {
             assert.ok(rows[19999].includes('line 20000'));
         });
 
+        it('keeps every row of a long body whose lines wrap', async () => {
+            const lines = Array.from({ length: 20000 }, (_, n) =>
+                `line ${n + 1} `.padEnd(100, '.')
+            );
+            const out = await prep(lines.join('\r\n'), { ...AUTO, cols: 80 });
+            const rows = out.split('\r\n');
+            assert.equal(rows.length - 1, 40000);
+            assert.ok(rows[39998].includes('line 20000'));
+        });
+
         it('never fails and never lets a control through, on random input', () => {
             let seed = 1248;
             const rand = () =>
