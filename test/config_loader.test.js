@@ -381,6 +381,95 @@ describe('ConfigLoader.getUserConfig()', () => {
     });
 });
 
+describe('ConfigLoader hot reload', () => {
+    //
+    //  Files on disk, as the loader would see them after an edit. The default
+    //  for a loader is the shared {} from the constructor's parameter defaults,
+    //  which is exactly the case of menu.hjson and its includes.
+    //
+    const filesLoader = (files, opts = {}) => {
+        const loader = new ConfigLoader(Object.assign({ hotReload: false }, opts));
+        loader.baseConfigPath = '/fake/menu.hjson';
+        loader._loadConfigFile = (filePath, cb) => {
+            if (!files[filePath]) {
+                return cb(new Error(`no file ${filePath}`));
+            }
+            return cb(null, JSON.parse(JSON.stringify(files[filePath])));
+        };
+        return loader;
+    };
+
+    it('picks up a value changed in an include', done => {
+        const files = {
+            '/fake/menu.hjson': { includes: ['games.hjson'], menus: { main: {} } },
+            '/fake/games.hjson': { menus: { games: { config: { first: 'Old' } } } },
+        };
+        const loader = filesLoader(files);
+
+        loader._reload(loader.baseConfigPath, err => {
+            assert.ifError(err);
+            assert.equal(loader.get().menus.games.config.first, 'Old');
+
+            files['/fake/games.hjson'].menus.games.config.first = 'New';
+            loader._reload(loader.baseConfigPath, err => {
+                assert.ifError(err);
+                assert.equal(loader.get().menus.games.config.first, 'New');
+                done();
+            });
+        });
+    });
+
+    it('picks up an array changed in an include', done => {
+        const files = {
+            '/fake/menu.hjson': { includes: ['games.hjson'] },
+            '/fake/games.hjson': { menus: { games: { list: ['b', 'c'] } } },
+        };
+        const loader = filesLoader(files);
+
+        loader._reload(loader.baseConfigPath, err => {
+            assert.ifError(err);
+            files['/fake/games.hjson'].menus.games.list = ['a', 'b', 'c'];
+            loader._reload(loader.baseConfigPath, err => {
+                assert.ifError(err);
+                assert.deepEqual(loader.get().menus.games.list, ['a', 'b', 'c']);
+                done();
+            });
+        });
+    });
+
+    it('drops a key removed from the base file', done => {
+        const files = {
+            '/fake/menu.hjson': { menus: { main: {}, gone: { desc: 'Gone' } } },
+        };
+        const loader = filesLoader(files);
+
+        loader._reload(loader.baseConfigPath, err => {
+            assert.ifError(err);
+            delete files['/fake/menu.hjson'].menus.gone;
+            loader._reload(loader.baseConfigPath, err => {
+                assert.ifError(err);
+                assert.equal(loader.get().menus.gone, undefined);
+                done();
+            });
+        });
+    });
+
+    it('leaves the stored default object untouched', done => {
+        const defaultConfig = { general: { port: 23 } };
+        const loader = filesLoader(
+            { '/fake/menu.hjson': { general: { port: 8888, boardName: 'Mine' } } },
+            { defaultConfig }
+        );
+
+        loader._reload(loader.baseConfigPath, err => {
+            assert.ifError(err);
+            assert.equal(loader.get().general.port, 8888);
+            assert.deepEqual(defaultConfig, { general: { port: 23 } });
+            done();
+        });
+    });
+});
+
 describe('ConfigLoader validation hook', () => {
     const loaderWith = options => {
         const loader = new ConfigLoader(Object.assign({ hotReload: false }, options));
