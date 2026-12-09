@@ -48,13 +48,13 @@ module.exports = function ansiPrep(input, options, cb) {
 
 const EMPTY_CELL = Object.freeze({});
 
-//  The parser's ceiling: 0x3FFF rows, as before. Below it, no more rows than
+//  The parser's ceiling: 0xFFFF rows. Below it, no more rows than
 //  the input has characters, plus one screen. Nothing shows on a row unless
 //  an input character put it there, and a line feed, the cheapest way to
 //  start a row, is one character; so real art and text never need more,
 //  and a cursor jump past it (ESC[99999;1H) is held at it just as a jump
 //  past the terminal's last row is held there on screen.
-const AUTO_ROWS_MAX = 0x3fff;
+const AUTO_ROWS_MAX = 0xffff;
 
 function autoRowLimit(input, termHeight) {
     return Math.min(AUTO_ROWS_MAX, input.length + termHeight);
