@@ -32,6 +32,19 @@ const PAGES = [
             'in the repository. For the full detail behind any entry, see the linked issue or GitHub.',
     },
     {
+        src: 'WHATSNEW-ARCHIVE.md',
+        out: 'release-notes-archive.md',
+        title: 'Release Notes Archive',
+        order: 6,
+        description:
+            'Major changes and additions in the ENiGMA½ beta releases, 0.6.3-beta and older.',
+        blurb:
+            'Major changes and additions in the beta releases, 0.6.3-beta and older, newest first. ' +
+            'This page is generated from ' +
+            '[`WHATSNEW-ARCHIVE.md`](https://github.com/NuSkooler/enigma-bbs/blob/master/WHATSNEW-ARCHIVE.md) ' +
+            'in the repository. For 0.7.0 and newer, see [Release Notes](release-notes.md).',
+    },
+    {
         src: 'UPGRADE.md',
         out: 'upgrade-notes.md',
         title: 'Upgrade Notes',
@@ -71,14 +84,15 @@ function rewriteLinks(md) {
                     `](https://github.com/NuSkooler/enigma-bbs/blob/master/${path})`
             )
             //  Bare sibling files at the repo root, e.g. (TROUBLESHOOTING.md).
-            //  The four that now have a home on the site point at it; the rest
+            //  The five that now have a home on the site point at it; the rest
             //  are source files and go to GitHub.
             .replace(
-                /\]\(([A-Z][A-Za-z_]*\.(?:md|TXT))(#[^)]*)?\)/g,
+                /\]\(([A-Z][A-Za-z_-]*\.(?:md|TXT))(#[^)]*)?\)/g,
                 (_m, file, anchor) => {
                     const onSite = {
                         'UPGRADE.md': '/admin/upgrade-notes/',
                         'WHATSNEW.md': '/admin/release-notes/',
+                        'WHATSNEW-ARCHIVE.md': '/admin/release-notes-archive/',
                         'TROUBLESHOOTING.md': '/troubleshooting/installation-issues/',
                         'CONTRIBUTING.md': '/contributing/',
                     }[file];
