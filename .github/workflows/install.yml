@@ -18,20 +18,27 @@ on:
 
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
   install:
-    name: ${{ matrix.os }} / Node ${{ matrix.node }}${{ matrix.build-from-source && ' / from source' || '' }}
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}${{ matrix.mode == 'source' && ' / from source' || '' }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ ubuntu-latest, windows-latest ]
         #  package.json requires >=22; keep this to the majors still supported
         node: [ '22', '24', '26' ]
+        mode: [ prebuilt ]
+        #  A mode the matrix does not have, so this adds a job rather than
+        #  changing the ubuntu / Node 22 one
         include:
           #  Where better-sqlite3 has no prebuilt binary (32-bit Windows, a
           #  Node.js major newer than it, no access to github.com), its
@@ -39,7 +46,7 @@ jobs:
           #  on a runner that does have one.
           - os: ubuntu-latest
             node: '22'
-            build-from-source: true
+            mode: source
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -54,12 +61,12 @@ jobs:
         #  A plain npm ci, as the install docs give it: the install scripts
         #  have to run (better-sqlite3, node-pty). No --include=dev
         #  needed; nothing below uses a devDependency.
-        if: ${{ !matrix.build-from-source }}
+        if: ${{ matrix.mode != 'source' }}
         run: npm ci
 
       - name: Install (from source)
-        if: ${{ matrix.build-from-source }}
+        if: ${{ matrix.mode == 'source' }}
         run: npm ci --build-from-source
 
       - name: Check the install
-        run: node .github/scripts/install-check.js ${{ matrix.build-from-source && '--expect-compiled' || '' }}
+        run: node .github/scripts/install-check.js ${{ matrix.mode == 'source' && '--expect-compiled' || '' }}
