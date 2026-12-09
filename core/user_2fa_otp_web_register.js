@@ -17,7 +17,7 @@ const { sendMail } = require('./email.js');
 const UserProps = require('./user_property.js');
 const Log = require('./logger.js').log;
 const { getConnectionByUserId } = require('./client_connections.js');
-const { buildUrl } = require('./web_util');
+const { buildUrl, getRequestQuery } = require('./web_util');
 const { readTextBody, isTooLarge } = require('./http_body');
 
 //  Form posts here carry a few short fields; anything larger is refused
@@ -27,7 +27,6 @@ const MaxFormBodyBytes = 32 * 1024;
 const async = require('async');
 const fs = require('fs-extra');
 const _ = require('lodash');
-const url = require('url');
 const querystring = require('querystring');
 
 function getWebServer() {
@@ -144,9 +143,9 @@ module.exports = class User2FA_OTPWebRegister {
             return;
         }
 
-        const urlParts = url.parse(req.url, true);
-        const token = urlParts.query && urlParts.query.token;
-        const otpType = urlParts.query && urlParts.query.otpType;
+        const query = getRequestQuery(req.url);
+        const token = query.token;
+        const otpType = query.otpType;
 
         if (!token || !otpType) {
             return User2FA_OTPWebRegister.accessDenied(webServer, resp);

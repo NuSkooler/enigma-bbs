@@ -13,8 +13,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  unit:
+    name: Unit tests / Node ${{ matrix.node }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        #  package.json requires >=22; keep this to the majors still
+        #  supported, as install.yml does
+        node: [ '22', '24', '26' ]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,8 +29,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          #  package.json requires >=22
-          node-version: '22'
+          node-version: ${{ matrix.node }}
           cache: npm
 
       - name: Install
@@ -31,9 +37,31 @@ jobs:
         #  --include=dev because mocha is a devDependency
         run: npm ci --include=dev
 
+      - name: ssh2 native crypto
+        #  Informational: ssh2's optional native crypto addon does not build
+        #  on every Node.js major (not on 26), and ssh2 then falls back to
+        #  pure JavaScript without a word. That changes how SSH packets are
+        #  written and read (#1323), so show which one this job tests.
+        continue-on-error: true
+        run: node -e "console.log('ssh2 native crypto:', require('ssh2/lib/protocol/crypto').bindingAvailable)"
+
       - name: Test
         #  Runs the unit suite and then test:live, which drives real
         #  databases and real files rather than mocks. Neither needs any
         #  setup beyond the checkout -- no config.hjson, no seeded
         #  directories -- so there is nothing to prepare here.
         run: npm test
+
+  #  The check branch protection requires is named "test": it passes only
+  #  when the suite passed on every Node.js major above.
+  test:
+    needs: unit
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: All Node.js majors passed
+        env:
+          RESULT: ${{ needs.unit.result }}
+        run: |
+          echo "unit tests: $RESULT"
+          test "$RESULT" = success
