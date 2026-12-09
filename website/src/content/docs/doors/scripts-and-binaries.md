@@ -124,7 +124,9 @@ The following variables can be used in `args` and `preCmdArgs`:
 | `{termHeight}` | Terminal height | `25` |
 | `{termWidth}` | Terminal width | `80` |
 
-If the door program reads command line options, put `--` before `{userName}` when it supports that, since a `users.usernamePattern` of your own may allow a name that starts with `-`.
+`{userNameRaw}` is the name exactly as the user chose it, so it can hold spaces and characters such as `*`, `&` or `(`, and any others your `users.usernamePattern` allows. Doors are launched without a shell, so the name always arrives as one argument, but a door may still mishandle it: use `{userName}` for anything that becomes a file or directory name.
+
+If the door program reads command line options, put `--` before `{userName}` or `{userNameRaw}` when it supports that, since a `users.usernamePattern` of your own may allow a name that starts with `-`.
 
 ```hjson
 args: [
