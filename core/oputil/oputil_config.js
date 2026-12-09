@@ -409,6 +409,22 @@ function makeMsgConfAreaName(s) {
     return s.toLowerCase().replace(/\s+/g, '_');
 }
 
+//
+//	Whether a new config can be written to |configPath|: calls back with
+//	'missing' (no file yet), 'writable' (exists and can be overwritten), or
+//	'notWritable' (exists but is read-only, or cannot be checked).
+//
+function checkConfigFileAccess(configPath, cb) {
+    fs.access(configPath, fs.constants.F_OK | fs.constants.W_OK, err => {
+        if (!err) {
+            return cb('writable');
+        }
+        return cb('ENOENT' === err.code ? 'missing' : 'notWritable');
+    });
+}
+
+exports.checkConfigFileAccess = checkConfigFileAccess;
+
 function askNewConfigQuestions(cb) {
     const ui = new inq.ui.BottomBar();
 
@@ -433,16 +449,15 @@ function askNewConfigQuestions(cb) {
                     //
                     //	Check if the file exists and can be written to
                     //
-                    fs.access(configPath, fs.F_OK | fs.W_OK, err => {
-                        if (err) {
-                            if ('EACCES' === err.code) {
+                    checkConfigFileAccess(configPath, access => {
+                        switch (access) {
+                            case 'missing':
+                                return callback(null, false);
+                            case 'writable':
+                                return callback(null, true); //	exists + writable
+                            default:
                                 ui.log.write(`${configPath} cannot be written to`);
-                                callback('exit');
-                            } else if ('ENOENT' === err.code) {
-                                callback(null, false);
-                            }
-                        } else {
-                            callback(null, true); //	exists + writable
+                                return callback('exit');
                         }
                     });
                 });

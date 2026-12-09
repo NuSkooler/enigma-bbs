@@ -61,8 +61,8 @@ ENiGMA BBS $VERSION is unpacked in $target
 
 Next steps:
 
-  1. Install Node.js @NODE@, with Python 3 and a C/C++ compiler
-     (make and g++, or Xcode's command line tools) for the native modules.
+  1. Install Node.js @NODE@. On Linux, also Python 3, make and g++ (Debian:
+     build-essential) for the native modules; macOS needs nothing more.
   2. cd "$target"
   3. npm ci
   4. ./oputil.js config new

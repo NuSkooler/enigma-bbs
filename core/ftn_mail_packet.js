@@ -410,22 +410,46 @@ const MessageHeaderParser = new Parser()
         type: 'uint8',
         length: 20, //  FTS-0001.016: 20 bytes
     })
-    .array('toUserName', {
-        type: 'uint8',
-        //  :TODO: array needs some soft of 'limit' field
-        readUntil: b => 0x00 === b,
-    })
-    .array('fromUserName', {
-        type: 'uint8',
-        readUntil: b => 0x00 === b,
-    })
-    .array('subject', {
-        type: 'uint8',
-        readUntil: b => 0x00 === b,
-    })
-    //  The body is not parsed here: it is unbounded, and parsePacketMessages()
-    //  finds its terminating NUL and checks its length before taking it in.
-    .saveOffset('bodyOffset');
+    //  The to, from and subject fields and the body are not parsed here:
+    //  parsePacketMessages() finds each one's terminating NUL itself, looking
+    //  no further than the field can be long (see readHeaderField()).
+    .saveOffset('fieldsOffset');
+
+//
+//  The NUL terminated fields after the date, in order, with the most bytes
+//  each may take up, its NUL included (FTS-0001.016: names up to 36 bytes,
+//  the subject up to 72).
+//
+const FTN_MESSAGE_HEADER_FIELDS = [
+    { name: 'toUserName', maxLength: 36 },
+    { name: 'fromUserName', maxLength: 36 },
+    { name: 'subject', maxLength: 72 },
+];
+
+//
+//  Reads the NUL terminated field |field| at |offset|, looking for its NUL in
+//  the bytes it may take up and no further: a field with no NUL there is not
+//  read on to the end of the packet. Returns { value, nextOffset } with value
+//  the field's bytes without the NUL, or { error }.
+//
+function readHeaderField(buffer, offset, field) {
+    const window = buffer.subarray(offset, offset + field.maxLength);
+    const nul = window.indexOf(0x00);
+    if (nul > -1) {
+        return { value: window.subarray(0, nul), nextOffset: offset + nul + 1 };
+    }
+
+    if (window.length < field.maxLength) {
+        //  the packet ends inside the field
+        return {
+            error: `Failed to parse FTN message header: ${field.name} field has no terminating NUL`,
+        };
+    }
+
+    return {
+        error: `FTN packet ${field.name} field must be ${field.maxLength} bytes max (no NUL in the first ${field.maxLength})`,
+    };
+}
 
 //
 //  The area tag and MSGID of a message whose body is not taken in, so that a
@@ -994,27 +1018,16 @@ function Packet(options) {
                 )
             );
         }
-        if (msgData.toUserName.length > 36) {
-            return cb(
-                Errors.Invalid(
-                    `FTN packet toUserName field must be 36 bytes max (got ${msgData.toUserName.length})`
-                )
-            );
+        let fieldOffset = msgData.fieldsOffset;
+        for (const field of FTN_MESSAGE_HEADER_FIELDS) {
+            const read = readHeaderField(packetBuffer, fieldOffset, field);
+            if (read.error) {
+                return cb(Errors.Invalid(read.error));
+            }
+            msgData[field.name] = read.value;
+            fieldOffset = read.nextOffset;
         }
-        if (msgData.fromUserName.length > 36) {
-            return cb(
-                Errors.Invalid(
-                    `FTN packet fromUserName field must be 36 bytes max (got ${msgData.fromUserName.length})`
-                )
-            );
-        }
-        if (msgData.subject.length > 72) {
-            return cb(
-                Errors.Invalid(
-                    `FTN packet subject field must be 72 bytes max (got ${msgData.subject.length})`
-                )
-            );
-        }
+        msgData.bodyOffset = fieldOffset; //  the body starts after the subject's NUL
 
         //  Arrays of CP437 bytes -> String
         ['modDateTime', 'toUserName', 'fromUserName', 'subject'].forEach(k => {
@@ -1090,12 +1103,23 @@ function Packet(options) {
         //  contain an origin line, kludges, SAUCE in the case
         //  of ANSI files, etc.
         //
+        const parsedDateTime = ftn.parseFtnDateTime(msgData.modDateTime);
         const msg = new Message({
             toUserName: msgData.toUserName,
             fromUserName: msgData.fromUserName,
             subject: msgData.subject,
-            modTimestamp: ftn.getDateFromFtnDateTime(msgData.modDateTime),
+            //  the time of import, with a warning, when the date cannot be read
+            modTimestamp:
+                parsedDateTime || ftn.getDateFromFtnDateTime(msgData.modDateTime),
         });
+
+        //
+        //  Kept, not stored, for the message UUID: built from the time of
+        //  import, it would differ each time the same message is tossed.
+        //
+        if (!parsedDateTime) {
+            msg.ftnUnparsedDateTime = msgData.modDateTime;
+        }
 
         //  :TODO: When non-private (e.g. EchoMail), attempt to extract SRC from MSGID vs headers, when avail (or Orgin line? research further)
         msg.meta.FtnProperty = {

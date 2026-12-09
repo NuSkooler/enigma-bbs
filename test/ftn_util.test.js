@@ -196,4 +196,24 @@ describe('getDateFromFtnDateTime', () => {
         assert.equal(m.date(), 27);
         assert.equal(m.month(), 1); // Feb = 1
     });
+
+    it('falls back to the current time for a date it cannot read', () => {
+        const before = Date.now();
+        const m = ftnUtil.getDateFromFtnDateTime('?? ??? ??  ??:??:??');
+        assert.ok(m.isValid());
+        assert.ok(m.valueOf() >= before && m.valueOf() <= Date.now());
+    });
+});
+
+describe('parseFtnDateTime', () => {
+    it('reads what getDateFromFtnDateTime reads', () => {
+        const m = ftnUtil.parseFtnDateTime('12 Sep 88 18:17:59');
+        assert.ok(m && m.isValid());
+        assert.equal(m.format('DD MMM YY  HH:mm:ss'), '12 Sep 88  18:17:59');
+    });
+
+    it('gives null for a date it cannot read', () => {
+        assert.equal(ftnUtil.parseFtnDateTime('?? ??? ??  ??:??:??'), null);
+        assert.equal(ftnUtil.parseFtnDateTime(''), null);
+    });
 });

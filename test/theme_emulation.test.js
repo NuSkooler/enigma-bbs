@@ -391,6 +391,148 @@ describe('Theme emulation binding (#593)', function () {
         });
     });
 
+    //
+    //  The order a connection goes through: on SSH a login without 2FA comes
+    //  before the connection is accepted, so applyLogin() sets the user's
+    //  theme while the session is still ANSI; 'ready' then settles the
+    //  emulation (selectClientEmulation()), and prepareClient() runs. On
+    //  telnet the emulation is settled first and the login comes after.
+    //  These use the real emulations and the real selection (#1297).
+    //
+    describe('logged in before the emulation is settled (SSH, #1297)', () => {
+        let LoginServerModule;
+        let createEmulation;
+        let selectClientEmulation;
+        before(() => {
+            LoginServerModule = require('../core/login_server_module.js');
+            createEmulation = require('../core/term').createEmulation;
+            selectClientEmulation =
+                require('../core/term/select.js').selectClientEmulation;
+        });
+
+        const EMULATIONS = {
+            ansi_one: {},
+            ansi_two: { emulation: 'ansi' },
+            petscii_one: { emulation: 'petscii' },
+            petscii_two: { emulation: 'petscii' },
+            atascii_one: { emulation: 'atascii' },
+        };
+
+        //
+        //  prepareClient(), with the theme ids it sets the client to added
+        //  to the array returned
+        //
+        function prepare(client) {
+            const setThemeIds = [];
+            const realSetClientTheme = theme.setClientTheme;
+            theme.setClientTheme = (c, themeId) => {
+                setThemeIds.push(themeId);
+                return realSetClientTheme(c, themeId);
+            };
+            try {
+                new LoginServerModule().prepareClient(client, err => assert.ifError(err));
+            } finally {
+                theme.setClientTheme = realSetClientTheme;
+            }
+            return setThemeIds;
+        }
+
+        //  a client with a terminal that sent |termType|, as a new one is:
+        //  ANSI until 'ready'
+        function connectingClient(termType, themeId) {
+            const client = makeClient({ themeId });
+            client.term = { termType, emulation: createEmulation() };
+            return client;
+        }
+
+        //  the login done, as applyLogin() leaves the client
+        function logIn(client, themeId) {
+            client.user.isAuthenticated = () => true;
+            client.user.properties[UserProps.ThemeId] = themeId;
+            theme.setClientTheme(client, themeId);
+        }
+
+        //  SSH without 2FA: login, 'ready', prepareClient()
+        function sshLogin(termType, themeId) {
+            const client = connectingClient(termType);
+            logIn(client, themeId);
+            const themeBefore = client.currentThemeConfig;
+            selectClientEmulation(client, {});
+            const setThemeIds = prepare(client);
+            return { client, themeBefore, setThemeIds };
+        }
+
+        it('PETSCII: an ANSI theme saved by the user gives the PETSCII default, their id kept', () => {
+            installThemes(EMULATIONS);
+            currentConfig = makeConfig({
+                emulations: { petscii: { default: 'petscii_two' } },
+            });
+            const { client, setThemeIds } = sshLogin('PETSCII', 'ansi_two');
+            assert.equal(client.term.emulation.name, 'petscii');
+            assert.equal(sessionThemeId(client), 'petscii_two');
+            assert.equal(client.user.properties[UserProps.ThemeId], 'ansi_two');
+            assert.deepEqual(setThemeIds, ['ansi_two']);
+        });
+
+        it('PETSCII: a PETSCII theme saved by the user is kept', () => {
+            installThemes(EMULATIONS);
+            const { client } = sshLogin('PETSCII', 'petscii_two');
+            assert.equal(sessionThemeId(client), 'petscii_two');
+            assert.equal(client.user.properties[UserProps.ThemeId], 'petscii_two');
+        });
+
+        it('ATASCII: the ATASCII theme, their id kept', () => {
+            installThemes(EMULATIONS);
+            const { client } = sshLogin('ATASCII', 'ansi_one');
+            assert.equal(client.term.emulation.name, 'atascii');
+            assert.equal(sessionThemeId(client), 'atascii_one');
+            assert.equal(client.user.properties[UserProps.ThemeId], 'ansi_one');
+        });
+
+        it('ANSI: the theme from the login, not set again', () => {
+            installThemes(EMULATIONS);
+            const { client, themeBefore, setThemeIds } = sshLogin('xterm', 'ansi_two');
+            assert.equal(client.term.emulation.name, 'ansi');
+            assert.equal(sessionThemeId(client), 'ansi_two');
+            assert.equal(client.currentThemeConfig, themeBefore);
+            assert.deepEqual(setThemeIds, []);
+        });
+
+        it('ANSI: a saved PETSCII theme still gives the ANSI default, not set again', () => {
+            installThemes(EMULATIONS);
+            const { client, themeBefore, setThemeIds } = sshLogin('ansi', 'petscii_one');
+            assert.equal(sessionThemeId(client), 'ansi_one');
+            assert.equal(client.currentThemeConfig, themeBefore);
+            assert.deepEqual(setThemeIds, []);
+            assert.equal(client.user.properties[UserProps.ThemeId], 'petscii_one');
+        });
+
+        it('RIP: a layer on ANSI, so the theme from the login, not set again', () => {
+            installThemes(EMULATIONS);
+            const { client, themeBefore, setThemeIds } = sshLogin('RIP', 'ansi_two');
+            assert.equal(client.term.emulation.name, 'ansi');
+            assert.ok(client.term.emulation.layers.get('rip'), 'RIP layer attached');
+            assert.equal(sessionThemeId(client), 'ansi_two');
+            assert.equal(client.currentThemeConfig, themeBefore);
+            assert.deepEqual(setThemeIds, []);
+        });
+
+        it('telnet: the emulation first, the pre-login theme, then the login as before', () => {
+            installThemes(EMULATIONS);
+            currentConfig = makeConfig({
+                emulations: { petscii: { preLogin: 'petscii_one' } },
+            });
+            const client = connectingClient('PETSCII', 'ansi_two');
+            selectClientEmulation(client, {});
+            assert.deepEqual(prepare(client), ['petscii_one']);
+            assert.equal(client.user.properties[UserProps.ThemeId], 'petscii_one');
+            assert.equal(sessionThemeId(client), 'petscii_one');
+
+            logIn(client, 'petscii_two');
+            assert.equal(sessionThemeId(client), 'petscii_two');
+        });
+    });
+
     describe('setClientTheme()', () => {
         it('ANSI: the requested theme, then theme.default, then the first theme', () => {
             installThemes({ a: {}, b: {}, c: {} });

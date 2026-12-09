@@ -8,6 +8,7 @@ exports.getBaseUrl = getBaseUrl;
 exports.getFullUrl = getFullUrl;
 exports.buildUrl = buildUrl;
 exports.getUrlPath = getUrlPath;
+exports.getRequestQuery = getRequestQuery;
 
 function getWebDomain(config = Config()) {
     const overridePrefix = get(config, 'contentServers.web.overrideUrlPrefix');
@@ -54,6 +55,31 @@ function getFullUrl(req) {
 //  Facebook's ?fbclid=...), and those must not end up in a file name or an id.
 function getUrlPath(url) {
     return url.split(/[?#]/, 1)[0];
+}
+
+//  The query string of a request URL as an object, in the shape the legacy
+//  url.parse(url, true).query gave: no prototype, values decoded, and a
+//  parameter given more than once is an array of its values. Uses the WHATWG
+//  URL parser (url.parse() is deprecated). A URL that cannot be parsed has
+//  no parameters.
+function getRequestQuery(url) {
+    const query = Object.create(null);
+
+    let searchParams;
+    try {
+        ({ searchParams } = new URL(url, 'http://localhost'));
+    } catch (e) {
+        return query;
+    }
+
+    for (const [name, value] of searchParams) {
+        if (name in query) {
+            query[name] = [].concat(query[name], value);
+        } else {
+            query[name] = value;
+        }
+    }
+    return query;
 }
 
 function buildUrl(pathAndQuery) {

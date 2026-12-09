@@ -774,6 +774,20 @@ module.exports = {
         description:
             'Longest article, in bytes with headers, a POST may send; longer ones get 441. 0 for no limit; values below 16384 are taken as a mistake and the default (1048576) is used.',
     },
+    'contentServers.nntp.idleTimeoutSeconds': {
+        type: 'number',
+        min: 0,
+        max: 2147483,
+        description:
+            'Seconds after which a connection that has sent nothing and taken nothing is closed; 0 never closes it. 180 to 2147483.',
+    },
+    'contentServers.nntp.maxLineLength': {
+        type: 'number',
+        integer: true,
+        min: 1024,
+        description:
+            'Longest line, in bytes, accepted from a client; a longer line closes the connection.',
+    },
     //
     //  Documented at config_default.js:435 as confTag -> [ areaTag, ... ].
     //  Its default is {}, so it is also one of the untyped nodes below.
