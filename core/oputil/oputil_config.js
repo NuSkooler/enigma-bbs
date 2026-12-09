@@ -17,7 +17,6 @@ const getHelpFor = require('./oputil_help.js').getHelpFor;
 
 //	deps
 const async = require('async');
-const inq = require('inquirer');
 const mkdirsSync = require('fs-extra').mkdirsSync;
 const fs = require('graceful-fs');
 const hjson = require('hjson');
@@ -425,9 +424,13 @@ function checkConfigFileAccess(configPath, cb) {
 
 exports.checkConfigFileAccess = checkConfigFileAccess;
 
+//
+//  No inquirer BottomBar here: one that is never closed leaves a process
+//  'exit' listener that sends the process SIGINT as it exits. On Windows that
+//  terminates it with status 1; on Linux it ends in SIGINT (130) unless a
+//  SIGINT listener happens to be installed.
+//
 function askNewConfigQuestions(cb) {
-    const ui = new inq.ui.BottomBar();
-
     let configPath;
     let config;
     const options = {};
@@ -456,7 +459,7 @@ function askNewConfigQuestions(cb) {
                             case 'writable':
                                 return callback(null, true); //	exists + writable
                             default:
-                                ui.log.write(`${configPath} cannot be written to`);
+                                console.error(`${configPath} cannot be written to`);
                                 return callback('exit');
                         }
                     });
