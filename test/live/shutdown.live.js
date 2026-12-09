@@ -19,65 +19,10 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const paths = require('path');
-const hjson = require('hjson');
 const { spawn } = require('child_process');
+const { freePort, writeInstance } = require('./instance');
 
 const REPO_ROOT = paths.join(__dirname, '..', '..');
-
-function freePort() {
-    return new Promise((resolve, reject) => {
-        const srv = net.createServer();
-        srv.unref();
-        srv.on('error', reject);
-        srv.listen(0, '127.0.0.1', () => {
-            const { port } = srv.address();
-            srv.close(() => resolve(port));
-        });
-    });
-}
-
-function writeInstance(dir, port) {
-    const configDir = paths.join(dir, 'config');
-    ['config', 'security', 'db/mods', 'logs', 'drop', 'mail'].forEach(d =>
-        fs.mkdirSync(paths.join(dir, d), { recursive: true })
-    );
-
-    fs.writeFileSync(paths.join(configDir, 'menu.hjson'), '{ menus: {}, prompts: {} }\n');
-
-    const config = {
-        general: {
-            boardName: 'Shutdown Test',
-            menuFile: paths.join(configDir, 'menu.hjson'),
-            achievementFile: paths.join(REPO_ROOT, 'config', 'achievements.hjson'),
-        },
-        paths: {
-            config: configDir + paths.sep,
-            security: paths.join(dir, 'security') + paths.sep,
-            db: paths.join(dir, 'db') + paths.sep,
-            modsDb: paths.join(dir, 'db', 'mods') + paths.sep,
-            logs: paths.join(dir, 'logs') + paths.sep,
-            dropFiles: paths.join(dir, 'drop') + paths.sep,
-            emailInbound: paths.join(dir, 'mail') + paths.sep,
-        },
-        loginServers: {
-            telnet: { enabled: true, port, address: '127.0.0.1' },
-            ssh: { enabled: false },
-            webSocket: { ws: { enabled: false }, wss: { enabled: false } },
-        },
-        contentServers: {
-            web: { http: { enabled: false }, https: { enabled: false } },
-            gopher: { enabled: false },
-            nntp: { nntp: { enabled: false }, nntps: { enabled: false } },
-        },
-        chatServers: { mrc: { enabled: false } },
-    };
-
-    fs.writeFileSync(
-        paths.join(configDir, 'config.hjson'),
-        hjson.stringify(config, { emitRootBraces: true, space: 4, eol: '\n' })
-    );
-    return configDir + paths.sep;
-}
 
 //  A new caller on |port|: resolves with how the connection ended (an error
 //  code, or 'closed') and how many bytes the server sent first. A caller the
@@ -170,7 +115,7 @@ describe('shutdown on a signal (live)', function () {
             before(async () => {
                 dir = fs.mkdtempSync(paths.join(os.tmpdir(), 'enigma-shutdown-'));
                 const port = await freePort();
-                const configDir = writeInstance(dir, port);
+                const configDir = writeInstance(dir, port, 'Shutdown Test');
                 result = await startAndStop(configDir, signal, port);
             });
 

@@ -1,0 +1,65 @@
+name: Install
+
+#  A fresh `npm ci` on each supported OS and Node.js major, then a check that
+#  the result actually runs (#1322): better-sqlite3 loads the prebuilt binary
+#  prebuild-install downloads for this Node.js version, node-pty the one its
+#  package carries on Windows (so a sysop needs no compiler there), oputil.js
+#  runs, and main.js starts with a throwaway config and answers a telnet
+#  caller. See .github/scripts/install-check.js.
+#
+#  The unit suite is test.yml's job, on Linux only; it is not known to pass
+#  on Windows and is not run here.
+
+on:
+  push:
+    branches: [ master ]
+
+  pull_request:
+
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}${{ matrix.build-from-source && ' / from source' || '' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+        #  package.json requires >=22; keep this to the majors still supported
+        node: [ '22', '24', '26' ]
+        include:
+          #  Where better-sqlite3 has no prebuilt binary (32-bit Windows, a
+          #  Node.js major newer than it, no access to github.com), its
+          #  install script compiles it. --build-from-source takes that path
+          #  on a runner that does have one.
+          - os: ubuntu-latest
+            node: '22'
+            build-from-source: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install
+        #  A plain npm ci, as the install docs give it: the install scripts
+        #  have to run (better-sqlite3, node-pty). No --include=dev
+        #  needed; nothing below uses a devDependency.
+        if: ${{ !matrix.build-from-source }}
+        run: npm ci
+
+      - name: Install (from source)
+        if: ${{ matrix.build-from-source }}
+        run: npm ci --build-from-source
+
+      - name: Check the install
+        run: node .github/scripts/install-check.js ${{ matrix.build-from-source && '--expect-compiled' || '' }}
