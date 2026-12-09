@@ -8,11 +8,9 @@ TIME_FORMAT=`date "+%Y-%m-%d %H:%M:%S"`
 # Mise en place
 export PATH="$HOME/.local/bin:$PATH"
 export PATH="$HOME/.local/share/mise/shims:$PATH"
-export PATH="$HOME/.local/share/mise/installs/python/latest/bin:$PATH"
 
 # Environment Versions
 ENIGMA_NODE_VERSION=${ENIGMA_NODE_VERSION:=$(toml get --toml-path=$ENIGMA_INSTALL_DIR/mise.toml tools.node)}
-ENIGMA_PYTHON_VERSION=${ENIGMA_PYTHON_VERSION:=$(toml get --toml-path=$ENIGMA_INSTALL_DIR/mise.toml tools.python)}
 
 # Validate Environment
 DEPENDENCIES_VALIDATED=1
@@ -49,20 +47,6 @@ else
     log "- NODE VERSION: $NODE_VERSION"
     if [[ $NODE_VERSION != "v$ENIGMA_NODE_VERSION."* ]]; then
         log "Node version found in your PATH is $NODE_VERSION, was expecting v$ENIGMA_NODE_VERSION.*; you may encounter compatibility issues"
-        DEPENDENCIES_VALIDATED=0
-    fi
-fi
-
-if ! command -v "python" 2>&1 >/dev/null
-then
-    log "Python environment is not in your PATH"
-    log "ERROR END"
-    exit 1
-else
-    PYTHON_VERSION=$(python --version | tee /dev/null)
-    log "- PYTHON VERSION: $PYTHON_VERSION"
-    if [[ $PYTHON_VERSION != "Python $ENIGMA_PYTHON_VERSION"* ]]; then
-        log "Python version found in your PATH is $PYTHON_VERSION, was expecting Python $ENIGMA_PYTHON_VERSION.*; you may encounter compatibility issues"
         DEPENDENCIES_VALIDATED=0
     fi
 fi

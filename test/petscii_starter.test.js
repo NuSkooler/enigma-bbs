@@ -453,7 +453,6 @@ describe('oputil config new and the PETSCII starter (#593)', function () {
     function stubInquirer(answers) {
         const inq = require('inquirer');
         const prompt = inq.prompt;
-        const BottomBar = inq.ui.BottomBar;
         inq.prompt = questions =>
             Promise.resolve(
                 _.pick(
@@ -461,14 +460,8 @@ describe('oputil config new and the PETSCII starter (#593)', function () {
                     questions.map(q => q.name)
                 )
             );
-        inq.ui.BottomBar = class {
-            constructor() {
-                this.log = { write() {} };
-            }
-        };
         restore.push(() => {
             inq.prompt = prompt;
-            inq.ui.BottomBar = BottomBar;
         });
     }
 
