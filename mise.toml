@@ -1,7 +1,15 @@
+#  The Node.js version for ENiGMA½ under mise (https://mise.jdx.dev): in this
+#  directory mise uses this Node.js whatever the global default is.
+#
+#  Plain tool versions only. Recent mise uses a file holding nothing else
+#  without asking for `mise trust`; [env] settings or templates here would
+#  make every mise user trust the file first, and would apply to their
+#  install once trusted.
+#
+#  The major is the minimum in package.json's "engines"; keep the two in step.
+#  autoexec.sh reads tools.node from here too.
+#
+#  Development settings (a Python venv for the tooling, NODE_ENV, other
+#  tools) go in mise.local.toml, which git ignores.
 [tools]
 node = "22"
-python = "3"
-
-[env]
-NODE_ENV = 'production'
-_.python.venv = { path = ".venv", create = true }

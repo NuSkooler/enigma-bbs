@@ -1,5 +1,6 @@
-#  The repo root sets NODE_ENV=production for the BBS itself. Astro and
-#  Starlight are devDependencies, so `npm install` would skip them and
-#  `astro dev` would build in the wrong mode. Scope it back for this directory.
+#  Astro and Starlight are devDependencies: with NODE_ENV=production (set by a
+#  developer's own mise.local.toml or shell, say) `npm install` would skip them
+#  and `astro dev` would build in the wrong mode. Keep this directory in
+#  development mode whatever is set above it.
 [env]
 NODE_ENV = 'development'
