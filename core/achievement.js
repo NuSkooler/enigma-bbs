@@ -706,10 +706,15 @@ class Achievements {
         //  Login stats are recorded before the user's theme is applied
         //  (completeLogin() runs ahead of applyLogin(), #1263), so an
         //  achievement earned by logging in finds the client still on the
-        //  pre-theme placeholder, which has no helpers. Fall back to the
-        //  board's format, as the theme helper itself does.
+        //  pre-login theme, or on the pre-theme placeholder, which has no
+        //  helpers. The format is the user's theme's, looked up as the login
+        //  will apply it (#1326), and the same theme as the client's once it
+        //  has. The board's format is the last resort, as it is for the theme
+        //  helper itself.
         //
-        const themeHelpers = _.get(info.client, 'currentTheme.helpers');
+        const themeHelpers =
+            Theme.getUserThemeHelpers(info.client) ||
+            _.get(info.client, 'currentTheme.helpers');
         info.dateTimeFormat =
             info.details.dateTimeFormat ||
             info.achievement.data.dateTimeFormat ||
