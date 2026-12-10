@@ -61,6 +61,33 @@ Content-Type: application/json
 { "username": "sysop", "password": "hunter2" }
 ```
 
+#### Accounts with two-factor authentication (2FA/OTP)
+
+For an account with 2FA enabled, a right password is not a login yet. `/auth/login` answers `401` with a challenge in place of the token, and no refresh cookie:
+
+```json
+{
+    "type": "/_enig/api/v1/errors/otp-required",
+    "title": "Second Factor Required",
+    "status": 401,
+    "detail": "A one-time password (2FA/OTP) is required",
+    "otpRequired": true,
+    "challenge": "<challenge>",
+    "expiresIn": 300
+}
+```
+
+Send the challenge back with a code from the user's authenticator app, or one of their backup codes, to get the same answer a login without 2FA gets:
+
+```
+POST /_enig/api/v1/auth/login/otp
+Content-Type: application/json
+
+{ "challenge": "<challenge>", "otp": "123456" }
+```
+
+A wrong password gets the usual `401` without `otpRequired`, so the challenge only comes after a right one. A wrong code counts as a failed login, as on the terminal (`users.failedLogin.lockAccount`), and gets `401` with `otpRequired` and the same challenge back while it has tries left: `users.failedLogin.disconnect` wrong codes in all (3 if that is `0`). A challenge is used once and lasts 5 minutes. Once it is used up, has expired, or the account has been locked or disabled meanwhile, the answer is `401` without `otpRequired`: log in again from the password. Whatever `lockAccount` is set to, an account that gets 10 wrong codes within 15 minutes has its codes refused, the right one too, with that same `401`, until those 15 minutes are up; a successful login clears the count. An account has at most 3 challenges under way: a fourth drops its oldest. Challenges are kept in memory, so a restart drops the logins under way. `/auth/login/otp` has its own per-IP rate limit, with the login's budget (10 requests per 15 minutes), so a 2FA login does not spend two of the login's.
+
 Pass the access token on subsequent requests:
 
 ```
@@ -126,6 +153,7 @@ Valid scope values are `read`, `write`, and `read,write`.
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `POST` | `/auth/login` | None | Exchange credentials for JWT access token + refresh cookie |
+| `POST` | `/auth/login/otp` | Challenge | Second step of a 2FA login: challenge + code for the access token + refresh cookie |
 | `POST` | `/auth/refresh` | Refresh cookie | Rotate access token |
 | `POST` | `/auth/logout` | Refresh cookie | Revoke refresh token |
 

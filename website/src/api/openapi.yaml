@@ -48,6 +48,19 @@ components:
         expiresIn:   { type: integer, description: Seconds until the access token expires }
       required: [accessToken, tokenType, expiresIn]
 
+    OtpRequired:
+      description: |
+        A right password for an account with two-factor authentication (2FA/OTP):
+        send `challenge` with a code to `/auth/login/otp`.
+      allOf:
+        - $ref: '#/components/schemas/ProblemDetail'
+        - type: object
+          properties:
+            otpRequired: { type: boolean, enum: [true] }
+            challenge:   { type: string, description: Bound to the account, used once }
+            expiresIn:   { type: integer, description: Seconds until the challenge expires }
+          required: [otpRequired, challenge, expiresIn]
+
     Conference:
       type: object
       properties:
@@ -317,9 +330,71 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TokenResponse' }
         "400": { $ref: '#/components/responses/BadRequest' }
-        "401": { $ref: '#/components/responses/Unauthorized' }
+        "401":
+          description: |
+            Invalid credentials; or, for an account with 2FA, a right password,
+            answered with `otpRequired` and a `challenge` and no tokens
+          content:
+            application/problem+json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ProblemDetail'
+                  - $ref: '#/components/schemas/OtpRequired'
         "429":
           description: Rate limit exceeded (10 requests per 15 minutes per IP)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemDetail' }
+
+  /auth/login/otp:
+    post:
+      summary: Complete a 2FA login with a one-time password
+      operationId: authLoginOtp
+      security: []
+      tags: [Auth]
+      description: |
+        The second step of a login for an account with two-factor authentication:
+        the `challenge` from `/auth/login` and a code from the authenticator app, or
+        one of the account's backup codes (used up once accepted). A wrong code counts
+        as a failed login. The challenge lasts 5 minutes, is used once, and allows
+        `users.failedLogin.disconnect` wrong codes (3 when that is 0). After 10 wrong
+        codes for one account within 15 minutes, its codes are refused for the rest
+        of that window. Has its own rate limit, with the login's budget.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                challenge: { type: string }
+                otp:       { type: string }
+              required: [challenge, otp]
+      responses:
+        "200":
+          description: Login successful
+          headers:
+            Set-Cookie:
+              description: HttpOnly refresh token cookie (`enigma_refresh`)
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        "400": { $ref: '#/components/responses/BadRequest' }
+        "401":
+          description: |
+            A wrong code with tries left (`otpRequired`, the same `challenge`); or, with
+            no `otpRequired`, a challenge used up, expired or unknown, an account
+            locked or disabled meanwhile, or one with too many wrong codes lately: log
+            in again from the password
+          content:
+            application/problem+json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ProblemDetail'
+                  - $ref: '#/components/schemas/OtpRequired'
+        "429":
+          description: Rate limit exceeded (10 requests per 15 minutes per IP, apart from `/auth/login`'s)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ProblemDetail' }

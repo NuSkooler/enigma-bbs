@@ -167,6 +167,8 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
         for (const path of [
             '../core/user_group',
             '../core/user',
+            '../core/user_login',
+            '../core/user_2fa_otp',
             '../core/rest/auth',
             '../core/rest/routes/auth',
             '../core/rest/util',
@@ -196,6 +198,8 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
         for (const path of [
             '../core/user_group',
             '../core/user',
+            '../core/user_login',
+            '../core/user_2fa_otp',
             '../core/rest/auth',
             '../core/rest/routes/auth',
             '../core/rest/util',
@@ -280,9 +284,10 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
     });
 
     //
-    //  A right password for an account with a second factor gets the 401 a
-    //  wrong one gets (REST can not ask for the code), so it must cost the
-    //  same: the token comes back only for a login answered 200 (#1224).
+    //  A right password for an account with a second factor is not a login
+    //  yet (it gets a challenge for the code, see the 2FA tests below), so it
+    //  costs what a wrong one does: the token comes back only for a login
+    //  answered 200 (#1224).
     //
     it('gives the token back for a 200 only, not for a 2FA account’s right password', async () => {
         const LoginLimiter = require('../core/login_limiter');
@@ -430,5 +435,411 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
         const [fields, message] = ctx.errors[0];
         assert.equal(fields.err.message, 'Fixture storage failure');
         assert.equal(message, 'Failed to revoke refresh token');
+    });
+    describe('two-step login of a 2FA account', () => {
+        let otp;
+        let secret;
+        let otpUserId;
+        const BACKUP = 'bakid-gofus';
+
+        const prop = name =>
+            userDb
+                .prepare(
+                    'SELECT prop_value AS v FROM user_property WHERE user_id = ? AND prop_name = ?'
+                )
+                .get(otpUserId, name)?.v;
+
+        const json = resp => JSON.parse(resp.body);
+
+        beforeEach(async () => {
+            const configDefault = require('../core/config_default');
+            Object.assign(configModule.get(), {
+                users: configDefault().users,
+                general: { boardName: 'Fixture BBS' },
+            });
+            User.prototype.authenticateFactor1 = originalFactor1;
+            otp = require('../core/user_2fa_otp').otpFromType('googleAuth');
+            secret = otp.generateSecret();
+
+            const info = await new Promise((resolve, reject) =>
+                User.generatePasswordDerivedKeyAndSalt('right-pass', (err, i) =>
+                    err ? reject(err) : resolve(i)
+                )
+            );
+            otpUserId = userDb
+                .prepare("INSERT INTO user (user_name) VALUES ('otpuser')")
+                .run().lastInsertRowid;
+            const stmt = userDb.prepare(
+                'INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, ?, ?)'
+            );
+            stmt.run(otpUserId, 'pw_pbkdf2_salt', info.salt);
+            stmt.run(otpUserId, 'pw_pbkdf2_dk', info.dk);
+            stmt.run(otpUserId, 'pw_hash_params', JSON.stringify(User.PBKDF2));
+            stmt.run(otpUserId, 'account_status', '2');
+            stmt.run(otpUserId, 'auth_factor2_otp', 'googleAuth');
+            stmt.run(otpUserId, 'auth_factor2_otp_secret', secret);
+            stmt.run(otpUserId, 'auth_factor2_otp_backup', JSON.stringify([BACKUP]));
+        });
+
+        const loginStep1 = ctx =>
+            ctx.request('login', { username: 'otpuser', password: 'right-pass' });
+
+        it('answers a right password with a challenge, and no session', async () => {
+            const ctx = makeRoutes();
+            const resp = await loginStep1(ctx);
+            assert.equal(resp.status, 401);
+            const body = json(resp);
+            assert.equal(body.otpRequired, true);
+            assert.equal(typeof body.challenge, 'string');
+            assert.ok(body.challenge.length >= 40);
+            assert.ok(body.expiresIn > 0 && body.expiresIn <= 300);
+            assert.equal(body.accessToken, undefined);
+            assert.equal(ctx.jar.cookies.size, 0);
+            assert.equal(ctx.tokens.size, 0);
+        });
+
+        it('answers a wrong password as before: no challenge', async () => {
+            const resp = await makeRoutes().request('login', {
+                username: 'otpuser',
+                password: 'wrong',
+            });
+            assert.equal(resp.status, 401);
+            assert.equal(json(resp).otpRequired, undefined);
+            assert.equal(json(resp).challenge, undefined);
+            assert.equal(json(resp).detail, 'Invalid credentials');
+        });
+
+        it('logs in with the challenge and a right code, once', async () => {
+            const ctx = makeRoutes();
+            const { challenge } = json(await loginStep1(ctx));
+            const resp = await ctx.request('login/otp', {
+                challenge,
+                otp: otp.generate(secret),
+            });
+            assert.equal(resp.status, 200);
+            assert.equal(json(resp).tokenType, 'Bearer');
+            assert.ok(json(resp).accessToken);
+            assert.equal(ctx.tokens.size, 1);
+            assert.equal(ctx.jar.cookies.size, 1);
+
+            //  used: the same challenge again is refused
+            const again = await ctx.request('login/otp', {
+                challenge,
+                otp: otp.generate(secret),
+            });
+            assert.equal(again.status, 401);
+            assert.equal(json(again).otpRequired, undefined);
+            assert.equal(ctx.tokens.size, 1);
+        });
+
+        it('takes a backup code once, and uses it up', async () => {
+            const ctx = makeRoutes();
+            let { challenge } = json(await loginStep1(ctx));
+            const ok = await ctx.request('login/otp', { challenge, otp: BACKUP });
+            assert.equal(ok.status, 200);
+            assert.deepEqual(JSON.parse(prop('auth_factor2_otp_backup')), []);
+
+            ({ challenge } = json(await loginStep1(ctx)));
+            const reused = await ctx.request('login/otp', { challenge, otp: BACKUP });
+            assert.equal(reused.status, 401);
+            assert.equal(json(reused).otpRequired, true, 'a wrong code, with tries left');
+        });
+
+        it('counts a wrong code as a failed login, and clears the count on success', async () => {
+            const ctx = makeRoutes();
+            const { challenge } = json(await loginStep1(ctx));
+            const wrong = await ctx.request('login/otp', { challenge, otp: '000000' });
+            assert.equal(wrong.status, 401);
+            assert.equal(json(wrong).otpRequired, true);
+            assert.equal(json(wrong).challenge, challenge);
+            assert.equal(json(wrong).detail, 'Invalid one-time password');
+            assert.equal(prop('failed_login_attempts'), '1');
+
+            const ok = await ctx.request('login/otp', {
+                challenge,
+                otp: otp.generate(secret),
+            });
+            assert.equal(ok.status, 200);
+            assert.ok([undefined, null, '0'].includes(prop('failed_login_attempts')));
+        });
+
+        it('drops the challenge after users.failedLogin.disconnect wrong codes', async () => {
+            configModule.get().users.failedLogin.disconnect = 2;
+            const ctx = makeRoutes();
+            const { challenge } = json(await loginStep1(ctx));
+            const first = await ctx.request('login/otp', { challenge, otp: '000000' });
+            assert.equal(json(first).otpRequired, true);
+            const second = await ctx.request('login/otp', { challenge, otp: '000000' });
+            assert.equal(second.status, 401);
+            assert.equal(json(second).otpRequired, undefined);
+            //  the right code no longer helps: back to the password
+            const late = await ctx.request('login/otp', {
+                challenge,
+                otp: otp.generate(secret),
+            });
+            assert.equal(late.status, 401);
+            assert.equal(ctx.tokens.size, 0);
+        });
+
+        it('refuses a right code once the account is locked or disabled', async () => {
+            const setStatus = status => {
+                userDb
+                    .prepare(
+                        "UPDATE user_property SET prop_value = ? WHERE user_id = ? AND prop_name = 'account_status'"
+                    )
+                    .run(status, otpUserId);
+                userDb
+                    .prepare(
+                        "INSERT OR REPLACE INTO user_property (user_id, prop_name, prop_value) VALUES (?, 'account_locked_timestamp', ?)"
+                    )
+                    .run(otpUserId, new Date().toISOString());
+            };
+            for (const status of [
+                String(User.AccountStatus.locked),
+                String(User.AccountStatus.disabled),
+            ]) {
+                setStatus(String(User.AccountStatus.active));
+                const ctx = makeRoutes();
+                const { challenge } = json(await loginStep1(ctx));
+                setStatus(status);
+                const resp = await ctx.request('login/otp', {
+                    challenge,
+                    otp: otp.generate(secret),
+                });
+                assert.equal(resp.status, 401, `status ${status}`);
+                assert.equal(json(resp).otpRequired, undefined);
+                assert.equal(ctx.tokens.size, 0);
+            }
+        });
+
+        it('refuses an expired or unknown challenge', async () => {
+            const ctx = makeRoutes();
+            const { challenge } = json(await loginStep1(ctx));
+            const routes = require('../core/rest/routes/auth');
+            routes._otpChallenges.get(challenge).expiresAt = Date.now() - 1;
+            for (const c of [challenge, 'not-a-challenge']) {
+                const resp = await ctx.request('login/otp', {
+                    challenge: c,
+                    otp: otp.generate(secret),
+                });
+                assert.equal(resp.status, 401);
+                assert.match(json(resp).detail, /log in again/);
+            }
+            assert.equal(ctx.tokens.size, 0);
+        });
+
+        it('refuses a body without a string challenge and code', async () => {
+            const ctx = makeRoutes();
+            for (const body of [
+                {},
+                { challenge: 'x' },
+                { otp: '123456' },
+                { challenge: ['x'], otp: '123456' },
+                { challenge: 'x', otp: 123456 },
+            ]) {
+                assert.equal((await ctx.request('login/otp', body)).status, 400);
+            }
+        });
+
+        it('keeps at most 3 challenges per account, dropping its oldest', async () => {
+            const routes = require('../core/rest/routes/auth');
+            //  another 2FA account, with a login of its own under way
+            const otherId = userDb
+                .prepare("INSERT INTO user (user_name) VALUES ('otpother')")
+                .run().lastInsertRowid;
+            userDb
+                .prepare(
+                    `INSERT INTO user_property (user_id, prop_name, prop_value)
+                        SELECT ?, prop_name, prop_value FROM user_property WHERE user_id = ?`
+                )
+                .run(otherId, otpUserId);
+            const ctx = makeRoutes();
+            const other = json(
+                await ctx.request('login', {
+                    username: 'otpother',
+                    password: 'right-pass',
+                })
+            ).challenge;
+
+            const mine = [];
+            for (let i = 0; i < 4; ++i) {
+                mine.push(json(await loginStep1(ctx)).challenge);
+            }
+            const live = [...routes._otpChallenges.values()];
+            assert.equal(live.filter(e => e.userId === otpUserId).length, 3);
+            assert.equal(routes._otpChallenges.has(mine[0]), false, 'the oldest went');
+            for (const c of mine.slice(1)) {
+                assert.ok(routes._otpChallenges.has(c));
+            }
+
+            const dropped = await ctx.request('login/otp', {
+                challenge: mine[0],
+                otp: otp.generate(secret),
+            });
+            assert.equal(dropped.status, 401);
+            assert.match(json(dropped).detail, /log in again/);
+
+            //  the other account's login was left alone
+            const ok = await ctx.request('login/otp', {
+                challenge: other,
+                otp: otp.generate(secret),
+            });
+            assert.equal(ok.status, 200);
+            assert.equal(
+                (
+                    await ctx.request('login/otp', {
+                        challenge: mine[3],
+                        otp: otp.generate(secret),
+                    })
+                ).status,
+                200
+            );
+        });
+
+        it('refuses an account’s codes for a while after 10 wrong ones, whatever lockAccount says', async () => {
+            const routes = require('../core/rest/routes/auth');
+            const limit = routes._OTP_FAILURES_LIMIT;
+            assert.equal(limit, 10);
+            configModule.get().users.failedLogin.lockAccount = 0;
+            configModule.get().users.failedLogin.disconnect = 0; //  3 per challenge
+            const ctx = makeRoutes();
+
+            //  wrong codes over several challenges, as many as there are
+            let challenge;
+            let last;
+            for (let wrong = 0; wrong < limit; ++wrong) {
+                if (!challenge) {
+                    ({ challenge } = json(await loginStep1(ctx)));
+                }
+                last = await ctx.request('login/otp', { challenge, otp: '000000' });
+                assert.equal(last.status, 401);
+                if (!json(last).otpRequired) {
+                    challenge = undefined;
+                }
+            }
+            //  the last one is answered as an expired challenge, and drops it
+            assert.equal(json(last).otpRequired, undefined);
+            assert.match(json(last).detail, /log in again/);
+            assert.equal(routes._otpFailures.get(otpUserId).count, limit);
+            assert.equal(prop('account_status'), String(User.AccountStatus.active));
+
+            //  now even the right code is refused, and its challenge dropped
+            ({ challenge } = json(await loginStep1(ctx)));
+            const refused = await ctx.request('login/otp', {
+                challenge,
+                otp: otp.generate(secret),
+            });
+            assert.equal(refused.status, 401);
+            assert.equal(json(refused).otpRequired, undefined);
+            assert.match(json(refused).detail, /log in again/);
+            assert.equal(routes._otpChallenges.has(challenge), false);
+            assert.equal(routes._otpFailures.get(otpUserId).count, limit, 'not counted');
+            assert.equal(ctx.tokens.size, 0);
+
+            //  once the window is over, the right code logs in and clears the count
+            routes._otpFailures.get(otpUserId).windowEnd = Date.now() - 1;
+            ({ challenge } = json(await loginStep1(ctx)));
+            const wrong = await ctx.request('login/otp', { challenge, otp: '000000' });
+            assert.equal(json(wrong).otpRequired, true);
+            assert.equal(routes._otpFailures.get(otpUserId).count, 1, 'a new window');
+            const ok = await ctx.request('login/otp', {
+                challenge,
+                otp: otp.generate(secret),
+            });
+            assert.equal(ok.status, 200);
+            assert.equal(routes._otpFailures.has(otpUserId), false);
+        });
+
+        it('counts a wrong code that locks the account toward the per-account limit', async () => {
+            const routes = require('../core/rest/routes/auth');
+            configModule.get().users.failedLogin.lockAccount = 2;
+            configModule.get().users.failedLogin.disconnect = 0; //  3 per challenge
+            const ctx = makeRoutes();
+
+            const { challenge } = json(await loginStep1(ctx));
+            const first = await ctx.request('login/otp', { challenge, otp: '000000' });
+            assert.equal(json(first).otpRequired, true);
+            //  this one locks the account: answered as the lock, still counted
+            const second = await ctx.request('login/otp', { challenge, otp: '000000' });
+            assert.equal(second.status, 401);
+            assert.equal(json(second).otpRequired, undefined);
+            assert.equal(prop('account_status'), String(User.AccountStatus.locked));
+            assert.equal(routes._otpFailures.get(otpUserId).count, 2);
+        });
+
+        it('settles an attempt once, however often it is called', () => {
+            const routes = require('../core/rest/routes/auth');
+            const userId = 999999;
+            routes._otpFailures.delete(userId);
+            const settle = routes._countOtpAttempt(userId);
+            settle('wrong');
+            settle('other'); //  a second callback must not take the count back
+            assert.equal(routes._otpFailures.get(userId).count, 1);
+            const again = routes._countOtpAttempt(userId);
+            again('right');
+            again('other');
+            assert.equal(routes._otpFailures.has(userId), false);
+            routes._otpFailures.delete(userId);
+        });
+
+        it('gives the code step its own rate limit bucket, with the login’s budget', async () => {
+            const calls = [];
+            const ctx = makeRoutes({
+                checkRateLimit(_req, _resp, key, opts) {
+                    calls.push({ key, opts });
+                    return true;
+                },
+            });
+            const { challenge } = json(await loginStep1(ctx));
+            await ctx.request('login/otp', { challenge, otp: otp.generate(secret) });
+            assert.deepEqual(
+                calls.map(c => c.key),
+                ['rest:login', 'rest:login:otp']
+            );
+            assert.deepEqual(calls[1].opts, calls[0].opts);
+            assert.deepEqual(calls[0].opts, {
+                windowMs: 15 * 60 * 1000,
+                maxRequests: 10,
+            });
+        });
+
+        it('refuses a code that is blank once trimmed as malformed, not as a wrong code', async () => {
+            const routes = require('../core/rest/routes/auth');
+            const ctx = makeRoutes();
+            const { challenge } = json(await loginStep1(ctx));
+            for (const code of ['', '   ', '\t\n']) {
+                const resp = await ctx.request('login/otp', { challenge, otp: code });
+                assert.equal(resp.status, 400);
+            }
+            assert.equal(prop('failed_login_attempts'), undefined);
+            assert.equal(routes._otpFailures.has(otpUserId), false);
+            //  the challenge was not touched
+            assert.equal(routes._otpChallenges.get(challenge).attemptsLeft, 3);
+            const ok = await ctx.request('login/otp', {
+                challenge,
+                otp: ` ${otp.generate(secret)} `,
+            });
+            assert.equal(ok.status, 200);
+        });
+
+        it('gives the address token back only once the code checks out', async () => {
+            const LoginLimiter = require('../core/login_limiter');
+            configModule.get().users.failedLogin.perAddress = 2;
+            LoginLimiter._reset();
+            try {
+                const address = '203.0.113.90';
+                const ctx = makeRoutes({ getClientAddress: () => address });
+                const tokens = () => {
+                    const entry = LoginLimiter._state().entries.get(address);
+                    return entry ? Math.round(entry.tokens * 100) / 100 : 'full';
+                };
+                const { challenge } = json(await loginStep1(ctx));
+                assert.equal(tokens(), 1);
+                await ctx.request('login/otp', { challenge, otp: otp.generate(secret) });
+                assert.equal(tokens(), 'full');
+            } finally {
+                LoginLimiter._reset();
+            }
+        });
     });
 });
