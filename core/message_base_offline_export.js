@@ -826,24 +826,34 @@ module.exports = class MessageBaseOfflineExport extends MenuModule {
                 //  finish() removes the writer's work directory; an export
                 //  that ended before it (canceled, or an area that failed)
                 //  must do so here, or it stays in the temp dir until exit
-                if (!finishStarted && packetWriter.temptmp) {
+                //  (a writer without abort(), such as a mod's, gets the old cleanup)
+                const closeWriter = done => {
+                    if (finishStarted || !packetWriter.temptmp) {
+                        return done();
+                    }
+                    if ('function' === typeof packetWriter.abort) {
+                        return packetWriter.abort(done);
+                    }
                     packetWriter.temptmp.cleanup();
-                }
+                    return done();
+                };
 
-                if (!err) {
-                    finalStatus(
-                        `A ${this.packetFormatName} packet has been placed in your download queue`
-                    );
-                } else if (err.code === Errors.NothingToDo().code) {
-                    finalStatus('No messages to export with current criteria');
-                    err = null;
-                } else if (err.code === Errors.UserInterrupt().code) {
-                    //  ESC during the export: asked for, not a failure
-                    finalStatus('Export canceled');
-                    err = null;
-                }
+                return closeWriter(() => {
+                    if (!err) {
+                        finalStatus(
+                            `A ${this.packetFormatName} packet has been placed in your download queue`
+                        );
+                    } else if (err.code === Errors.NothingToDo().code) {
+                        finalStatus('No messages to export with current criteria');
+                        err = null;
+                    } else if (err.code === Errors.UserInterrupt().code) {
+                        //  ESC during the export: asked for, not a failure
+                        finalStatus('Export canceled');
+                        err = null;
+                    }
 
-                return cb(err);
+                    return cb(err);
+                });
             }
         );
     }
