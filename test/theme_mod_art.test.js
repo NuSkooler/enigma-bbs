@@ -552,6 +552,25 @@ exports.getModule = class extends MenuModule {};
             );
         }
 
+        it('displayAsset() gives the height of art passed as a Buffer', async function () {
+            const { inst, s } = await modMenu();
+            const show = what =>
+                new Promise((resolve, reject) =>
+                    inst.displayAsset(what, {}, (err, artData) =>
+                        err ? reject(err) : resolve(artData)
+                    )
+                );
+            const fromFile = await show('LAMP');
+            const fromBuffer = await show(Buffer.from('line 1\r\nline 2\r\nline 3\r\n'));
+            assert.ok(s.sent().includes('line 3'));
+            assert.equal(fromBuffer.height, 3);
+            assert.equal(fromFile.height, 1);
+            assert.deepEqual(
+                Object.keys(fromBuffer).sort(),
+                Object.keys(fromFile).sort()
+            );
+        });
+
         it('displayAsset() finds art in the mod folder', async function () {
             const { inst, s } = await modMenu();
             await new Promise((resolve, reject) =>
