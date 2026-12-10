@@ -39,6 +39,56 @@ const MciCodeIds = {
     SaveCancel: 25,
 };
 
+//
+//  The terminal height a save stores (#1169).
+//
+//  Boards keep their own copy of the menu after an upgrade, and older copies
+//  mask this field to two digits, so a height of 100 or more comes back
+//  truncated ("120" as "12"). Don't trust the form blindly:
+//
+//   * not a whole number of 10..999 rows: keep the current height
+//   * 100+ rows currently, the field holds fewer digits than that, and the
+//     submitted text fills the field and is a leading part of it ("12" of
+//     "120" in a "##" field): that is the mask, not an edit; keep it. With
+//     a "###" field (or when the field size isn't known and the text is
+//     shorter than the current height) the user typed it, so it is stored.
+//
+//  The current height is the stored one, else this session's, else 25.
+//  Anything else is the user's choice and is stored.
+//
+const TERM_HEIGHT_MIN = 10;
+const TERM_HEIGHT_MAX = 999;
+const TERM_HEIGHT_FALLBACK = 25;
+
+function resolveTermHeight(submitted, stored, sessionHeight, fieldDigits) {
+    const asHeight = v => {
+        const text = String(v ?? '').trim();
+        const n = /^\d{1,3}$/.test(text) ? parseInt(text, 10) : NaN;
+        return n >= TERM_HEIGHT_MIN && n <= TERM_HEIGHT_MAX ? n : undefined;
+    };
+
+    const current = asHeight(stored) ?? asHeight(sessionHeight) ?? TERM_HEIGHT_FALLBACK;
+    const wanted = asHeight(submitted);
+
+    if (undefined === wanted) {
+        return current;
+    }
+
+    const currentText = String(current);
+    const wantedText = String(wanted);
+    const fieldTruncates =
+        Number.isInteger(fieldDigits) && fieldDigits > 0
+            ? fieldDigits < currentText.length && wantedText.length === fieldDigits
+            : wantedText.length < currentText.length;
+    if (current >= 100 && fieldTruncates && currentText.startsWith(wantedText)) {
+        return current;
+    }
+
+    return wanted;
+}
+
+exports.resolveTermHeight = resolveTermHeight;
+
 exports.getModule = class UserConfigModule extends MenuModule {
     constructor(options) {
         super(options);
@@ -129,7 +179,14 @@ exports.getModule = class UserConfigModule extends MenuModule {
                     [UserProps.Affiliations]: formData.value.affils || '',
                     [UserProps.EmailAddress]: formData.value.email || '',
                     [UserProps.WebAddress]: formData.value.web || '',
-                    [UserProps.TermHeight]: formData.value.termHeight.toString(),
+                    [UserProps.TermHeight]: String(
+                        resolveTermHeight(
+                            formData.value.termHeight,
+                            self.client.user.properties[UserProps.TermHeight],
+                            self.client.term.termHeight,
+                            self.termHeightFieldDigits()
+                        )
+                    ),
                     [UserProps.ThemeId]:
                         self.availThemeInfo[formData.value.theme].themeId,
                 };
@@ -193,6 +250,14 @@ exports.getModule = class UserConfigModule extends MenuModule {
 
     getMenuView(viewId) {
         return this.viewControllers.menu.getView(viewId);
+    }
+
+    //  digit slots in the term height field's mask, if it has one (#1169)
+    termHeightFieldDigits() {
+        const view = this.getMenuView(MciCodeIds.TermHeight);
+        const mask = view && 'string' === typeof view.maskPattern ? view.maskPattern : '';
+        const digits = mask.split('').filter(c => '#A@&'.includes(c)).length;
+        return digits > 0 ? digits : undefined;
     }
 
     mciReady(mciData, cb) {
