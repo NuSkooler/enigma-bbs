@@ -63,7 +63,7 @@ Each release also carries a ZIP for BBS file areas, in the tradition of the scen
 
 **Name:** `ENIG` + two-digit minor + two-digit patch, major 0 implied: `ENIG0700.ZIP` for 0.7.0, `ENIG0712.ZIP` for 0.7.12. A release candidate is `E0700RC1.ZIP` (0.7.0-rc.1). The build fails for 1.0 and later, a minor or patch over 99, or an rc over 9: the scheme needs revisiting then. A dry run of a version the scheme has no name for skips the pack with a warning; a tag push fails.
 
-**Contents**, in this order (a BBS takes an upload's description from the first entry that matches, so `FILE_ID.ANS` goes before `FILE_ID.DIZ`):
+**Contents**, in this order (many BBSes take an upload's description from the first entry that matches, so `FILE_ID.ANS` goes before `FILE_ID.DIZ`; ENiGMA½ prefers `FILE_ID.ANS` whatever the order):
 
 | Entry | From `retro-release/` | |
 | --- | --- | --- |

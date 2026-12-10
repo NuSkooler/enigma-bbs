@@ -509,6 +509,11 @@ describe('offline packet export flow', () => {
         function withTrackedTemp(mod) {
             mod.writer.cleanups = 0;
             mod.writer.temptmp = { cleanup: () => (mod.writer.cleanups += 1) };
+            //  the real writers close their streams, then clean up
+            mod.writer.abort = cb => {
+                mod.writer.temptmp.cleanup();
+                return cb(null);
+            };
             return mod;
         }
 
@@ -519,6 +524,18 @@ describe('offline packet export flow', () => {
             mod._performExport('/tmp/downloads', err => {
                 assert.ok(err, 'expected an error');
                 assert.equal(mod.writer.finishedIn, null, 'precondition: never finished');
+                assert.equal(mod.writer.cleanups, 1);
+                done();
+            });
+        });
+
+        it('falls back to the old cleanup for a writer without abort()', done => {
+            const mod = withTrackedTemp(makeExport([10]));
+            delete mod.writer.abort;
+            Message.findMessages = (filter, cb) => cb(new Error('the area went away'));
+
+            mod._performExport('/tmp/downloads', err => {
+                assert.ok(err, 'expected an error');
                 assert.equal(mod.writer.cleanups, 1);
                 done();
             });
@@ -678,6 +695,121 @@ describe('Blue Wave export format', () => {
                 ['fido_quiet', false],
                 ['private_mail', true],
             ]);
+        });
+    });
+});
+
+//
+//  A canceled export used to remove the writer's work directory with its
+//  output streams still open: a leaked file descriptor everywhere, and a
+//  directory that would not go on Windows.
+//
+describe('offline packet writer abort()', () => {
+    const fs = require('fs');
+    //
+    //  Other suites evict modules from the require cache, so the StatLog this
+    //  file holds may not be the one the writers hold. Load a private copy of
+    //  all three, with StatLog stubbed (it wants a database), and drop them
+    //  again afterwards so no other suite sees the stub.
+    //
+    const privateModules = ['stat_log', 'qwk_mail_packet', 'bluewave_mail_packet'].map(
+        n => require.resolve(`../core/${n}.js`)
+    );
+    let QWKPacketWriter;
+    let BlueWavePacketWriter;
+
+    const savedModules = {};
+    before(() => {
+        privateModules.forEach(m => {
+            savedModules[m] = require.cache[m];
+            delete require.cache[m];
+        });
+        const StatLog = require('../core/stat_log.js');
+        StatLog.init = cb => cb(null);
+        StatLog.getSystemStat = () => 'SysOp Name';
+        ({ QWKPacketWriter } = require('../core/qwk_mail_packet.js'));
+        ({ BlueWavePacketWriter } = require('../core/bluewave_mail_packet.js'));
+    });
+    //  put back what other suites had loaded, so they keep their instances
+    after(() =>
+        privateModules.forEach(m => {
+            if (savedModules[m]) {
+                require.cache[m] = savedModules[m];
+            } else {
+                delete require.cache[m];
+            }
+        })
+    );
+
+    const user = { username: 'testuser', realName: () => 'Test User' };
+
+    const makers = {
+        QWK: {
+            make: () =>
+                new QWKPacketWriter({
+                    bbsID: 'ENIGMA',
+                    user,
+                    enableHeadersExtension: true,
+                }),
+            streams: w => [w.messagesStream, w.headersDatStream],
+        },
+        'Blue Wave': {
+            make: () => new BlueWavePacketWriter({ bbsID: 'ENIGMA', user }),
+            streams: w => [w.datStream],
+        },
+    };
+
+    Object.entries(makers).forEach(([name, { make, streams }]) => {
+        it(`${name}: closes every stream, then removes the work directory`, done => {
+            const writer = make();
+            writer.once('error', done);
+            writer.once('ready', () => {
+                const open = streams(writer);
+                assert.ok(open.length >= 1);
+                open.forEach(ws => assert.ok(ws, 'precondition: stream open'));
+                const workDir = writer.workDir;
+                assert.ok(fs.existsSync(workDir), 'precondition: work dir');
+
+                writer.abort(err => {
+                    assert.equal(err, null);
+                    open.forEach(ws => {
+                        assert.ok(ws.destroyed, 'destroyed');
+                        assert.ok(ws.closed, 'file handle closed');
+                    });
+                    //  the removal is started, not waited on
+                    const deadline = Date.now() + 2000;
+                    const gone = () => {
+                        if (!fs.existsSync(workDir)) {
+                            return done();
+                        }
+                        if (Date.now() > deadline) {
+                            return done(new Error('work dir not removed'));
+                        }
+                        setTimeout(gone, 10);
+                    };
+                    gone();
+                });
+            });
+            writer.init();
+        });
+
+        it(`${name}: abort() twice, or before init(), is harmless`, done => {
+            const writer = make();
+            writer.abort(() => writer.abort(done));
+        });
+
+        it(`${name}: abort() calls back even when the cleanup never does`, done => {
+            //  temptmp does not call back when a delete fails (EBUSY on Windows)
+            const writer = make();
+            const realTemp = writer.temptmp;
+            let cleanups = 0;
+            writer.temptmp = { cleanup: () => (cleanups += 1) };
+            writer.abort(err => {
+                assert.equal(err, null);
+                assert.equal(cleanups, 1);
+                realTemp.cleanup();
+                done();
+            });
         });
     });
 });
