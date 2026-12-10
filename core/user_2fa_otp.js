@@ -18,6 +18,7 @@ exports.createBackupCodes = createBackupCodes;
 exports.createQRCode = createQRCode;
 exports.otpFromType = otpFromType;
 exports.loginFactor2_OTP = loginFactor2_OTP;
+exports.verifyFactor2_OTP = verifyFactor2_OTP;
 
 const OTPTypes = (exports.OTPTypes = {
     RFC6238_TOTP: 'rfc6238_TOTP', //  Time-Based, SHA-512
@@ -157,8 +158,10 @@ function prepareOTP(otpType, options, cb) {
 }
 
 //
-//  The second factor of a login: |token| is a one-time password, or one of
-//  the user's backup codes.
+//  Checks |token|, a one-time password or one of the user's backup codes,
+//  for |user|, a login waiting for its second factor: the code alone, with
+//  no session around it, for any login that asks for one (the terminal's
+//  loginFactor2_OTP() below, the REST API's two-step login).
 //
 //  As for a password (see User.authenticateFactor1()), the account is looked
 //  at first: locked (another login, or this one, may have locked it since
@@ -166,7 +169,79 @@ function prepareOTP(otpType, options, cb) {
 //  the code, which is not checked, and the attempt is not counted. A wrong
 //  code counts toward users.failedLogin.lockAccount (see
 //  User.processFailedLogin()); the failure that sets the lock is answered
-//  as the lock is, the same as the right code would be from then on. Once a
+//  as the lock is, the same as the right code would be from then on. A
+//  backup code that checks out is used up.
+//
+//  Calls back (null) for a code that checks out, leaving the rest of the
+//  login (clearing the failed login count, User.clearFailedLogins()) to the
+//  caller; (err, true) for a login refused, the account's status or a wrong
+//  code, which the caller may count as its own failed attempt; (err) for
+//  anything else (no OTP type or secret, the account could not be read).
+//
+function verifyFactor2_OTP(user, token, log, cb) {
+    const refused = err => cb(err, true);
+
+    //  the account as stored now
+    const fresh = User.refreshLockProperties(user.userId, user.properties);
+    if (fresh instanceof Error) {
+        return cb(fresh);
+    }
+    const statusErr = User.accountStatusError(user.properties);
+    if (statusErr) {
+        return refused(statusErr);
+    }
+
+    const otpType = user.getProperty(UserProps.AuthFactor2OTP);
+    const otp = otpFromType(otpType);
+
+    if (!otp) {
+        return cb(Errors.Invalid(`Unknown OTP type: ${otpType}`));
+    }
+
+    const secret = user.getProperty(UserProps.AuthFactor2OTPSecret);
+    if (!secret) {
+        return cb(Errors.Invalid('Missing OTP secret'));
+    }
+
+    if ('string' === typeof token && otp.verify({ token, secret })) {
+        return cb(null);
+    }
+
+    //  maybe they punched in a backup code?
+    validateAndConsumeBackupCode(user, token, err => {
+        if (!err) {
+            return cb(null);
+        }
+
+        //  not a wrong code (the backup code could not be consumed, say)
+        if (ErrorReasons.Invalid2FA !== err.reasonCode) {
+            return refused(err);
+        }
+
+        user.processFailedLogin(user.userId, persistErr => {
+            if (persistErr) {
+                log.warn(
+                    { error: persistErr.message },
+                    'Failed to persist failed login information'
+                );
+            }
+
+            //  locked now (by this failure, or another login meanwhile)?
+            const now = User.loadLockProperties(user.userId);
+            if (!(now instanceof Error)) {
+                const nowErr = User.accountStatusError(now);
+                if (nowErr) {
+                    return refused(nowErr);
+                }
+            }
+            return refused(err);
+        });
+    });
+}
+
+//
+//  The second factor of a terminal login: |token| is a one-time password, or
+//  one of the user's backup codes, checked by verifyFactor2_OTP(). Once a
 //  code checks out, the login is complete: the failed login count starts
 //  again, and a lock that had run out is cleared.
 //
@@ -192,33 +267,6 @@ function loginFactor2_OTP(client, token, cb) {
         return cb(notAwaiting());
     }
 
-    //  counted on the second factor's own count (see transformFactor2Error())
-    const refused = err => cb(transformFactor2Error(err, client, user.username));
-
-    //  the account as stored now
-    const fresh = User.refreshLockProperties(user.userId, user.properties);
-    if (fresh instanceof Error) {
-        return cb(fresh);
-    }
-    const statusErr = User.accountStatusError(user.properties);
-    if (statusErr) {
-        return refused(statusErr);
-    }
-
-    const otpType = user.getProperty(UserProps.AuthFactor2OTP);
-    const otp = otpFromType(otpType);
-
-    if (!otp) {
-        return cb(Errors.Invalid(`Unknown OTP type: ${otpType}`));
-    }
-
-    const secret = user.getProperty(UserProps.AuthFactor2OTPSecret);
-    if (!secret) {
-        return cb(Errors.Invalid('Missing OTP secret'));
-    }
-
-    const valid = otp.verify({ token, secret });
-
     const allowLogin = () => {
         user.clearFailedLogins(err => {
             if (err) {
@@ -237,38 +285,14 @@ function loginFactor2_OTP(client, token, cb) {
         });
     };
 
-    if (valid) {
-        return allowLogin();
-    }
-
-    //  maybe they punched in a backup code?
-    validateAndConsumeBackupCode(user, token, err => {
+    verifyFactor2_OTP(user, token, client.log, (err, wasRefused) => {
         if (!err) {
             return allowLogin();
         }
-
-        //  not a wrong code (the backup code could not be consumed, say)
-        if (ErrorReasons.Invalid2FA !== err.reasonCode) {
-            return refused(err);
+        //  counted on the second factor's own count (see transformFactor2Error())
+        if (wasRefused) {
+            return cb(transformFactor2Error(err, client, user.username));
         }
-
-        user.processFailedLogin(user.userId, persistErr => {
-            if (persistErr) {
-                client.log.warn(
-                    { error: persistErr.message },
-                    'Failed to persist failed login information'
-                );
-            }
-
-            //  locked now (by this failure, or another login meanwhile)?
-            const now = User.loadLockProperties(user.userId);
-            if (!(now instanceof Error)) {
-                const nowErr = User.accountStatusError(now);
-                if (nowErr) {
-                    return refused(nowErr);
-                }
-            }
-            return refused(err);
-        });
+        return cb(err);
     });
 }
