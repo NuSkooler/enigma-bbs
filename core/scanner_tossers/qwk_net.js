@@ -450,9 +450,22 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
             message.meta.System[Message.SystemMetaNames.StateFlags0] = String(
                 Message.StateFlags0.Imported
             );
-            message.persist(err => {
+            try {
+                const parentId = this._findParent(message);
+                if (parentId) {
+                    message.replyToMsgId = parentId;
+                }
+            } catch (e) {
+                this.log.warn({ error: e.message }, 'QWK import: reply not linked');
+            }
+            message.persist((err, messageId) => {
                 if (err) {
                     return isDuplicateKeyError(err) ? cb(null, 'duplicate') : cb(err);
+                }
+                try {
+                    this._adoptReplies(message, messageId);
+                } catch (e) {
+                    this.log.warn({ error: e.message }, 'QWK import: replies not linked');
                 }
                 return cb(null, 'imported');
             });
@@ -471,6 +484,73 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
             }
             return store();
         });
+    }
+
+    //
+    //  The message |message| answers, in its own area: by Message-ID (@REPLY,
+    //  or In-Reply-To in HEADERS.DAT) when it has one, else by the number the
+    //  hub gave the message answered (the header's reply-to number), which
+    //  is all a packet without Message-IDs carries. 0 if not here (yet).
+    //
+    _findParent(message) {
+        const areaTag = message.areaTag;
+        const reply = _.get(message, ['meta', 'QwkKludge', '@REPLY']);
+        if (_.isString(reply) && reply.trim()) {
+            const row = msgDb
+                .prepare(
+                    `SELECT MAX(m.message_id) AS id FROM message m
+                    JOIN message_meta mm ON mm.message_id = m.message_id
+                    WHERE m.area_tag = ? AND mm.meta_category = 'QwkKludge'
+                      AND mm.meta_name = '@MSGID' AND mm.meta_value = ?;`
+                )
+                .get(areaTag, reply.trim());
+            if (row && row.id) {
+                return row.id;
+            }
+        }
+        const num = parseInt(_.get(message, 'meta.QwkProperty.qwk_in_reply_to_num'), 10);
+        if (num > 0) {
+            const row = msgDb
+                .prepare(
+                    `SELECT MAX(m.message_id) AS id FROM message m
+                    JOIN message_meta mm ON mm.message_id = m.message_id
+                    WHERE m.area_tag = ? AND mm.meta_category = 'QwkProperty'
+                      AND mm.meta_name = 'qwk_msg_num' AND mm.meta_value = ?;`
+                )
+                .get(areaTag, String(num));
+            if (row && row.id) {
+                return row.id;
+            }
+        }
+        return 0;
+    }
+
+    //
+    //  Replies that came before |message| did (out of order, or in an
+    //  earlier packet) and found no parent then: linked to it now.
+    //
+    _adoptReplies(message, messageId) {
+        const areaTag = message.areaTag;
+        const msgId = _.get(message, ['meta', 'QwkKludge', '@MSGID']);
+        const num = _.get(message, 'meta.QwkProperty.qwk_msg_num');
+        const adopt = (category, name, value) =>
+            msgDb
+                .prepare(
+                    `UPDATE message SET reply_to_message_id = ?
+                    WHERE area_tag = ? AND message_id <> ?
+                      AND (reply_to_message_id IS NULL OR reply_to_message_id = 0)
+                      AND message_id IN (
+                        SELECT message_id FROM message_meta
+                        WHERE meta_category = ? AND meta_name = ? AND meta_value = ?
+                      );`
+                )
+                .run(messageId, areaTag, messageId, category, name, String(value));
+        if (_.isString(msgId) && msgId.trim()) {
+            adopt('QwkKludge', '@REPLY', msgId.trim());
+        }
+        if (parseInt(num, 10) > 0) {
+            adopt('QwkProperty', 'qwk_in_reply_to_num', num);
+        }
     }
 
     //  ── Export ──────────────────────────────────────────────────────────

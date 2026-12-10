@@ -80,6 +80,7 @@ Only areas with a `conference` are exchanged, and only with their hub. When impo
 * A message with this board's QWK-ID in its `@VIA` path has gone round the network and is skipped.
 * Private mail (conference 0) and conferences mapped to no area are skipped and logged.
 * What is imported is flagged as such, and is never sent back.
+* A reply is linked to the message it answers, in its area: by Message-ID (`@REPLY`, or `In-Reply-To` in `HEADERS.DAT`), else by the hub's number for that message in the header. One that comes before what it answers is linked once that arrives.
 
 When exporting, only messages written on this board go out: nothing imported, from this network or any other. An area that has never been exported starts from its current last message, so its history is not sent. A reply carries the Message-ID of the message it answers (`@REPLY`, `In-Reply-To`) and that message's number in the hub's packet. A message written here carries no `@VIA`: it goes to the hub directly.
 

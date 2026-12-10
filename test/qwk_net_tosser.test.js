@@ -34,6 +34,7 @@ const qwkMessage = ({
     date = '12-09-2614:30',
     kludges = [],
     text = 'Hello from the hub.',
+    replyTo = 0,
 }) => {
     const body = [...kludges, ...text.split('\n')].join('\n') + '\n';
     const encoded = Buffer.from(
@@ -49,7 +50,7 @@ const qwkMessage = ({
     header.write(pad(from, 25), 46, 'ascii');
     header.write(pad(subject, 25), 71, 'ascii');
     header.write(pad('', 12), 96, 'ascii');
-    header.write(pad(0, 8), 108, 'ascii');
+    header.write(pad(replyTo, 8), 108, 'ascii');
     header.write(pad(textBlocks + 1, 6), 116, 'ascii');
     header.writeUInt8(0xe1, 122);
     header.writeUInt16LE(conf, 123);
@@ -79,7 +80,7 @@ const controlDat = () =>
     ].join('\r\n');
 
 //  a hub packet directory: |dir|/|name| holding MESSAGES.DAT and CONTROL.DAT
-const writeHubPacket = (dir, name, messages) => {
+const writeHubPacket = (dir, name, messages, headersDat = null) => {
     const packet = paths.join(dir, name);
     fs.mkdirSync(packet);
     fs.writeFileSync(
@@ -87,6 +88,9 @@ const writeHubPacket = (dir, name, messages) => {
         Buffer.concat([Buffer.alloc(BlockSize, 0x20), ...messages.map(qwkMessage)])
     );
     fs.writeFileSync(paths.join(packet, 'CONTROL.DAT'), controlDat());
+    if (headersDat) {
+        fs.writeFileSync(paths.join(packet, 'HEADERS.DAT'), headersDat);
+    }
     return packet;
 };
 
@@ -454,6 +458,101 @@ describe('QWK network node tosser (qwk_net)', () => {
         ({ results } = await exportNow());
         assert.equal(results[0].exported, 0);
         assert.equal(fs.readdirSync(outbound()).length, 0);
+    });
+
+    describe('threads', () => {
+        const idOf = subject =>
+            rows(`SELECT message_id FROM message WHERE subject = '${subject}'`)[0]
+                .message_id;
+        const parentOf = subject =>
+            rows(
+                `SELECT reply_to_message_id AS p FROM message WHERE subject = '${subject}'`
+            )[0].p;
+
+        it('links a reply by the hub number of what it answers, in the same packet', async () => {
+            writeHubPacket(inbound(), 'VERT.QWK', [
+                { num: 301, conf: 2001, subject: 'Thread start', text: 'Question?' },
+                {
+                    num: 302,
+                    conf: 2001,
+                    subject: 'Re: Thread start',
+                    replyTo: 301,
+                    text: 'Answer.',
+                },
+            ]);
+            await importNow();
+            assert.equal(parentOf('Re: Thread start'), idOf('Thread start'));
+        });
+
+        it('links a reply that came before what it answers, once that arrives', async () => {
+            writeHubPacket(inbound(), 'VERT.QWK', [
+                {
+                    num: 312,
+                    conf: 2002,
+                    subject: 'Re: Early bird',
+                    replyTo: 311,
+                    text: 'Me first.',
+                },
+            ]);
+            await importNow();
+            assert.ok(!parentOf('Re: Early bird'));
+            writeHubPacket(inbound(), 'VERT.QWK', [
+                { num: 311, conf: 2002, subject: 'Early bird', text: 'The start.' },
+            ]);
+            await importNow();
+            assert.equal(parentOf('Re: Early bird'), idOf('Early bird'));
+        });
+
+        it('links a reply by @REPLY to a message from an earlier packet', async () => {
+            writeHubPacket(inbound(), 'VERT.QWK', [
+                {
+                    num: 321,
+                    conf: 2001,
+                    subject: 'Re: Welcome',
+                    kludges: [
+                        '@MSGID: <6757A1B2.321.dove-gen@vert.synchro.net>',
+                        '@REPLY: <6757A1B2.101.dove-gen@vert.synchro.net>',
+                    ],
+                    text: 'Nice to be here.',
+                },
+            ]);
+            await importNow();
+            assert.equal(parentOf('Re: Welcome'), idOf('Welcome'));
+        });
+
+        it('takes Message-ID and In-Reply-To from HEADERS.DAT', async () => {
+            writeHubPacket(
+                inbound(),
+                'VERT.QWK',
+                [
+                    {
+                        num: 331,
+                        conf: 2001,
+                        subject: 'Re: New topic?',
+                        text: 'Via headers.',
+                    },
+                ],
+                [
+                    '[80]',
+                    //  (a section without Utf8 needs #1348)
+                    'Utf8: false',
+                    'Message-ID: <6757A1B2.331.dove-gen@vert.synchro.net>',
+                    'In-Reply-To: <6757A1B2.101.dove-gen@vert.synchro.net>',
+                    '',
+                ].join('\r\n')
+            );
+            await importNow();
+            const id = idOf('Re: New topic?');
+            assert.equal(
+                meta(id, 'QwkKludge', '@MSGID'),
+                '<6757A1B2.331.dove-gen@vert.synchro.net>'
+            );
+            assert.equal(
+                meta(id, 'QwkKludge', '@REPLY'),
+                '<6757A1B2.101.dove-gen@vert.synchro.net>'
+            );
+            assert.equal(parentOf('Re: New topic?'), idOf('Welcome'));
+        });
     });
 
     it('never sends back what it imported', async () => {
