@@ -337,7 +337,7 @@ paths:
           content:
             application/problem+json:
               schema:
-                oneOf:
+                anyOf:
                   - $ref: '#/components/schemas/ProblemDetail'
                   - $ref: '#/components/schemas/OtpRequired'
         "429":
@@ -357,8 +357,9 @@ paths:
         the `challenge` from `/auth/login` and a code from the authenticator app, or
         one of the account's backup codes (used up once accepted). A wrong code counts
         as a failed login. The challenge lasts 5 minutes, is used once, and allows
-        `users.failedLogin.disconnect` wrong codes (3 when that is 0). Shares the
-        login's rate limit.
+        `users.failedLogin.disconnect` wrong codes (3 when that is 0). After 10 wrong
+        codes for one account within 15 minutes, its codes are refused for the rest
+        of that window. Has its own rate limit, with the login's budget.
       requestBody:
         required: true
         content:
@@ -383,16 +384,17 @@ paths:
         "401":
           description: |
             A wrong code with tries left (`otpRequired`, the same `challenge`); or, with
-            no `otpRequired`, a challenge used up, expired or unknown, or an account
-            locked or disabled meanwhile: log in again from the password
+            no `otpRequired`, a challenge used up, expired or unknown, an account
+            locked or disabled meanwhile, or one with too many wrong codes lately: log
+            in again from the password
           content:
             application/problem+json:
               schema:
-                oneOf:
+                anyOf:
                   - $ref: '#/components/schemas/ProblemDetail'
                   - $ref: '#/components/schemas/OtpRequired'
         "429":
-          description: Rate limit exceeded (shared with `/auth/login`)
+          description: Rate limit exceeded (10 requests per 15 minutes per IP, apart from `/auth/login`'s)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/ProblemDetail' }
