@@ -403,7 +403,7 @@ const entryDepth = entry => (entry.fileName.match(/[\\/]/g) || []).length;
 //  FILE_ID.DIZ), then the earlier entry in the archive. An entry whose name
 //  the archiver could not be given (ArchiveUtil.isSafeMemberArg()) is passed
 //  over, so a description file under a plain name can still be found, and is
-//  logged.
+//  logged, every one of them: such a name is a sign of a hostile archive.
 //
 function findEntryByPatterns(entries, patterns) {
     //  each pattern is compiled once, not once per entry
