@@ -161,7 +161,11 @@ class WebSocketClient extends TelnetClient {
 
         super(wsDuplex);
 
-        Log.trace({ headers: req.headers }, 'WebSocket connection headers');
+        //  not the credential headers: keep a login out of the log
+        Log.trace(
+            { headers: _.omit(req.headers, ['authorization', 'cookie']) },
+            'WebSocket connection headers'
+        );
 
         const peerAddress = req.socket.remoteAddress;
         const resolved = resolveConnection({

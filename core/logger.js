@@ -6,6 +6,22 @@ const bunyan = require('bunyan');
 const paths = require('path');
 const fs = require('graceful-fs');
 const _ = require('lodash');
+const UserProps = require('./user_property.js');
+
+//
+//  Field names whose values hideSensitive() masks, wherever they are nested:
+//  what a user types as a secret, and the account secrets a user's
+//  properties hold.
+//
+const SensitiveKeyNames = new Set([
+    'password',
+    'passwordConfirm',
+    'key',
+    'authCode',
+    ...UserProps.SecretProperties,
+]);
+
+const MaskedValue = '********';
 
 module.exports = class Log {
     static init() {
@@ -98,7 +114,7 @@ module.exports = class Log {
         };
 
         //  try to remove sensitive info by default, e.g. 'password' fields
-        ['formData', 'formValue', 'user'].forEach(keyName => {
+        ['formData', 'formValue', 'user', 'properties'].forEach(keyName => {
             serializers[keyName] = fd => Log.hideSensitive(fd);
         });
 
@@ -123,16 +139,23 @@ module.exports = class Log {
     static hideSensitive(obj) {
         try {
             //
-            //  Use a regexp -- we don't know how nested fields we want to seek and destroy may be
+            //  A replacer, as we don't know how deeply nested the fields we
+            //  want to seek and destroy may be. Strings, numbers and arrays
+            //  (backup codes) are masked; an object under one of these names
+            //  is walked into instead (formData.key can be a key press).
             //
             return JSON.parse(
-                JSON.stringify(obj).replace(
-                    // note that we match against key names here
-                    /"(password|passwordConfirm|key|authCode)"\s?:\s?"([^"]+)"/g,
-                    (match, keyName) => {
-                        return `"${keyName}":"********"`;
+                JSON.stringify(obj, (keyName, value) => {
+                    if (
+                        SensitiveKeyNames.has(keyName) &&
+                        !_.isNil(value) &&
+                        '' !== value &&
+                        (!_.isObject(value) || Array.isArray(value))
+                    ) {
+                        return MaskedValue;
                     }
-                )
+                    return value;
+                })
             );
         } catch (e) {
             //  be safe and return empty obj!

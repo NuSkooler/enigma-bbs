@@ -640,8 +640,17 @@ class Achievements {
                             ],
                             err => {
                                 if (err && ErrorReasons.TooMany !== err.reasonCode) {
+                                    //  identifiers only: keep account secrets out of the log
                                     Log.warn(
-                                        { error: err.message, userStatEvent },
+                                        {
+                                            error: err.message,
+                                            userId: userStatEvent.user?.userId,
+                                            username: userStatEvent.user?.username,
+                                            statName: userStatEvent.statName,
+                                            statValue: userStatEvent.statValue,
+                                            statIncrementBy:
+                                                userStatEvent.statIncrementBy,
+                                        },
                                         'Error handling achievement for user stat event'
                                     );
                                 }
