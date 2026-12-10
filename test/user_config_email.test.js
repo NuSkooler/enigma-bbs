@@ -86,7 +86,9 @@ describe('user config: validateEmailAvail', () => {
     });
 
     it('accepts the stored address unchanged, in any case, without a lookup', async () => {
-        const validate = validatorFor({ [UserProps.EmailAddress]: 'Some.Body@Example.com' });
+        const validate = validatorFor({
+            [UserProps.EmailAddress]: 'Some.Body@Example.com',
+        });
         assert.equal(await run(validate, 'some.body@example.COM'), null);
         assert.deepEqual(asked, []);
     });

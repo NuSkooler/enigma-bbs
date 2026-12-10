@@ -58,7 +58,8 @@ exports.getModule = class UserConfigModule extends MenuModule {
                 //
                 const stored = self.client.user.properties[UserProps.EmailAddress];
                 if (
-                    String(stored || '').toLowerCase() === String(data || '').toLowerCase()
+                    String(stored || '').toLowerCase() ===
+                    String(data || '').toLowerCase()
                 ) {
                     return cb(null);
                 }
