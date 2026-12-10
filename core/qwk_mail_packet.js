@@ -1384,7 +1384,10 @@ class QWKPacketWriter extends EventEmitter {
             Array.from(this.openStreams || []),
             (ws, next) => destroyWriteStream(ws, next),
             () => {
-                this.temptmp.cleanup(() => cb && cb(null));
+                //  don't wait on the cleanup: temptmp never calls back when a
+                //  delete fails (EBUSY on Windows), which would hang the caller
+                this.temptmp.cleanup();
+                return cb && cb(null);
             }
         );
     }

@@ -529,6 +529,18 @@ describe('offline packet export flow', () => {
             });
         });
 
+        it('falls back to the old cleanup for a writer without abort()', done => {
+            const mod = withTrackedTemp(makeExport([10]));
+            delete mod.writer.abort;
+            Message.findMessages = (filter, cb) => cb(new Error('the area went away'));
+
+            mod._performExport('/tmp/downloads', err => {
+                assert.ok(err, 'expected an error');
+                assert.equal(mod.writer.cleanups, 1);
+                done();
+            });
+        });
+
         it('is left to finish() once the packet has been finished', done => {
             const mod = withTrackedTemp(makeExport([10]));
 
@@ -706,15 +718,28 @@ describe('offline packet writer abort()', () => {
     let QWKPacketWriter;
     let BlueWavePacketWriter;
 
+    const savedModules = {};
     before(() => {
-        privateModules.forEach(m => delete require.cache[m]);
+        privateModules.forEach(m => {
+            savedModules[m] = require.cache[m];
+            delete require.cache[m];
+        });
         const StatLog = require('../core/stat_log.js');
         StatLog.init = cb => cb(null);
         StatLog.getSystemStat = () => 'SysOp Name';
         ({ QWKPacketWriter } = require('../core/qwk_mail_packet.js'));
         ({ BlueWavePacketWriter } = require('../core/bluewave_mail_packet.js'));
     });
-    after(() => privateModules.forEach(m => delete require.cache[m]));
+    //  put back what other suites had loaded, so they keep their instances
+    after(() =>
+        privateModules.forEach(m => {
+            if (savedModules[m]) {
+                require.cache[m] = savedModules[m];
+            } else {
+                delete require.cache[m];
+            }
+        })
+    );
 
     const user = { username: 'testuser', realName: () => 'Test User' };
 
@@ -751,8 +776,18 @@ describe('offline packet writer abort()', () => {
                         assert.ok(ws.destroyed, 'destroyed');
                         assert.ok(ws.closed, 'file handle closed');
                     });
-                    assert.equal(fs.existsSync(workDir), false, 'work dir removed');
-                    done();
+                    //  the removal is started, not waited on
+                    const deadline = Date.now() + 2000;
+                    const gone = () => {
+                        if (!fs.existsSync(workDir)) {
+                            return done();
+                        }
+                        if (Date.now() > deadline) {
+                            return done(new Error('work dir not removed'));
+                        }
+                        setTimeout(gone, 10);
+                    };
+                    gone();
                 });
             });
             writer.init();
@@ -761,6 +796,20 @@ describe('offline packet writer abort()', () => {
         it(`${name}: abort() twice, or before init(), is harmless`, done => {
             const writer = make();
             writer.abort(() => writer.abort(done));
+        });
+
+        it(`${name}: abort() calls back even when the cleanup never does`, done => {
+            //  temptmp does not call back when a delete fails (EBUSY on Windows)
+            const writer = make();
+            const realTemp = writer.temptmp;
+            let cleanups = 0;
+            writer.temptmp = { cleanup: () => (cleanups += 1) };
+            writer.abort(err => {
+                assert.equal(err, null);
+                assert.equal(cleanups, 1);
+                realTemp.cleanup();
+                done();
+            });
         });
     });
 });

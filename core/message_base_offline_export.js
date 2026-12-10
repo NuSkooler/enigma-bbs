@@ -826,10 +826,17 @@ module.exports = class MessageBaseOfflineExport extends MenuModule {
                 //  finish() removes the writer's work directory; an export
                 //  that ended before it (canceled, or an area that failed)
                 //  must do so here, or it stays in the temp dir until exit
-                const closeWriter = done =>
-                    !finishStarted && packetWriter.temptmp
-                        ? packetWriter.abort(done)
-                        : done();
+                //  (a writer without abort(), such as a mod's, gets the old cleanup)
+                const closeWriter = done => {
+                    if (finishStarted || !packetWriter.temptmp) {
+                        return done();
+                    }
+                    if ('function' === typeof packetWriter.abort) {
+                        return packetWriter.abort(done);
+                    }
+                    packetWriter.temptmp.cleanup();
+                    return done();
+                };
 
                 return closeWriter(() => {
                     if (!err) {
