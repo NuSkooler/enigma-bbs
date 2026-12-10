@@ -1065,9 +1065,10 @@ module.exports = class User {
                 //
                 //  With authInfo.deferRefund the caller gives it back
                 //  itself, through authInfo.refundAttempt(), once it has
-                //  accepted the login: for one whose answer to a right
-                //  password still refused (a second factor it can not ask
-                //  for) is the same as to a wrong one (REST).
+                //  accepted the login: for one where a right password is
+                //  not a login yet (REST, whose 2FA accounts get a challenge
+                //  for their code: the token comes back once the code checks
+                //  out, see core/rest/routes/auth.js).
                 //
                 const attempt = tempAuthInfo.limiterAttempt;
 

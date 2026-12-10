@@ -24,7 +24,10 @@ const ROUTE_BASE = `${API_BASE}/auth`;
 const LEGACY_REFRESH_COOKIE_PATH = `${ROUTE_BASE}/refresh`;
 const REFRESH_COOKIE_ATTRIBUTES = 'HttpOnly; Secure; SameSite=Strict';
 
-//  Rate limit: 10 requests per 15 minutes per IP on login
+//  Rate limit: 10 requests per 15 minutes per IP on login. The code step of
+//  a 2FA login (/auth/login/otp) has its own bucket with the same budget, so
+//  a 2FA login does not spend two slots of the password's; guessing codes is
+//  bounded per account as well (see OTP_FAILURES_LIMIT below).
 const LOGIN_RATE = { windowMs: 15 * 60 * 1000, maxRequests: 10 };
 
 //
@@ -36,9 +39,32 @@ const LOGIN_RATE = { windowMs: 15 * 60 * 1000, maxRequests: 10 };
 //  memory: a restart drops the logins under way, which start again from the
 //  password.
 //
+//  At most OTP_CHALLENGES_PER_USER live challenges per account: minting
+//  another drops that account's oldest, so one account (whose password is
+//  known) can not push everyone else's pending logins out of the store.
+//  OTP_CHALLENGES_MAX stays as a backstop for the store as a whole.
+//
 const OTP_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const OTP_CHALLENGES_MAX = 1000;
+const OTP_CHALLENGES_PER_USER = 3;
 const otpChallenges = new Map();
+
+//
+//  Wrong codes per account, whatever users.failedLogin.lockAccount says
+//  (with 0 a wrong code is otherwise bounded only by the per-address rate
+//  limit, which a caller with many addresses gets around). Once an account
+//  has OTP_FAILURES_LIMIT wrong codes within OTP_FAILURES_WINDOW_MS of its
+//  first, its code step is refused for the rest of that window, a right code
+//  included, with the answer an expired challenge gets. A login that
+//  succeeds clears the count. 10 in 15 minutes is the per-address login
+//  budget again: room for a user who mistypes, and at most 960 guesses a day
+//  at a six digit code. Kept in memory, bounded and swept as the challenges
+//  are.
+//
+const OTP_FAILURES_LIMIT = 10;
+const OTP_FAILURES_WINDOW_MS = 15 * 60 * 1000;
+const OTP_FAILURES_MAX = 1000;
+const otpFailures = new Map(); //  userId -> { count, windowEnd }
 
 function otpAttemptsAllowed() {
     const disconnect = Config()?.users?.failedLogin?.disconnect;
@@ -60,17 +86,93 @@ function sweepOtpChallenges(now) {
     }
 }
 
+//  Stores |entry| as |id|, dropping the oldest of the account's other
+//  challenges beyond OTP_CHALLENGES_PER_USER
+function storeOtpChallenge(id, entry) {
+    const others = [];
+    for (const [otherId, other] of otpChallenges) {
+        if (otherId !== id && other.userId === entry.userId) {
+            others.push([otherId, other.expiresAt]);
+        }
+    }
+    others.sort((a, b) => a[1] - b[1]);
+    while (others.length >= OTP_CHALLENGES_PER_USER) {
+        otpChallenges.delete(others.shift()[0]);
+    }
+    otpChallenges.set(id, entry);
+}
+
 function createOtpChallenge(userId, refund) {
     const now = Date.now();
     sweepOtpChallenges(now);
     const id = crypto.randomBytes(32).toString('base64url');
-    otpChallenges.set(id, {
+    storeOtpChallenge(id, {
         userId,
         refund,
         expiresAt: now + OTP_CHALLENGE_TTL_MS,
         attemptsLeft: otpAttemptsAllowed(),
     });
     return id;
+}
+
+function sweepOtpFailures(now) {
+    for (const [userId, entry] of otpFailures) {
+        if (entry.windowEnd <= now) {
+            otpFailures.delete(userId);
+        }
+    }
+    //  still full: the oldest go first, those not refused yet before those
+    //  that are, so that filling the map does not lift a refusal early
+    for (const refusedToo of [false, true]) {
+        for (const [userId, entry] of otpFailures) {
+            if (otpFailures.size < OTP_FAILURES_MAX) {
+                return;
+            }
+            if (refusedToo || entry.count < OTP_FAILURES_LIMIT) {
+                otpFailures.delete(userId);
+            }
+        }
+    }
+}
+
+function otpFailuresEntry(userId, now) {
+    const entry = otpFailures.get(userId);
+    if (entry && entry.windowEnd <= now) {
+        otpFailures.delete(userId);
+        return undefined;
+    }
+    return entry;
+}
+
+function isOtpRefused(userId) {
+    const entry = otpFailuresEntry(userId, Date.now());
+    return !!entry && entry.count >= OTP_FAILURES_LIMIT;
+}
+
+//
+//  Counted before the code is checked, as if it were wrong, so attempts made
+//  at once (with several challenges) can not all slip in under the limit;
+//  |how| then settles it: 'right' clears the count, 'other' (refused for
+//  another reason than the code) takes the attempt back, and a wrong code
+//  stays counted.
+//
+function countOtpAttempt(userId) {
+    const now = Date.now();
+    let entry = otpFailuresEntry(userId, now);
+    if (!entry) {
+        sweepOtpFailures(now);
+        entry = { count: 0, windowEnd: now + OTP_FAILURES_WINDOW_MS };
+        otpFailures.set(userId, entry);
+    }
+    entry.count += 1;
+
+    return how => {
+        if ('right' === how) {
+            otpFailures.delete(userId);
+        } else if ('other' === how && otpFailures.get(userId) === entry) {
+            entry.count = Math.max(0, entry.count - 1);
+        }
+    };
 }
 
 //  Taken out while its code is checked: a second request with the same
@@ -149,6 +251,9 @@ function clearRefreshCookies(resp) {
 
 //  for tests
 exports._otpChallenges = otpChallenges;
+exports._otpFailures = otpFailures;
+exports._OTP_FAILURES_LIMIT = OTP_FAILURES_LIMIT;
+exports._OTP_CHALLENGES_PER_USER = OTP_CHALLENGES_PER_USER;
 
 exports.register = function register(webServer, log) {
     webServer.addRoute({
@@ -265,16 +370,17 @@ function _loginHandler(req, resp, webServer, log) {
 
 //
 //  The second step of a 2FA login: { challenge, otp } as /auth/login gave
-//  the challenge, and a one-time password or a backup code. Under the same
-//  per-address rate limit as /auth/login. A wrong code counts as a failed
-//  login does (it may lock the account), and gets the challenge back while
-//  it has attempts left; then, or once it has expired, the login starts
-//  again from the password.
+//  the challenge, and a one-time password or a backup code. Under its own
+//  per-address rate limit, with the budget of /auth/login's. A wrong code
+//  counts as a failed login does (it may lock the account), and gets the
+//  challenge back while it has attempts left; then, or once it has expired,
+//  or once the account has run out of wrong codes for now (see
+//  OTP_FAILURES_LIMIT), the login starts again from the password.
 //
 function _loginOtpHandler(req, resp, webServer, log) {
     applyCorsHeaders(req, resp);
 
-    if (!webServer.checkRateLimit(req, resp, 'rest:login', LOGIN_RATE)) {
+    if (!webServer.checkRateLimit(req, resp, 'rest:login:otp', LOGIN_RATE)) {
         return;
     }
 
@@ -282,12 +388,13 @@ function _loginOtpHandler(req, resp, webServer, log) {
         if (err && isTooLarge(err)) {
             return respondBodyError(resp, err);
         }
+        //  a code that is blank once trimmed is malformed, not a wrong code
         if (
             err ||
             !body?.challenge ||
-            !body?.otp ||
             'string' !== typeof body.challenge ||
-            'string' !== typeof body.otp
+            'string' !== typeof body.otp ||
+            !body.otp.trim()
         ) {
             return problemDetail(
                 resp,
@@ -297,20 +404,35 @@ function _loginOtpHandler(req, resp, webServer, log) {
             );
         }
 
-        const challenge = body.challenge;
-        const entry = takeOtpChallenge(challenge);
-        if (!entry) {
-            return problemDetail(
+        const expired = () =>
+            problemDetail(
                 resp,
                 401,
                 'Authentication Failed',
                 'Invalid or expired challenge: log in again'
             );
+
+        const challenge = body.challenge;
+        const entry = takeOtpChallenge(challenge);
+        if (!entry) {
+            return expired();
         }
+
+        //  out of wrong codes for now: no code is checked, the right one
+        //  neither, and the challenge (already taken out) is dropped
+        if (isOtpRefused(entry.userId)) {
+            log.info(
+                { userId: entry.userId },
+                'REST API login refused: too many wrong second factor (2FA/OTP) codes'
+            );
+            return expired();
+        }
+        const settleAttempt = countOtpAttempt(entry.userId);
 
         //  the account as stored now: backup codes, lock and status included
         User.getUser(entry.userId, (getErr, user) => {
             if (getErr || !user) {
+                settleAttempt('other');
                 log.warn(
                     { userId: entry.userId, error: getErr?.message },
                     'REST API login: could not load the account for its second factor'
@@ -323,6 +445,7 @@ function _loginOtpHandler(req, resp, webServer, log) {
 
             verifyFactor2_OTP(user, otp, log, (verifyErr, wasRefused) => {
                 if (!verifyErr) {
+                    settleAttempt('right');
                     return user.clearFailedLogins(clearErr => {
                         if (clearErr) {
                             log.warn(
@@ -347,9 +470,15 @@ function _loginOtpHandler(req, resp, webServer, log) {
 
                 const wrongCode =
                     wasRefused && ErrorReasons.Invalid2FA === verifyErr.reasonCode;
+                settleAttempt(wrongCode ? 'wrong' : 'other');
                 entry.attemptsLeft -= 1;
-                if (wrongCode && entry.attemptsLeft > 0 && entry.expiresAt > Date.now()) {
-                    otpChallenges.set(challenge, entry);
+                if (
+                    wrongCode &&
+                    entry.attemptsLeft > 0 &&
+                    entry.expiresAt > Date.now() &&
+                    !isOtpRefused(entry.userId)
+                ) {
+                    storeOtpChallenge(challenge, entry);
                     return otpRequired(
                         resp,
                         challenge,
