@@ -565,7 +565,10 @@ exports.getModule = class extends MenuModule {};
             assert.ok(s.sent().includes('line 3'));
             assert.equal(fromBuffer.height, 3);
             assert.equal(fromFile.height, 1);
-            assert.deepEqual(Object.keys(fromBuffer).sort(), Object.keys(fromFile).sort());
+            assert.deepEqual(
+                Object.keys(fromBuffer).sort(),
+                Object.keys(fromFile).sort()
+            );
         });
 
         it('displayAsset() finds art in the mod folder', async function () {
