@@ -47,6 +47,7 @@ exports.getFileAreasByTagWildcardRule = getFileAreasByTagWildcardRule;
 exports.scanFile = scanFile;
 //exports.scanFileAreaForChanges          = scanFileAreaForChanges;
 exports.getDescFromFileName = getDescFromFileName;
+exports.findEntryByPatterns = findEntryByPatterns;
 exports.getAreaStats = getAreaStats;
 exports.cleanUpTempSessionItems = cleanUpTempSessionItems;
 
@@ -390,26 +391,46 @@ const matchesPatterns = (entry, patterns) =>
     //  :TODO: would be nice if these RegExp's were cached
     patterns.some(pat => new RegExp(pat, 'i').test(entry.fileName));
 
+//  How many directories deep an archive entry is; both separators count, as
+//  archivers differ in which they store
+const entryDepth = entry => (entry.fileName.match(/[\\/]/g) || []).length;
+
 //
-//  The first archive entry whose full path matches one of |patterns|. An entry
-//  whose name the archiver could not be given (ArchiveUtil.isSafeMemberArg())
-//  is passed over, so a description file under a plain name can still be
-//  found, and is logged.
+//  The archive entry to use for |patterns|, an ordered list of preferences:
+//  the first pattern with a match decides, and of the entries it matches the
+//  shallowest wins (a root FILE_ID.DIZ over one in a subdirectory), the
+//  earliest in the archive among equals. An entry whose name the archiver
+//  could not be given (ArchiveUtil.isSafeMemberArg()) is passed over, so a
+//  description file under a plain name can still be found, and is logged.
 //
 function findEntryByPatterns(entries, patterns) {
-    const list = patternList(patterns);
-    let found;
+    //  each pattern is compiled once, not once per entry
+    const regexps = patternList(patterns).map(pat => new RegExp(pat, 'i'));
     const passedOver = [];
-    entries.forEach(e => {
-        if (found || !matchesPatterns(e, list)) {
-            return;
+    let found;
+
+    for (const re of regexps) {
+        let best;
+        let bestDepth;
+        for (const e of entries) {
+            if (!re.test(e.fileName)) {
+                continue;
+            }
+            if (!ArchiveUtil.isSafeMemberArg(e.fileName)) {
+                passedOver.push(e.fileName);
+                continue;
+            }
+            const depth = entryDepth(e);
+            if (!best || depth < bestDepth) {
+                best = e;
+                bestDepth = depth;
+            }
         }
-        if (ArchiveUtil.isSafeMemberArg(e.fileName)) {
-            found = e;
-        } else {
-            passedOver.push(e.fileName);
+        if (best) {
+            found = best;
+            break;
         }
-    });
+    }
 
     if (passedOver.length > 0) {
         logWarn(
