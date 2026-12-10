@@ -323,9 +323,24 @@ describe('release notes', function () {
     describe('the real WHATSNEW.md and UPGRADE.md', function () {
         const whatsnew = readRoot('WHATSNEW.md');
         const upgrade = readRoot('UPGRADE.md');
+        //  the beta releases, 0.6.3-beta and older, moved here
+        const archive = readRoot('WHATSNEW-ARCHIVE.md');
 
-        it('build the notes for 0.6.3-beta', function () {
-            const r = buildNotes({ version: '0.6.3-beta', whatsnew, upgrade });
+        it('build the notes for 0.7.0', function () {
+            const r = buildNotes({ version: '0.7.0', whatsnew, upgrade });
+            assert.equal(r.whatsNewTitle, '0.7.0 (2026-12-04)');
+            assert.deepEqual(r.warnings, []);
+            assert.match(r.notes, /^\* \*\*Archive extraction refuses member names/);
+        });
+
+        it('keep the beta releases in the archive, linked from WHATSNEW.md', function () {
+            assert.doesNotMatch(whatsnew, /^## 0\.6\.3-beta/m);
+            assert.match(archive, /^## 0\.6\.3-beta$/m);
+            assert.match(whatsnew, /\]\(WHATSNEW-ARCHIVE\.md\)/);
+        });
+
+        it('build the notes for 0.6.3-beta from the archive', function () {
+            const r = buildNotes({ version: '0.6.3-beta', whatsnew: archive, upgrade });
             assert.equal(r.whatsNewTitle, '0.6.3-beta');
             assert.equal(r.upgradeTitle, '0.6.2-beta to 0.6.3-beta');
             assert.deepEqual(r.warnings, []);
@@ -335,7 +350,7 @@ describe('release notes', function () {
         });
 
         it('flag 0.6.0-beta as upgrading a database (the message table rebuild)', function () {
-            const r = buildNotes({ version: '0.6.0-beta', whatsnew, upgrade });
+            const r = buildNotes({ version: '0.6.0-beta', whatsnew: archive, upgrade });
             assert.match(r.notes, /^> \*\*This release upgrades a database/);
         });
 
@@ -362,7 +377,12 @@ describe('release notes', function () {
     describe('docs links in the shipped files', function () {
         //  Release archives leave website/ out (.gitattributes export-ignore), so
         //  a repo-relative link into it leads nowhere. Link to the docs site.
-        for (const name of ['README.md', 'UPGRADE.md', 'WHATSNEW.md']) {
+        for (const name of [
+            'README.md',
+            'UPGRADE.md',
+            'WHATSNEW.md',
+            'WHATSNEW-ARCHIVE.md',
+        ]) {
             it(`${name} has no relative link into website/`, function () {
                 const links = readRoot(name).match(/\]\((?:\.{0,2}\/)?website\/[^)]*\)/g);
                 assert.equal(links, null, `link to the docs site instead: ${links}`);

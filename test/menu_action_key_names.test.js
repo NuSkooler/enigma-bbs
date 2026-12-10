@@ -53,20 +53,13 @@ describe('menu action key names', () => {
         ];
         assert.ok(files.length > 10, 'is reading something');
 
-        //  release-notes.md is generated from WHATSNEW.md by the website build
-        //  (and gitignored); WHATSNEW quotes the old binding to tell operators
-        //  what to change in their own menus
-        const Generated = [
-            paths.join(
-                ROOT,
-                'website',
-                'src',
-                'content',
-                'docs',
-                'admin',
-                'release-notes.md'
-            ),
-        ];
+        //  release-notes.md and release-notes-archive.md are generated from
+        //  WHATSNEW.md and WHATSNEW-ARCHIVE.md by the website build (and
+        //  gitignored); they quote the old binding to tell operators what to
+        //  change in their own menus
+        const Generated = ['release-notes.md', 'release-notes-archive.md'].map(name =>
+            paths.join(ROOT, 'website', 'src', 'content', 'docs', 'admin', name)
+        );
 
         const offenders = [];
         files

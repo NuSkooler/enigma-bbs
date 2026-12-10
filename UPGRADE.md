@@ -1040,7 +1040,7 @@ N/A
 
 * **nodemailer upgraded to v8.** If you have `email.transport` configured with AWS SES, you will need to update your transport config to use the SESv2 SDK — see the [nodemailer SES docs](https://nodemailer.com/transports/ses). All other transports (SMTP, etc.) require no changes.
 
-* **Pause prompt and TickerView enhancements** — new `pause: pageBreak` pagination mode, `pausePrompt`, `pausePosition`, `continuousKey`/`quitKey`, and TickerView (`%TK`) support in pause prompts. Existing `pause: true` configs continue to work unchanged. See [What's New](WHATSNEW.md) and [Pause Prompts](https://enigma-bbs.github.io/art/pause-prompts/) for details.
+* **Pause prompt and TickerView enhancements** — new `pause: pageBreak` pagination mode, `pausePrompt`, `pausePosition`, `continuousKey`/`quitKey`, and TickerView (`%TK`) support in pause prompts. Existing `pause: true` configs continue to work unchanged. See [What's New](WHATSNEW-ARCHIVE.md) and [Pause Prompts](https://enigma-bbs.github.io/art/pause-prompts/) for details.
 
 ## 0.0.13-beta to 0.0.14-beta
 * A new ActivityPub menu template has been created. Upgrades will **not** have this file present so you will need to copy the template to your `config/menus` directory and rename it appropriately (it must match the `include` statement in your main `menu.hjson` file). Example:
@@ -1074,7 +1074,7 @@ See also: [Menu Modules](https://enigma-bbs.github.io/modding/menu-modules/).
 ## 0.0.12-beta to 0.0.13-beta
 * To enable the new Waiting for Caller (WFC) support, please see [WFC](https://enigma-bbs.github.io/modules/wfc/).
 * :exclamation: The SSH server's `ssh2` module has gone through a major upgrade. Existing users will need to comment out two SSH KEX algorithms from their `config.hjson` if present else clients such as NetRunner will not be able to connect over SSH. Comment out `diffie-hellman-group-exchange-sha256` and `diffie-hellman-group-exchange-sha1`
-* Gopher configuration change. See [WHATSNEW](WHATSNEW.md)
+* Gopher configuration change. See [WHATSNEW](WHATSNEW-ARCHIVE.md)
 * All features and changes are backwards compatible. There are a few new configuration options in a new `term` section in the configuration. These are all optional, but include the following options in case you use them:
 
 ```hjson
@@ -1102,7 +1102,7 @@ See also: [Menu Modules](https://enigma-bbs.github.io/modding/menu-modules/).
 In addition to these, there are also new options for `term.cp437TermList` and `term.utf8TermList`. Under most circumstances these should not need to be changed. If you want to customize these lists, more information is available in `config_default.js`
 
 ## 0.0.11-beta to 0.0.12-beta
-* Be aware that `master` is now mainline! This means all `git pull`'s will yield the latest version. See [WHATSNEW](WHATSNEW.md) for more information.
+* Be aware that `master` is now mainline! This means all `git pull`'s will yield the latest version. See [WHATSNEW](WHATSNEW-ARCHIVE.md) for more information.
 * **BREAKING CHANGE** There is no longer a `prompt.hjson` file. Prompts are now simply part of the menu set in the `prompts` section. If you have an existing system you will need to add your `prompt.hjson` to your `menu.hjson`'s `includes` section at a minimum. Example:
 ```hjson
 // menu.hjson
