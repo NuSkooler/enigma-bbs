@@ -2273,6 +2273,88 @@
                         "^_": true
                     },
                     "additionalProperties": false
+                },
+                "qwk_net": {
+                    "type": "object",
+                    "properties": {
+                        "paths": {
+                            "type": "object",
+                            "properties": {
+                                "inbound": {
+                                    "type": "string",
+                                    "$comment": "Default: <installation directory>/mail/qwk_in/"
+                                },
+                                "outbound": {
+                                    "type": "string",
+                                    "$comment": "Default: <installation directory>/mail/qwk_out/"
+                                },
+                                "reject": {
+                                    "type": "string",
+                                    "$comment": "Default: <installation directory>/mail/qwk_reject/"
+                                }
+                            },
+                            "patternProperties": {
+                                "^_": true
+                            },
+                            "additionalProperties": false
+                        },
+                        "schedule": {
+                            "type": "object",
+                            "properties": {
+                                "import": {
+                                    "description": "When to toss hub packets: a schedule ('every 1 hours') and/or '@watch:PATH'.",
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "export": {
+                                    "description": "When to write reply packets: a schedule ('every 1 hours') and/or '@immediate'.",
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                }
+                            },
+                            "patternProperties": {
+                                "^_": true
+                            },
+                            "additionalProperties": false
+                        },
+                        "hubs": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                    "qwkId": {
+                                        "description": "This board's QWK-ID on the hub (loop check, ExportedFrom).",
+                                        "type": "string"
+                                    },
+                                    "domain": {
+                                        "description": "Domain for the Message-IDs of exported messages; default the QWK-ID.",
+                                        "type": "string"
+                                    },
+                                    "archiveFormat": {
+                                        "type": "string"
+                                    },
+                                    "qwke": {
+                                        "type": "boolean"
+                                    },
+                                    "headersDat": {
+                                        "type": "boolean"
+                                    }
+                                },
+                                "patternProperties": {
+                                    "^_": true
+                                },
+                                "additionalProperties": false
+                            }
+                        }
+                    },
+                    "patternProperties": {
+                        "^_": true
+                    },
+                    "additionalProperties": false
                 }
             },
             "patternProperties": {

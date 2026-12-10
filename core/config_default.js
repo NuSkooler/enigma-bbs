@@ -1687,6 +1687,28 @@ module.exports = () => {
                     //  }
                 },
             },
+
+            //
+            //  QWK network node (core/scanner_tossers/qwk_net.js): a hub's
+            //  packets (VERT.QWK) are read from |inbound|, reply packets
+            //  (VERT.REP) are left in |outbound|; something else moves them
+            //  to and from the hub. Not in use until |hubs| has one.
+            //
+            qwk_net: {
+                paths: {
+                    inbound: paths.join(__dirname, './../mail/qwk_in/'),
+                    outbound: paths.join(__dirname, './../mail/qwk_out/'),
+                    reject: paths.join(__dirname, './../mail/qwk_reject/'),
+                },
+                schedule: {
+                    //  e.g. 'every 1 hours', or '@watch:/path/to/qwk_in/VERT.QWK'
+                    import: null,
+                    //  e.g. 'every 1 hours', optionally 'or @immediate'
+                    export: null,
+                },
+                //  hub QWK-ID -> { qwkId, domain, archiveFormat, qwke, headersDat }
+                hubs: {},
+            },
         },
 
         fileBase: {

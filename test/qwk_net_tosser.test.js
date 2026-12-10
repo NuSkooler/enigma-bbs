@@ -1,0 +1,474 @@
+'use strict';
+
+const { strict: assert } = require('assert');
+const fs = require('fs');
+const os = require('os');
+const paths = require('path');
+const moment = require('moment');
+const Database = require('better-sqlite3');
+
+const ArchiveUtil = require('../core/archive_util.js');
+const configModule = require('../core/config.js');
+
+//
+//  The QWK network node tosser with a directory transport (#32): a hub's
+//  packet (VERT.QWK) in the inbound directory is tossed into the mapped
+//  areas; new local messages go out in VERT.REP in the outbound directory.
+//
+//  Packets here are directories: the archiver is stubbed to copy files, so
+//  no zip is needed and the tests look at exactly what would be packed.
+//
+
+const BlockSize = 128;
+const QWKLF = 0xe3;
+const pad = (value, length) => `${value}`.padEnd(length).substr(0, length);
+
+//  a message as a hub writes it into MESSAGES.DAT
+const qwkMessage = ({
+    num,
+    conf,
+    status = ' ',
+    to = 'All',
+    from = 'Mickey',
+    subject = 'Hello',
+    date = '12-09-2614:30',
+    kludges = [],
+    text = 'Hello from the hub.',
+}) => {
+    const body = [...kludges, ...text.split('\n')].join('\n') + '\n';
+    const encoded = Buffer.from(
+        body.replace(/\n/g, String.fromCharCode(QWKLF)),
+        'latin1'
+    );
+    const textBlocks = Math.ceil(encoded.length / BlockSize) || 1;
+    const header = Buffer.alloc(BlockSize, 0x20);
+    header.write(status, 0, 'ascii');
+    header.write(pad(num, 7), 1, 'ascii');
+    header.write(pad(date, 13), 8, 'ascii');
+    header.write(pad(to, 25), 21, 'ascii');
+    header.write(pad(from, 25), 46, 'ascii');
+    header.write(pad(subject, 25), 71, 'ascii');
+    header.write(pad('', 12), 96, 'ascii');
+    header.write(pad(0, 8), 108, 'ascii');
+    header.write(pad(textBlocks + 1, 6), 116, 'ascii');
+    header.writeUInt8(0xe1, 122);
+    header.writeUInt16LE(conf, 123);
+    const blocks = Buffer.alloc(textBlocks * BlockSize, 0x20);
+    encoded.copy(blocks);
+    return Buffer.concat([header, blocks]);
+};
+
+const controlDat = () =>
+    [
+        'Vertrauen',
+        'Los Angeles, CA',
+        '000-000-0000',
+        'Digital Man, Sysop',
+        '00000,VERT',
+        '12-10-2026,10:00:00',
+        'SEALINK',
+        '',
+        '0',
+        '0',
+        '1',
+        '2001',
+        'General',
+        '2002',
+        'Advertisements',
+        '',
+    ].join('\r\n');
+
+//  a hub packet directory: |dir|/|name| holding MESSAGES.DAT and CONTROL.DAT
+const writeHubPacket = (dir, name, messages) => {
+    const packet = paths.join(dir, name);
+    fs.mkdirSync(packet);
+    fs.writeFileSync(
+        paths.join(packet, 'MESSAGES.DAT'),
+        Buffer.concat([Buffer.alloc(BlockSize, 0x20), ...messages.map(qwkMessage)])
+    );
+    fs.writeFileSync(paths.join(packet, 'CONTROL.DAT'), controlDat());
+    return packet;
+};
+
+const makeConfig = root => ({
+    debug: { assertsEnabled: false },
+    general: { boardName: 'Sea Link' },
+    messageConferences: {
+        dove: {
+            name: 'DOVE-Net',
+            desc: 'DOVE-Net',
+            areas: {
+                dove_gen: { name: 'General', desc: 'General' },
+                dove_ads: { name: 'Ads', desc: 'Ads' },
+                local_only: { name: 'Local', desc: 'Local' },
+            },
+        },
+    },
+    messageNetworks: {
+        qwk: {
+            areas: {
+                dove_gen: { conference: 2001 },
+                dove_ads: { conference: 2002 },
+            },
+        },
+    },
+    scannerTossers: {
+        qwk_net: {
+            paths: {
+                inbound: paths.join(root, 'in'),
+                outbound: paths.join(root, 'out'),
+                reject: paths.join(root, 'reject'),
+            },
+            schedule: {},
+            hubs: { VERT: { qwkId: 'SEALINK', domain: 'sealink.example' } },
+        },
+    },
+});
+
+describe('QWK network node tosser (qwk_net)', () => {
+    const privateModules = [
+        '../core/message.js',
+        '../core/message_area.js',
+        '../core/stat_log.js',
+        '../core/qwk_mail_packet.js',
+        '../core/scanner_tossers/qwk_net.js',
+    ].map(m => require.resolve(m));
+
+    let savedModules;
+    let previousConfig;
+    let prevMessageDb;
+    let db;
+    let root;
+    let Message;
+    let QWKPacketReader;
+    let tosser;
+    let realGetInstance;
+
+    const inbound = () => paths.join(root, 'in');
+    const outbound = () => paths.join(root, 'out');
+
+    before(() => {
+        realGetInstance = ArchiveUtil.getInstance;
+        root = fs.mkdtempSync(paths.join(os.tmpdir(), 'enig-qwknet-'));
+        previousConfig = configModule._pushTestConfig(makeConfig(root));
+
+        const dbModule = require('../core/database.js');
+        prevMessageDb = dbModule.dbs.message;
+        db = new Database(':memory:');
+        dbModule.initMessageDatabase(db);
+        dbModule.dbs.message = db;
+
+        savedModules = {};
+        privateModules.forEach(m => {
+            savedModules[m] = require.cache[m];
+            delete require.cache[m];
+        });
+        const StatLog = require('../core/stat_log.js');
+        StatLog.init = cb => cb(null);
+        StatLog.getSystemStat = () => 'SysOp';
+        Message = require('../core/message.js');
+        ({ QWKPacketReader } = require('../core/qwk_mail_packet.js'));
+        const { getModule } = require('../core/scanner_tossers/qwk_net.js');
+        tosser = new getModule();
+
+        //  "archives" are directories
+        ArchiveUtil.getInstance = () => ({
+            detectType: (path, done) => done(null, 'application/zip'),
+            extractTo: (path, destDir, type, done) => {
+                if (!fs.existsSync(path) || !fs.statSync(path).isDirectory()) {
+                    return done(new Error('not an archive'));
+                }
+                fs.readdirSync(path).forEach(f =>
+                    fs.copyFileSync(paths.join(path, f), paths.join(destDir, f))
+                );
+                done(null);
+            },
+            compressTo: (format, packetPath, files, workDir, done) => {
+                fs.mkdirSync(packetPath);
+                files.forEach(f =>
+                    fs.copyFileSync(paths.join(workDir, f), paths.join(packetPath, f))
+                );
+                done(null);
+            },
+        });
+    });
+
+    after(done => {
+        if (realGetInstance) {
+            ArchiveUtil.getInstance = realGetInstance;
+        }
+        const shutdown = tosser ? cb => tosser.shutdown(cb) : cb => cb();
+        shutdown(() => {
+            configModule._popTestConfig(previousConfig);
+            require('../core/database.js').dbs.message = prevMessageDb;
+            db.close();
+            privateModules.forEach(m => {
+                if (savedModules[m]) {
+                    require.cache[m] = savedModules[m];
+                } else {
+                    delete require.cache[m];
+                }
+            });
+            fs.rmSync(root, { recursive: true, force: true });
+            done();
+        });
+    });
+
+    const rows = sql => db.prepare(sql).all();
+    const meta = (messageId, category, name) =>
+        db
+            .prepare(
+                'SELECT meta_value AS v FROM message_meta WHERE message_id = ? AND meta_category = ? AND meta_name = ?'
+            )
+            .get(messageId, category, name)?.v;
+
+    const persist = fields =>
+        new Promise((resolve, reject) => {
+            const message = new Message(
+                Object.assign(
+                    {
+                        toUserName: 'All',
+                        fromUserName: 'Guido',
+                        modTimestamp: moment.parseZone('2026-12-10T19:00:00+01:00'),
+                    },
+                    fields
+                )
+            );
+            message.persist((err, id) => (err ? reject(err) : resolve(id)));
+        });
+
+    const importNow = () =>
+        new Promise((resolve, reject) =>
+            tosser.importNow((err, r) => (err ? reject(err) : resolve(r)))
+        );
+    const exportNow = () =>
+        new Promise((resolve, reject) =>
+            tosser.exportNow((err, r) => (err ? reject(err) : resolve(r)))
+        );
+
+    const hubMessages = [
+        {
+            num: 101,
+            conf: 2001,
+            subject: 'Welcome',
+            kludges: ['@MSGID: <6757A1B2.101.dove-gen@vert.synchro.net>', '@TZ: c1e0'],
+            text: 'First post.',
+        },
+        {
+            num: 102,
+            conf: 2002,
+            subject: 'BBS ad',
+            kludges: ['@MSGID: <6757A1B2.102.dove-ads@vert.synchro.net>'],
+            text: 'Call my board.',
+        },
+        { num: 103, conf: 2099, subject: 'Unmapped', text: 'Nobody here.' },
+        {
+            num: 104,
+            conf: 2001,
+            status: '+',
+            to: 'Guido',
+            subject: 'Psst',
+            text: 'Private.',
+        },
+        {
+            num: 105,
+            conf: 2001,
+            subject: 'Went round',
+            kludges: ['@VIA: VERT/SEALINK', '@MSGID: <x.105@elsewhere>'],
+            text: 'Back again.',
+        },
+    ];
+
+    it('does nothing and fails nothing when no hub is configured', done => {
+        const conf = configModule.get();
+        const hubs = conf.scannerTossers.qwk_net.hubs;
+        conf.scannerTossers.qwk_net.hubs = {};
+        const idle = new (require('../core/scanner_tossers/qwk_net.js').getModule)();
+        idle.startup(err => {
+            const configured = idle.isConfigured();
+            conf.scannerTossers.qwk_net.hubs = hubs;
+            assert.equal(err, null);
+            assert.equal(configured, false);
+            idle.shutdown(done);
+        });
+    });
+
+    it('starts up, making its directories', done => {
+        tosser.startup(err => {
+            assert.equal(err, null);
+            ['in', 'out', 'reject'].forEach(d =>
+                assert.ok(fs.existsSync(paths.join(root, d)))
+            );
+            done();
+        });
+    });
+
+    it('tosses a hub packet into the mapped areas, and removes it', async () => {
+        writeHubPacket(inbound(), 'VERT.QWK', hubMessages);
+        const { results } = await importNow();
+        assert.equal(results.length, 1);
+        assert.deepEqual(
+            {
+                imported: results[0].imported,
+                unmapped: results[0].unmapped,
+                private: results[0].private,
+                loop: results[0].loop,
+                duplicate: results[0].duplicate,
+                failed: results[0].failed,
+            },
+            { imported: 2, unmapped: 1, private: 1, loop: 1, duplicate: 0, failed: 0 }
+        );
+        assert.ok(!fs.existsSync(paths.join(inbound(), 'VERT.QWK')));
+
+        const stored = rows(
+            'SELECT message_id, area_tag, subject FROM message ORDER BY message_id'
+        );
+        assert.deepEqual(
+            stored.map(r => [r.area_tag, r.subject]),
+            [
+                ['dove_gen', 'Welcome'],
+                ['dove_ads', 'BBS ad'],
+            ]
+        );
+        const welcome = stored[0].message_id;
+        assert.equal(meta(welcome, 'System', 'state_flags0'), '1'); //  Imported
+        assert.equal(meta(welcome, 'System', 'external_flavor'), 'qwk');
+        assert.equal(
+            meta(welcome, 'QwkKludge', '@MSGID'),
+            '<6757A1B2.101.dove-gen@vert.synchro.net>'
+        );
+        assert.equal(meta(welcome, 'QwkProperty', 'qwk_msg_num'), '101');
+    });
+
+    it('skips what it has already, by Message-ID, whatever packet it comes in', async () => {
+        writeHubPacket(inbound(), 'VERT.QWK', hubMessages.slice(0, 2));
+        const { results } = await importNow();
+        assert.equal(results[0].imported, 0);
+        assert.equal(results[0].duplicate, 2);
+        assert.equal(rows('SELECT 1 FROM message').length, 2);
+    });
+
+    it('moves a packet it cannot read to the reject directory', async () => {
+        fs.writeFileSync(paths.join(inbound(), 'VERT.QW1'), 'not a packet');
+        const { results } = await importNow();
+        assert.equal(results.length, 1);
+        assert.ok(results[0].error);
+        assert.ok(!fs.existsSync(paths.join(inbound(), 'VERT.QW1')));
+        assert.equal(
+            fs
+                .readdirSync(paths.join(root, 'reject'))
+                .filter(f => f.startsWith('VERT.QW1.')).length,
+            1
+        );
+    });
+
+    it('leaves alone files that are not this hub packets', async () => {
+        fs.writeFileSync(paths.join(inbound(), 'OTHER.QWK'), 'x');
+        const { results } = await importNow();
+        assert.equal(results.length, 0);
+        assert.ok(fs.existsSync(paths.join(inbound(), 'OTHER.QWK')));
+        fs.unlinkSync(paths.join(inbound(), 'OTHER.QWK'));
+    });
+
+    it('starts exporting from now: history already in an area is not sent', async () => {
+        const { results } = await exportNow();
+        assert.equal(results[0].exported, 0);
+        assert.equal(fs.readdirSync(outbound()).length, 0);
+        const marks = rows(
+            "SELECT area_tag, message_id FROM message_area_last_scan WHERE scan_toss = 'qwk_net:VERT' ORDER BY area_tag"
+        );
+        assert.deepEqual(
+            marks.map(m => m.area_tag),
+            ['dove_ads', 'dove_gen']
+        );
+    });
+
+    it('sends new local posts in VERT.REP, replies naming what they answer', async () => {
+        const welcome = rows(
+            "SELECT message_id FROM message WHERE subject = 'Welcome'"
+        )[0].message_id;
+        await persist({ areaTag: 'dove_gen', subject: 'New topic', message: 'Hi all.' });
+        await persist({
+            areaTag: 'dove_gen',
+            subject: 'Re: Welcome',
+            message: 'Thanks!',
+            replyToMsgId: welcome,
+        });
+        await persist({ areaTag: 'local_only', subject: 'Not networked', message: 'x' });
+
+        const { results } = await exportNow();
+        assert.equal(results[0].exported, 2);
+        const rep = paths.join(outbound(), 'VERT.REP');
+        assert.ok(fs.existsSync(rep));
+        assert.deepEqual(fs.readdirSync(rep).sort(), ['VERT.MSG', 'headers.dat']);
+        //  the temporary directory is gone
+        assert.deepEqual(fs.readdirSync(outbound()), ['VERT.REP']);
+
+        const messages = await new Promise((resolve, reject) => {
+            const reader = new QWKPacketReader(rep, { mode: QWKPacketReader.Modes.REP });
+            const got = [];
+            reader.on('message', m => got.push(m));
+            reader.on('error', reject);
+            reader.on('done', () => resolve(got));
+            reader.read();
+        });
+        assert.deepEqual(
+            messages.map(m => m.subject),
+            ['New topic', 'Re: Welcome']
+        );
+        messages.forEach(m =>
+            assert.equal(Number(m.meta.QwkProperty.qwk_conf_num), 2001)
+        );
+        assert.match(messages[0].meta.QwkKludge['@MSGID'], /@sealink\.example>$/);
+        assert.equal(
+            messages[1].meta.QwkKludge['@REPLY'],
+            '<6757A1B2.101.dove-gen@vert.synchro.net>'
+        );
+
+        //  the header's reply-to number is the hub's number for that message
+        const msg = fs.readFileSync(paths.join(rep, 'VERT.MSG'));
+        const replyHeader = (() => {
+            let off = BlockSize;
+            const headers = [];
+            while (off < msg.length) {
+                headers.push(msg.subarray(off, off + BlockSize));
+                off += Number(msg.toString('ascii', off + 116, off + 122)) * BlockSize;
+            }
+            return headers[1];
+        })();
+        assert.equal(replyHeader.toString('ascii', 108, 116).trim(), '101');
+    });
+
+    it('waits while the last VERT.REP has not gone, then sends nothing twice', async () => {
+        await persist({ areaTag: 'dove_ads', subject: 'Selling', message: 'A modem.' });
+        let { results } = await exportNow();
+        assert.equal(results[0].waiting, true);
+        assert.equal(results[0].exported, 0);
+
+        //  the transport takes it
+        fs.rmSync(paths.join(outbound(), 'VERT.REP'), { recursive: true });
+        ({ results } = await exportNow());
+        assert.equal(results[0].exported, 1);
+
+        fs.rmSync(paths.join(outbound(), 'VERT.REP'), { recursive: true });
+        ({ results } = await exportNow());
+        assert.equal(results[0].exported, 0);
+        assert.equal(fs.readdirSync(outbound()).length, 0);
+    });
+
+    it('never sends back what it imported', async () => {
+        writeHubPacket(inbound(), 'VERT.QWK', [
+            {
+                num: 201,
+                conf: 2001,
+                subject: 'Fresh from the hub',
+                kludges: ['@MSGID: <6757A1B2.201.dove-gen@vert.synchro.net>'],
+                text: 'Hello again.',
+            },
+        ]);
+        const { results: imported } = await importNow();
+        assert.equal(imported[0].imported, 1);
+        const { results } = await exportNow();
+        assert.equal(results[0].exported, 0);
+    });
+});

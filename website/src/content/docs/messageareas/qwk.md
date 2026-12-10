@@ -37,6 +37,52 @@ Example:
 }
 ```
 
+### QWK Networking (node)
+ENiGMA½ can be a node of a QWK network such as DOVE-Net: it tosses the packets its hub sends (`VERT.QWK`) into local areas, and writes the new local posts of those areas into reply packets (`VERT.REP`) for the hub. This is the `qwk_net` scanner/tosser.
+
+It works through two directories. Moving packets between them and the hub (usually by FTP) is left to something else for now, such as a script run on a schedule:
+
+* `scannerTossers.qwk_net.paths.inbound`: a hub packet placed here (`VERT.QWK`, or `VERT.QW1` ... when several wait) is tossed on the import schedule, then removed. One that cannot be read is moved to `paths.reject`.
+* `scannerTossers.qwk_net.paths.outbound`: new local posts are written here as `VERT.REP` on the export schedule. While the last `VERT.REP` is still there, nothing is added to it; the next one is written once the transport has taken it.
+
+Defaults are `mail/qwk_in/`, `mail/qwk_out/` and `mail/qwk_reject/`.
+
+```hjson
+{
+    scannerTossers: {
+        qwk_net: {
+            schedule: {
+                import: "every 1 hours"     // or "@watch:/path/to/mail/qwk_in/VERT.QWK"
+                export: "every 1 hours"     // optionally "... or @immediate"
+            }
+            hubs: {
+                VERT: {                     // the hub's QWK-ID: names its packets
+                    qwkId: MYBBS            // this board's QWK-ID on that hub
+                    domain: mybbs.example.com   // optional: for Message-IDs; default the QWK-ID
+                }
+            }
+        }
+    }
+    messageNetworks: {
+        qwk: {
+            areas: {
+                dove_gen: { conference: 2001 }     // the hub's conference numbers
+                dove_ads: { conference: 2002 }     // (add hub: VERT with more than one hub)
+            }
+        }
+    }
+}
+```
+
+Only areas with a `conference` are exchanged, and only with their hub. When importing:
+
+* A message whose Message-ID (`@MSGID`, or `Message-ID` in `HEADERS.DAT`) is already in the message base, from any area or packet, is skipped. One with none is still caught by the message UUID.
+* A message with this board's QWK-ID in its `@VIA` path has gone round the network and is skipped.
+* Private mail (conference 0) and conferences mapped to no area are skipped and logged.
+* What is imported is flagged as such, and is never sent back.
+
+When exporting, only messages written on this board go out: nothing imported, from this network or any other. An area that has never been exported starts from its current last message, so its history is not sent. A reply carries the Message-ID of the message it answers (`@REPLY`, `In-Reply-To`) and that message's number in the hub's packet. A message written here carries no `@VIA`: it goes to the hub directly.
+
 ### Areas and Scan Pointers
 A QWK packet carries the same areas as a Blue Wave packet, from one list per caller, and each area starts from the caller's ordinary new scan pointer. A message read online, or downloaded in a packet of either format, is not packed again, and the pointers move only once the packet has actually been downloaded. Setting a new scan date moves where the next packet starts too. A caller's earlier per-format area lists are moved over once, the first time they export after upgrading. If the packet cannot take a message, that area stops there and the rest of its new mail comes in the next packet. See [Areas and Scan Pointers](./bluewave.md#areas-and-scan-pointers).
 

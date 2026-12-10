@@ -521,6 +521,38 @@ module.exports = {
         description: 'Paths to further bulletins, packed as BLT-0.1, BLT-0.2, ... Relative paths are taken from paths.config.',
     },
 
+    //  ── QWK network node ─────────────────────────────────────────────────
+    'scannerTossers.qwk_net.schedule.import': {
+        type: 'string',
+        nullable: true,
+        description: "When to toss hub packets: a schedule ('every 1 hours') and/or '@watch:PATH'.",
+    },
+    'scannerTossers.qwk_net.schedule.export': {
+        type: 'string',
+        nullable: true,
+        description: "When to write reply packets: a schedule ('every 1 hours') and/or '@immediate'.",
+    },
+    'scannerTossers.qwk_net.hubs': {
+        openMap: true,
+        value: {
+            type: 'object',
+            closedKeys: true,
+            children: {
+                qwkId: {
+                    type: 'string',
+                    description: "This board's QWK-ID on the hub (loop check, ExportedFrom).",
+                },
+                domain: {
+                    type: 'string',
+                    description: 'Domain for the Message-IDs of exported messages; default the QWK-ID.',
+                },
+                archiveFormat: { type: 'string' },
+                qwke: { type: 'boolean' },
+                headersDat: { type: 'boolean' },
+            },
+        },
+    },
+
     //  ── FTN BSO scanner/tosser ───────────────────────────────────────────
     'scannerTossers.ftn_bso.nodes': { openMap: true },
     //
