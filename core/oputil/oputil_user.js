@@ -568,6 +568,7 @@ function twoFactorAuthOTP(user) {
             UserProps.AuthFactor2OTP,
             UserProps.AuthFactor2OTPSecret,
             UserProps.AuthFactor2OTPBackupCodes,
+            UserProps.AuthFactor2OTPLastStep,
         ];
         return user.removeProperties(props, err => {
             if (err) {

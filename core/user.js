@@ -1328,6 +1328,25 @@ module.exports = class User {
     //  a throw from the caller's callback is not caught and reported back
     //  through that same callback as a database error.
     //
+    //
+    //  cb-less: records |step| as the last TOTP time step accepted for
+    //  |userId| if it is later than the one stored. true if it was, false if
+    //  a code for that step (or a later one) was accepted already. One
+    //  statement, so two logins with the same code at once cannot both have
+    //  it (RFC 6238 section 5.2). Throws if the database does.
+    //
+    static claimTotpTimeStep(userId, step) {
+        const info = userDb
+            .prepare(
+                `INSERT INTO user_property (user_id, prop_name, prop_value)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id, prop_name) DO UPDATE SET prop_value = excluded.prop_value
+                WHERE CAST(user_property.prop_value AS INTEGER) < CAST(excluded.prop_value AS INTEGER);`
+            )
+            .run(userId, UserProps.AuthFactor2OTPLastStep, String(step));
+        return 1 === info.changes;
+    }
+
     static persistPropertyByUserId(userId, propName, propValue, cb) {
         let error = null;
         try {

@@ -134,6 +134,8 @@ Serving 2FA/OTP registration links over insecure (HTTP) can expose secrets inten
 #### Failed Codes and Account Lock
 A wrong one-time password or backup code counts toward `users.failedLogin` just as a wrong password does: after `disconnect` failures the caller is disconnected, and after `lockAccount` failed logins in a row (passwords and codes together) the account is locked. While it is locked, the code prompt answers "locked" whatever is entered, without checking it. For an account with 2FA/OTP, the failed login count, and a lock that has run out (`autoUnlockMinutes`), are cleared only once the code checks out, not by the password alone. An email password reset leaves the count and any lock of such an account as they are, since it proves nothing about the second factor; the lock runs out as usual, or the sysop can clear it with `./oputil.js user activate USERNAME`.
 
+Each code is good once. A time-based code (TOTP, Google Authenticator) is valid for its 30 second time step, but once one has been accepted for an account, a code for that step or an earlier one is refused, as [RFC 6238 section 5.2](https://tools.ietf.org/html/rfc6238#section-5.2) asks; such a code counts as a wrong one. Backup codes are used up when used.
+
 #### Recovery
 In the situation that a user loses their 2FA/OTP device (such as a lost phone with Google Auth), there are some options:
 * Utilize one of their backup codes.

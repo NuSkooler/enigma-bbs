@@ -532,6 +532,68 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
             assert.equal(ctx.tokens.size, 1);
         });
 
+        //
+        //  RFC 6238 section 5.2: a time-based code is good once, not for
+        //  the rest of its time step (#1346)
+        //
+        it('takes a right code once: a second login with it is refused and counted', async () => {
+            const code = otp.generate(secret);
+            const stepBefore = Math.floor(Date.now() / 30000);
+
+            const first = makeRoutes();
+            let { challenge } = json(await loginStep1(first));
+            const ok = await first.request('login/otp', { challenge, otp: code });
+            assert.equal(ok.status, 200);
+            const stored = Number(prop('auth_factor2_otp_last_step'));
+            assert.ok(stored >= stepBefore && stored <= Math.floor(Date.now() / 30000));
+
+            //  another login, with the password again and the same code
+            const second = makeRoutes();
+            ({ challenge } = json(await loginStep1(second)));
+            const replay = await second.request('login/otp', { challenge, otp: code });
+            assert.equal(replay.status, 401);
+            assert.equal(json(replay).otpRequired, true, 'a wrong code, with tries left');
+            assert.equal(json(replay).detail, 'Invalid one-time password');
+            assert.equal(json(replay).accessToken, undefined);
+            assert.equal(prop('failed_login_attempts'), '1');
+        });
+
+        it('takes the code of a later time step after an earlier one', async () => {
+            const realNow = Date.now;
+            try {
+                const ctx = makeRoutes();
+                let { challenge } = json(await loginStep1(ctx));
+                let resp = await ctx.request('login/otp', {
+                    challenge,
+                    otp: otp.generate(secret),
+                });
+                assert.equal(resp.status, 200);
+                const firstStep = Number(prop('auth_factor2_otp_last_step'));
+
+                Date.now = () => realNow() + 30000;
+                ({ challenge } = json(await loginStep1(ctx)));
+                resp = await ctx.request('login/otp', {
+                    challenge,
+                    otp: otp.generate(secret),
+                });
+                assert.equal(resp.status, 200);
+                assert.equal(Number(prop('auth_factor2_otp_last_step')), firstStep + 1);
+            } finally {
+                Date.now = realNow;
+            }
+        });
+
+        it('User.claimTotpTimeStep(): only a later step than the last one is taken', () => {
+            assert.equal(User.claimTotpTimeStep(otpUserId, 100), true);
+            assert.equal(User.claimTotpTimeStep(otpUserId, 100), false);
+            assert.equal(User.claimTotpTimeStep(otpUserId, 99), false);
+            assert.equal(User.claimTotpTimeStep(otpUserId, 101), true);
+            assert.equal(prop('auth_factor2_otp_last_step'), '101');
+            //  compared as numbers: as text, "999" would come after "1000"
+            assert.equal(User.claimTotpTimeStep(otpUserId, 1000), true);
+            assert.equal(User.claimTotpTimeStep(otpUserId, 999), false);
+        });
+
         it('takes a backup code once, and uses it up', async () => {
             const ctx = makeRoutes();
             let { challenge } = json(await loginStep1(ctx));
