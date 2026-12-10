@@ -78,7 +78,8 @@ Only areas with a `conference` are exchanged, and only with their hub. When impo
 
 * A message whose Message-ID (`@MSGID`, or `Message-ID` in `HEADERS.DAT`) is already in the message base, from any area or packet, is skipped. One with none is still caught by the message UUID.
 * A message with this board's QWK-ID in its `@VIA` path has gone round the network and is skipped.
-* Private mail (conference 0) and conferences mapped to no area are skipped and logged.
+* Private mail (conference 0, or a private status) goes to the local user it is addressed to, or else to the sysop: a hub writes to the node's QWK-ID, for instance about a reply packet it could not take. The name it was addressed to is kept, and the sender is shown as `name@HUB`.
+* Conferences mapped to no area are skipped and logged.
 * What is imported is flagged as such, and is never sent back.
 * A reply is linked to the message it answers, in its area: by Message-ID (`@REPLY`, or `In-Reply-To` in `HEADERS.DAT`), else by the hub's number for that message in the header. One that comes before what it answers is linked once that arrives.
 

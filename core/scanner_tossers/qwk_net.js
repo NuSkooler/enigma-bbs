@@ -48,6 +48,7 @@ const { MessageScanTossModule } = require('../msg_scan_toss_module.js');
 const Config = require('../config.js').get;
 const logger = require('../logger.js');
 const Message = require('../message.js');
+const User = require('../user.js');
 const msgDb = require('../database.js').dbs.message;
 const { isDuplicateKeyError } = require('../database.js');
 const { QWKPacketReader, QWKPacketWriter } = require('../qwk_mail_packet.js');
@@ -375,11 +376,22 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                         10
                     );
 
-                    //  private mail (conference 0) is not handled yet
+                    //  private mail: to the user it names, or the sysop
                     const status = _.get(message, 'meta.QwkProperty.qwk_msg_status');
                     if (!conf || PrivateStatuses.has(status)) {
-                        summary.private += 1;
-                        return next();
+                        return this._deliverPrivate(message, hubId, (err, outcome) => {
+                            if (err) {
+                                summary.failed += 1;
+                                this.log.warn(
+                                    { error: err.message },
+                                    'QWK private message not delivered'
+                                );
+                            } else {
+                                summary['imported' === outcome ? 'private' : outcome] +=
+                                    1;
+                            }
+                            return next();
+                        });
                     }
 
                     const areaTag = areaForConference.get(conf);
@@ -436,6 +448,44 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
             );
         });
         reader.read();
+    }
+
+    //
+    //  Private mail from the hub (conference 0, or a private status): to a
+    //  local user of the name it is addressed to, else to the sysop -- a hub
+    //  writes to the node's QWK-ID ("SEALINK"), for instance to say what it
+    //  made of a reply packet. The name it was addressed to is kept in
+    //  QwkProperty.qwk_to_name, and the sender as <name>@<hub>.
+    //
+    _deliverPrivate(message, hubId, cb) {
+        const addressedTo = message.toUserName;
+        const deliver = (userId, userName) => {
+            message.areaTag = Message.WellKnownAreaTags.Private;
+            message.meta.System = message.meta.System || {};
+            message.meta.System[Message.SystemMetaNames.LocalToUserID] = String(userId);
+            message.meta.System[Message.SystemMetaNames.RemoteFromUser] =
+                `${message.fromUserName}@${hubId.toUpperCase()}`;
+            message.meta.QwkProperty = message.meta.QwkProperty || {};
+            message.meta.QwkProperty.qwk_to_name = addressedTo;
+            message.toUserName = userName;
+            return this._persistImported(message, cb);
+        };
+
+        User.getUserIdAndNameByLookup(addressedTo, (err, userId, userName) => {
+            if (!err && userId) {
+                return deliver(userId, userName);
+            }
+            User.getUserName(User.RootUserID, (err2, sysOpName) => {
+                if (err2) {
+                    return cb(err2);
+                }
+                this.log.info(
+                    { to: addressedTo, from: message.fromUserName, hubId },
+                    'QWK private message for no local user; delivered to the sysop'
+                );
+                return deliver(User.RootUserID, sysOpName);
+            });
+        });
     }
 
     //

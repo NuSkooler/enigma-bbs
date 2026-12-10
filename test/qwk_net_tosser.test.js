@@ -147,6 +147,8 @@ describe('QWK network node tosser (qwk_net)', () => {
     let QWKPacketReader;
     let tosser;
     let realGetInstance;
+    let User;
+    let savedUser;
 
     const inbound = () => paths.join(root, 'in');
     const outbound = () => paths.join(root, 'out');
@@ -172,6 +174,19 @@ describe('QWK network node tosser (qwk_net)', () => {
         StatLog.getSystemStat = () => 'SysOp';
         Message = require('../core/message.js');
         ({ QWKPacketReader } = require('../core/qwk_mail_packet.js'));
+        //  the user base is not what is under test: Guido (7) is local, and
+        //  user 1 is the sysop
+        User = require('../core/user.js');
+        savedUser = {
+            getUserIdAndNameByLookup: User.getUserIdAndNameByLookup,
+            getUserName: User.getUserName,
+        };
+        User.getUserIdAndNameByLookup = (name, cb) =>
+            'guido' === String(name).toLowerCase()
+                ? cb(null, 7, 'Guido')
+                : cb(new Error('no such user'));
+        User.getUserName = (id, cb) =>
+            1 === id ? cb(null, 'Sysop') : cb(new Error('no such user'));
         const { getModule } = require('../core/scanner_tossers/qwk_net.js');
         tosser = new getModule();
 
@@ -198,6 +213,9 @@ describe('QWK network node tosser (qwk_net)', () => {
     });
 
     after(done => {
+        if (savedUser) {
+            Object.assign(User, savedUser);
+        }
         if (realGetInstance) {
             ArchiveUtil.getInstance = realGetInstance;
         }
@@ -325,7 +343,7 @@ describe('QWK network node tosser (qwk_net)', () => {
         assert.ok(!fs.existsSync(paths.join(inbound(), 'VERT.QWK')));
 
         const stored = rows(
-            'SELECT message_id, area_tag, subject FROM message ORDER BY message_id'
+            "SELECT message_id, area_tag, subject FROM message WHERE area_tag <> 'private_mail' ORDER BY message_id"
         );
         assert.deepEqual(
             stored.map(r => [r.area_tag, r.subject]),
@@ -344,12 +362,48 @@ describe('QWK network node tosser (qwk_net)', () => {
         assert.equal(meta(welcome, 'QwkProperty', 'qwk_msg_num'), '101');
     });
 
+    it('delivers private mail to the local user it names', () => {
+        const row = rows(
+            "SELECT message_id, to_user_name FROM message WHERE area_tag = 'private_mail' AND subject = 'Psst'"
+        )[0];
+        assert.equal(row.to_user_name, 'Guido');
+        assert.equal(meta(row.message_id, 'System', 'local_to_user_id'), '7');
+        assert.equal(meta(row.message_id, 'System', 'remote_from_user'), 'Mickey@VERT');
+    });
+
+    it('delivers private mail for no local user (the node QWK-ID) to the sysop', async () => {
+        writeHubPacket(inbound(), 'VERT.QWK', [
+            {
+                num: 0,
+                conf: 0,
+                status: '+',
+                to: 'SEALINK',
+                from: 'SBBS',
+                subject: 'REP packet',
+                text: 'Your reply packet was imported.',
+            },
+        ]);
+        const { results } = await importNow();
+        assert.equal(results[0].private, 1);
+        const row = rows(
+            "SELECT message_id, area_tag, to_user_name FROM message WHERE subject = 'REP packet'"
+        )[0];
+        assert.equal(row.area_tag, 'private_mail');
+        assert.equal(row.to_user_name, 'Sysop');
+        assert.equal(meta(row.message_id, 'System', 'local_to_user_id'), '1');
+        assert.equal(meta(row.message_id, 'QwkProperty', 'qwk_to_name'), 'SEALINK');
+        assert.equal(meta(row.message_id, 'System', 'remote_from_user'), 'SBBS@VERT');
+    });
+
     it('skips what it has already, by Message-ID, whatever packet it comes in', async () => {
         writeHubPacket(inbound(), 'VERT.QWK', hubMessages.slice(0, 2));
         const { results } = await importNow();
         assert.equal(results[0].imported, 0);
         assert.equal(results[0].duplicate, 2);
-        assert.equal(rows('SELECT 1 FROM message').length, 2);
+        assert.equal(
+            rows("SELECT 1 FROM message WHERE area_tag <> 'private_mail'").length,
+            2
+        );
     });
 
     it('moves a packet it cannot read to the reject directory', async () => {
