@@ -8,6 +8,7 @@ const moment = require('moment');
 const Database = require('better-sqlite3');
 
 const ArchiveUtil = require('../core/archive_util.js');
+const { startFakeFtpServer } = require('./helpers/fake_ftp_server.js');
 const configModule = require('../core/config.js');
 
 //
@@ -623,5 +624,155 @@ describe('QWK network node tosser (qwk_net)', () => {
         assert.equal(imported[0].imported, 1);
         const { results } = await exportNow();
         assert.equal(results[0].exported, 0);
+    });
+
+    //
+    //  The module's own transport: export, send VERT.REP, fetch VERT.QWK,
+    //  toss. Packets travel as files here, so the stub archiver packs the
+    //  files of a packet into one (JSON, name -> base64) for this part.
+    //
+    describe('FTP poll', () => {
+        let server;
+        let dirArchiver;
+
+        const pack = files =>
+            Buffer.from(
+                JSON.stringify(
+                    Object.fromEntries(
+                        Object.entries(files).map(([k, v]) => [k, v.toString('base64')])
+                    )
+                )
+            );
+        const unpack = buf =>
+            Object.fromEntries(
+                Object.entries(JSON.parse(buf.toString())).map(([k, v]) => [
+                    k,
+                    Buffer.from(v, 'base64'),
+                ])
+            );
+        const hubPacket = messages => {
+            const tmp = fs.mkdtempSync(paths.join(os.tmpdir(), 'enig-qwknet-pkt-'));
+            const dir = writeHubPacket(tmp, 'VERT.QWK', messages);
+            const files = Object.fromEntries(
+                fs.readdirSync(dir).map(f => [f, fs.readFileSync(paths.join(dir, f))])
+            );
+            fs.rmSync(tmp, { recursive: true, force: true });
+            return pack(files);
+        };
+        const hub = () => configModule.get().scannerTossers.qwk_net.hubs.VERT;
+        const pollNow = () =>
+            new Promise((resolve, reject) =>
+                tosser.pollNow((err, r) => (err ? reject(err) : resolve(r)))
+            );
+
+        before(async () => {
+            server = await startFakeFtpServer({
+                username: 'SEALINK',
+                password: 'secret',
+            });
+            hub().ftp = { host: '127.0.0.1', port: server.port, password: 'secret' };
+            dirArchiver = ArchiveUtil.getInstance;
+            ArchiveUtil.getInstance = () => ({
+                detectType: (path, done) => done(null, 'application/zip'),
+                extractTo: (path, destDir, type, done) => {
+                    try {
+                        Object.entries(unpack(fs.readFileSync(path))).forEach(([f, b]) =>
+                            fs.writeFileSync(paths.join(destDir, f), b)
+                        );
+                    } catch (e) {
+                        return done(e);
+                    }
+                    done(null);
+                },
+                compressTo: (format, packetPath, files, workDir, done) => {
+                    fs.writeFileSync(
+                        packetPath,
+                        pack(
+                            Object.fromEntries(
+                                files.map(f => [
+                                    f,
+                                    fs.readFileSync(paths.join(workDir, f)),
+                                ])
+                            )
+                        )
+                    );
+                    done(null);
+                },
+            });
+        });
+
+        after(async () => {
+            ArchiveUtil.getInstance = dirArchiver;
+            delete hub().ftp;
+            await server.close();
+        });
+
+        it('sends VERT.REP, fetches VERT.QWK and tosses it', async () => {
+            await persist({
+                areaTag: 'dove_ads',
+                subject: 'Over FTP',
+                message: 'Sent by poll.',
+            });
+            server.files['VERT.QWK'] = hubPacket([
+                {
+                    num: 401,
+                    conf: 2001,
+                    subject: 'From the hub by FTP',
+                    kludges: ['@MSGID: <6757A1B2.401.dove-gen@vert.synchro.net>'],
+                    text: 'Fetched.',
+                },
+            ]);
+
+            const { results } = await pollNow();
+            assert.equal(results.length, 1);
+            assert.equal(results[0].error, undefined);
+            assert.ok(results[0].sent > 0);
+            assert.ok(results[0].received > 0);
+
+            //  the hub has our reply packet, and we have none left
+            const rep = unpack(server.files['VERT.REP']);
+            assert.ok(rep['VERT.MSG']);
+            assert.equal(rep['VERT.MSG'].subarray(0, 4).toString(), 'VERT');
+            assert.deepEqual(fs.readdirSync(outbound()), []);
+
+            //  and its packet is tossed: nothing left in inbound, not even a part
+            assert.deepEqual(fs.readdirSync(inbound()), []);
+            assert.equal(
+                rows("SELECT 1 FROM message WHERE subject = 'From the hub by FTP'")
+                    .length,
+                1
+            );
+            assert.deepEqual(server.commands.slice(0, 3), [
+                'USER SEALINK',
+                'PASS ****',
+                'TYPE I',
+            ]);
+            assert.ok(server.commands.includes('STOR VERT.REP'));
+            assert.ok(server.commands.includes('RETR VERT.QWK'));
+        });
+
+        it('takes a 550 to RETR as nothing new at the hub', async () => {
+            delete server.files['VERT.QWK'];
+            const { results } = await pollNow();
+            assert.equal(results[0].error, undefined);
+            assert.equal(results[0].received, 0);
+            assert.deepEqual(fs.readdirSync(inbound()), []);
+        });
+
+        it('keeps VERT.REP for the next poll when the hub cannot be reached', async () => {
+            await persist({ areaTag: 'dove_ads', subject: 'Not yet', message: 'Waits.' });
+            hub().ftp.password = 'wrong';
+            const { results } = await pollNow();
+            hub().ftp.password = 'secret';
+            assert.match(results[0].error, /530|Login/);
+            assert.deepEqual(fs.readdirSync(outbound()), ['VERT.REP']);
+
+            //  the next poll sends it
+            delete server.files['VERT.REP'];
+            const again = await pollNow();
+            assert.equal(again.results[0].error, undefined);
+            assert.ok(server.files['VERT.REP']);
+            assert.deepEqual(fs.readdirSync(outbound()), []);
+        });
     });
 });

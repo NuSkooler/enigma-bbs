@@ -24,12 +24,20 @@
 //              schedule: {
 //                  import: 'every 1 hours',        //  or '@watch:/path/VERT.QWK'
 //                  export: 'every 1 hours',        //  '... or @immediate' too
+//                  poll: 'every 3 hours',          //  with an ftp hub: see below
 //              },
 //              hubs: {
 //                  VERT: {                         //  the hub's QWK-ID
 //                      qwkId: 'MYBBS',             //  this board's QWK-ID there
+//                      ftp: {                      //  optional: the module's own transport
+//                          host: 'dove.synchro.net',
+//                          password: '@file:/path/to/secret',
+//                      },                          //  username: the QWK-ID; port: 21
 //                  },
 //              },
+//
+//  With |ftp| set, a poll exports, sends VERT.REP if there is one, fetches
+//  VERT.QWK if the hub has one, and tosses it: what Mystic's QWKPOLL did.
 //          },
 //      },
 //      messageNetworks: {
@@ -52,6 +60,7 @@ const User = require('../user.js');
 const msgDb = require('../database.js').dbs.message;
 const { isDuplicateKeyError } = require('../database.js');
 const { QWKPacketReader, QWKPacketWriter } = require('../qwk_mail_packet.js');
+const { FTPClient } = require('../ftp_client.js');
 
 //  deps
 const _ = require('lodash');
@@ -160,6 +169,7 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
 
                 this._setupSchedule('import', () => this.importNow());
                 this._setupSchedule('export', () => this.exportNow());
+                this._setupSchedule('poll', () => this.pollNow());
 
                 this.log.info({ hubs: this.hubIds() }, 'QWK network node started');
                 return cb(null);
@@ -601,6 +611,103 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
         if (parseInt(num, 10) > 0) {
             adopt('QwkProperty', 'qwk_in_reply_to_num', num);
         }
+    }
+
+    //  ── FTP transport ───────────────────────────────────────────────────
+
+    //  one poll at a time, of every hub with |ftp|; |cb| gets a summary per hub
+    pollNow(cb = () => {}) {
+        if (this.polling) {
+            return cb(null, { ran: false });
+        }
+        this.polling = true;
+        const hubs = this.hubIds().filter(hubId =>
+            _.get(this.hubConfig(hubId), 'ftp.host')
+        );
+        const results = [];
+        async.eachSeries(
+            hubs,
+            (hubId, next) =>
+                this.pollHub(hubId)
+                    .then(summary => results.push(Object.assign({ hubId }, summary)))
+                    .catch(err => {
+                        this.log.warn({ hubId, error: err.message }, 'QWK poll failed');
+                        results.push({ hubId, error: err.message });
+                    })
+                    .then(() => next()),
+            () => {
+                this.polling = false;
+                //  toss what came in
+                this.importNow(() => cb(null, { ran: true, results }));
+            }
+        );
+    }
+
+    //
+    //  Export, send VERT.REP, fetch VERT.QWK. The reply packet is removed
+    //  only once the hub has confirmed it; the hub's packet is fetched to a
+    //  temporary name and renamed when complete, so the import never sees
+    //  half of one. A 550 to RETR means the hub has nothing new.
+    //
+    async pollHub(hubId) {
+        const hub = this.hubConfig(hubId) || {};
+        const ftp = hub.ftp || {};
+        const name = hubId.toUpperCase();
+        const conf = this.moduleConfig;
+        const repPath = paths.join(conf.paths.outbound, `${name}.REP`);
+        const summary = { sent: 0, received: 0 };
+
+        await new Promise(resolve => this.exportHub(hubId, () => resolve()));
+
+        const client = new FTPClient({
+            host: ftp.host,
+            port: ftp.port || 21,
+            username: ftp.username || hub.qwkId,
+            password: ftp.password || '',
+            timeoutMs: (ftp.timeoutSeconds || 60) * 1000,
+        });
+        await client.connect();
+        try {
+            if (fs.existsSync(repPath)) {
+                summary.sent = await client.upload(repPath, `${name}.REP`);
+                await fse.remove(repPath);
+                this.log.info({ hubId, bytes: summary.sent }, 'QWK reply packet sent');
+            }
+
+            const partPath = paths.join(conf.paths.inbound, `.${name}.QWK.part`);
+            try {
+                summary.received = await client.download(`${name}.QWK`, partPath);
+            } catch (err) {
+                await fse.remove(partPath);
+                if (550 === err.ftpCode) {
+                    this.log.info({ hubId }, 'QWK poll: no new packet at the hub');
+                    return summary;
+                }
+                throw err;
+            }
+            if (0 === summary.received) {
+                await fse.remove(partPath);
+                return summary;
+            }
+            await fse.move(partPath, this._freeInboundName(name));
+            this.log.info({ hubId, bytes: summary.received }, 'QWK packet received');
+            return summary;
+        } finally {
+            await client.quit();
+        }
+    }
+
+    //  VERT.QWK, or VERT.QW1 ... when one is still waiting to be tossed
+    _freeInboundName(name) {
+        const inbound = this.moduleConfig.paths.inbound;
+        const exts = ['QWK', ...Array.from({ length: 9 }, (_, i) => `QW${i + 1}`)];
+        for (const ext of exts) {
+            const candidate = paths.join(inbound, `${name}.${ext}`);
+            if (!fs.existsSync(candidate)) {
+                return candidate;
+            }
+        }
+        return paths.join(inbound, `${name}.Q${(Date.now() % 90) + 10}`);
     }
 
     //  ── Export ──────────────────────────────────────────────────────────

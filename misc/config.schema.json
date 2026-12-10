@@ -2314,6 +2314,13 @@
                                         "string",
                                         "null"
                                     ]
+                                },
+                                "poll": {
+                                    "description": "When to exchange packets over FTP with the hubs that have 'ftp' ('every 3 hours').",
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
                                 }
                             },
                             "patternProperties": {
@@ -2342,6 +2349,34 @@
                                     },
                                     "headersDat": {
                                         "type": "boolean"
+                                    },
+                                    "ftp": {
+                                        "description": "Exchange packets with the hub over FTP (passive, binary).",
+                                        "type": "object",
+                                        "properties": {
+                                            "host": {
+                                                "type": "string"
+                                            },
+                                            "port": {
+                                                "type": "number"
+                                            },
+                                            "username": {
+                                                "description": "Default: qwkId.",
+                                                "type": "string"
+                                            },
+                                            "password": {
+                                                "description": "Better as '@file:' or '@environment:' than in the file.",
+                                                "type": "string"
+                                            },
+                                            "timeoutSeconds": {
+                                                "type": "number",
+                                                "minimum": 1
+                                            }
+                                        },
+                                        "patternProperties": {
+                                            "^_": true
+                                        },
+                                        "additionalProperties": false
                                     }
                                 },
                                 "patternProperties": {

@@ -457,6 +457,7 @@ describe('config schema against config_default.js', () => {
             'scannerTossers.qwk_net.hubs',
             'scannerTossers.qwk_net.schedule.export',
             'scannerTossers.qwk_net.schedule.import',
+            'scannerTossers.qwk_net.schedule.poll',
             'statLog.systemEvents.loginHistoryMax',
             'sysopChat.pageAlert',
             'sysopChat.pageAlertCommand',

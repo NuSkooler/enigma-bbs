@@ -1705,8 +1705,11 @@ module.exports = () => {
                     import: null,
                     //  e.g. 'every 1 hours', optionally 'or @immediate'
                     export: null,
+                    //  e.g. 'every 3 hours': export, then send and fetch
+                    //  packets over FTP for the hubs that have |ftp|
+                    poll: null,
                 },
-                //  hub QWK-ID -> { qwkId, domain, archiveFormat, qwke, headersDat }
+                //  hub QWK-ID -> { qwkId, domain, archiveFormat, qwke, headersDat, ftp }
                 hubs: {},
             },
         },

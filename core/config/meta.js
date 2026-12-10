@@ -532,6 +532,11 @@ module.exports = {
         nullable: true,
         description: "When to write reply packets: a schedule ('every 1 hours') and/or '@immediate'.",
     },
+    'scannerTossers.qwk_net.schedule.poll': {
+        type: 'string',
+        nullable: true,
+        description: "When to exchange packets over FTP with the hubs that have 'ftp' ('every 3 hours').",
+    },
     'scannerTossers.qwk_net.hubs': {
         openMap: true,
         value: {
@@ -549,6 +554,24 @@ module.exports = {
                 archiveFormat: { type: 'string' },
                 qwke: { type: 'boolean' },
                 headersDat: { type: 'boolean' },
+                ftp: {
+                    type: 'object',
+                    closedKeys: true,
+                    description: 'Exchange packets with the hub over FTP (passive, binary).',
+                    children: {
+                        host: { type: 'string' },
+                        port: { type: 'number' },
+                        username: {
+                            type: 'string',
+                            description: 'Default: qwkId.',
+                        },
+                        password: {
+                            type: 'string',
+                            description: "Better as '@file:' or '@environment:' than in the file.",
+                        },
+                        timeoutSeconds: { type: 'number', min: 1 },
+                    },
+                },
             },
         },
     },
