@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **The 2FA QR code, OTP secret and backup codes are no longer covered by the pause prompt**. These screens show text built at runtime through `show_art` with `method: extraArgs`. For art passed that way, `displayAsset()` did not report its height, so the pause prompt meant to go under it was drawn on the first row, over the top of the QR code or the secret. It now reports the height as it does for art files, and the prompt goes below the text. No action needed.
+
 * **An achievement earned by logging in shows its date in the user's theme format** ([#1326](https://github.com/NuSkooler/enigma-bbs/issues/1326)). The notice for an achievement earned at login (login count, login streak, account age) formatted its date and time with the board's `theme.dateTimeFormat.short`, or on telnet with the pre-login theme's, even when the user's theme sets its own `customization.defaults.dateTimeFormat.short`. It now uses the user's theme, as achievements earned later in a session do. No action needed. Thanks to baconlive for the fix.
 
 * **Hot reload picks up edited includes and removed keys** ([#1331](https://github.com/NuSkooler/enigma-bbs/pull/1331)). When `menu.hjson`, a file it `includes`, a theme's `theme.hjson` or `achievements.hjson` changed, ENiGMA½ logged that it had reloaded it, but a value changed in an included file, or a key removed from any of these files, kept its old value until a restart (a change to the main file itself did apply). Each reload now starts afresh, so every change applies at once. `config.hjson` was not affected. No action needed. Thanks to baconlive for the fix.
