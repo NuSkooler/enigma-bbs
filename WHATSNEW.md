@@ -7,7 +7,7 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
-* **The 2FA QR code, OTP secret and backup codes are no longer covered by the pause prompt**. These screens show text built at runtime through `show_art` with `method: extraArgs`. For art passed that way, `displayAsset()` did not report its height, so the pause prompt meant to go under it was drawn on the first row, over the top of the QR code or the secret. It now reports the height as it does for art files, and the prompt goes below the text. No action needed.
+* **The 2FA QR code, OTP secret and backup codes are no longer covered by the pause prompt** ([#1340](https://github.com/NuSkooler/enigma-bbs/pull/1340)). These screens show text built at runtime through `show_art` with `method: extraArgs`. For art passed that way, `displayAsset()` did not report its height, so the pause prompt meant to go under it was drawn on the first row, over the top of the QR code or the secret. It now reports the height as it does for art files, and the prompt goes below the text. No action needed. Thanks to baconlive for the fix.
 
 * **An achievement earned by logging in shows its date in the user's theme format** ([#1326](https://github.com/NuSkooler/enigma-bbs/issues/1326)). The notice for an achievement earned at login (login count, login streak, account age) formatted its date and time with the board's `theme.dateTimeFormat.short`, or on telnet with the pre-login theme's, even when the user's theme sets its own `customization.defaults.dateTimeFormat.short`. It now uses the user's theme, as achievements earned later in a session do. No action needed. Thanks to baconlive for the fix.
 
