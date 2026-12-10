@@ -39,6 +39,53 @@ const MciCodeIds = {
     SaveCancel: 25,
 };
 
+//
+//  The terminal height a save stores (#1169).
+//
+//  Boards keep their own copy of the menu after an upgrade, and older copies
+//  mask this field to two digits, so a height of 100 or more comes back
+//  truncated ("120" as "12"). Don't trust the form blindly:
+//
+//   * not a whole number of 10..999 rows: keep the current height
+//   * 100+ rows currently, and the submitted text is a shorter leading part
+//     of it ("12" or "1" of "120"): that is the mask, not an edit; keep it
+//
+//  The current height is the stored one, else this session's, else 25.
+//  Anything else is the user's choice and is stored.
+//
+const TERM_HEIGHT_MIN = 10;
+const TERM_HEIGHT_MAX = 999;
+const TERM_HEIGHT_FALLBACK = 25;
+
+function resolveTermHeight(submitted, stored, sessionHeight) {
+    const asHeight = v => {
+        const text = String(v ?? '').trim();
+        const n = /^\d{1,3}$/.test(text) ? parseInt(text, 10) : NaN;
+        return n >= TERM_HEIGHT_MIN && n <= TERM_HEIGHT_MAX ? n : undefined;
+    };
+
+    const current = asHeight(stored) ?? asHeight(sessionHeight) ?? TERM_HEIGHT_FALLBACK;
+    const wanted = asHeight(submitted);
+
+    if (undefined === wanted) {
+        return current;
+    }
+
+    const currentText = String(current);
+    const wantedText = String(wanted);
+    if (
+        current >= 100 &&
+        wantedText.length < currentText.length &&
+        currentText.startsWith(wantedText)
+    ) {
+        return current;
+    }
+
+    return wanted;
+}
+
+exports.resolveTermHeight = resolveTermHeight;
+
 exports.getModule = class UserConfigModule extends MenuModule {
     constructor(options) {
         super(options);
@@ -125,7 +172,13 @@ exports.getModule = class UserConfigModule extends MenuModule {
                     [UserProps.Affiliations]: formData.value.affils || '',
                     [UserProps.EmailAddress]: formData.value.email || '',
                     [UserProps.WebAddress]: formData.value.web || '',
-                    [UserProps.TermHeight]: formData.value.termHeight.toString(),
+                    [UserProps.TermHeight]: String(
+                        resolveTermHeight(
+                            formData.value.termHeight,
+                            self.client.user.properties[UserProps.TermHeight],
+                            self.client.term.termHeight
+                        )
+                    ),
                     [UserProps.ThemeId]:
                         self.availThemeInfo[formData.value.theme].themeId,
                 };
