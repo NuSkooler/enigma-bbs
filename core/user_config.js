@@ -101,11 +101,15 @@ exports.getModule = class UserConfigModule extends MenuModule {
             //
             validateEmailAvail: function (data, cb) {
                 //
-                //  If nothing changed, we know it's OK
+                //  If nothing changed, we know it's OK. A user may have no
+                //  address stored at all (oputil, an import, a mod), so both
+                //  sides are read as strings: undefined threw here, out of the
+                //  validator, and dropped the connection.
                 //
+                const stored = self.client.user.properties[UserProps.EmailAddress];
                 if (
-                    self.client.user.properties[UserProps.EmailAddress].toLowerCase() ===
-                    data.toLowerCase()
+                    String(stored || '').toLowerCase() ===
+                    String(data || '').toLowerCase()
                 ) {
                     return cb(null);
                 }
