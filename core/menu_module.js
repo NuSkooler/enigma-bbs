@@ -1034,9 +1034,19 @@ exports.MenuModule = class MenuModule extends PluginModule {
 
         if (Buffer.isBuffer(nameOrData)) {
             const data = iconvDecode(nameOrData, options.encoding || 'cp437');
+            //  same shape as displayThemedAsset(): callers place a pause or
+            //  prompt at |height| + 1, and NaN there means row 1, over the art
             return theme.displayPreparedArt(options, { data }, (err, artData) => {
                 if (cb) {
-                    return cb(err, artData);
+                    return cb(
+                        err,
+                        err
+                            ? null
+                            : {
+                                  mciMap: artData.mciMap,
+                                  height: artData.extraInfo.height,
+                              }
+                    );
                 }
             });
         }

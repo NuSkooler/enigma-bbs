@@ -19,6 +19,7 @@ exports.safeCopyFile = safeCopyFile;
 exports.safeMoveFile = safeMoveFile;
 exports.pathWithTerminatingSeparator = pathWithTerminatingSeparator;
 exports.endWriteStream = endWriteStream;
+exports.destroyWriteStream = destroyWriteStream;
 exports.isWindowsDeviceName = isWindowsDeviceName;
 exports.windowsFileNameProblem = windowsFileNameProblem;
 exports.untrustedFileNameProblem = untrustedFileNameProblem;
@@ -298,6 +299,21 @@ function endWriteStream(ws, cb) {
     ws.once('error', finish);
     ws.once('close', () => finish(null));
     ws.end();
+}
+
+//
+//  Destroys |ws| and calls |cb| once its file handle is really closed (not
+//  merely asked to close): only then can the file's directory be removed on
+//  Windows. Safe on a stream that is already closed or destroyed.
+//
+function destroyWriteStream(ws, cb) {
+    if (!ws || ws.closed) {
+        return cb(null);
+    }
+
+    ws.once('close', () => cb(null));
+    ws.on('error', () => {}); //  destroy(): the error is not news
+    ws.destroy();
 }
 
 //

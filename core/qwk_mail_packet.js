@@ -1,5 +1,5 @@
 const ArchiveUtil = require('./archive_util');
-const { endWriteStream } = require('./file_util');
+const { endWriteStream, destroyWriteStream } = require('./file_util');
 const { Errors } = require('./enig_error');
 const Message = require('./message');
 const { splitTextAtTerms } = require('./string_util');
@@ -1142,13 +1142,13 @@ class QWKPacketWriter extends EventEmitter {
                     return callback(null);
                 },
                 callback => {
-                    this.messagesStream = fs.createWriteStream(
-                        paths.join(this.workDir, 'messages.dat')
+                    this.messagesStream = this._track(
+                        fs.createWriteStream(paths.join(this.workDir, 'messages.dat'))
                     );
 
                     if (this.options.enableHeadersExtension) {
-                        this.headersDatStream = fs.createWriteStream(
-                            paths.join(this.workDir, 'headers.dat')
+                        this.headersDatStream = this._track(
+                            fs.createWriteStream(paths.join(this.workDir, 'headers.dat'))
                         );
                     }
 
@@ -1366,6 +1366,32 @@ class QWKPacketWriter extends EventEmitter {
 
     appendNewFile() {}
 
+    //  every write stream this writer has open
+    _track(ws) {
+        this.openStreams = this.openStreams || new Set();
+        this.openStreams.add(ws);
+        ws.once('close', () => this.openStreams.delete(ws));
+        return ws;
+    }
+
+    //
+    //  For an export that ends before finish(): closes every open stream,
+    //  waiting for the handles to be released, then removes the work
+    //  directory (which Windows will not do with a file still open).
+    //
+    abort(cb) {
+        async.each(
+            Array.from(this.openStreams || []),
+            (ws, next) => destroyWriteStream(ws, next),
+            () => {
+                //  don't wait on the cleanup: temptmp never calls back when a
+                //  delete fails (EBUSY on Windows), which would hang the caller
+                this.temptmp.cleanup();
+                return cb && cb(null);
+            }
+        );
+    }
+
     finish(packetDirectory) {
         async.series(
             [
@@ -1398,12 +1424,12 @@ class QWKPacketWriter extends EventEmitter {
                 },
             ],
             err => {
-                this.temptmp.cleanup();
-
                 if (err) {
-                    return this.emit('error', err);
+                    //  a failed finish() can leave streams open
+                    return this.abort(() => this.emit('error', err));
                 }
 
+                this.temptmp.cleanup();
                 this.emit('finished');
             }
         );
@@ -1586,8 +1612,8 @@ class QWKPacketWriter extends EventEmitter {
             return getMessageAreaByTag(areaTag);
         });
 
-        const controlStream = fs.createWriteStream(
-            paths.join(this.workDir, 'control.dat')
+        const controlStream = this._track(
+            fs.createWriteStream(paths.join(this.workDir, 'control.dat'))
         );
         controlStream.setDefaultEncoding('ascii');
 
@@ -1652,8 +1678,8 @@ class QWKPacketWriter extends EventEmitter {
                         return callback(null);
                     }
 
-                    const indexStream = fs.createWriteStream(
-                        paths.join(this.workDir, 'personal.ndx')
+                    const indexStream = this._track(
+                        fs.createWriteStream(paths.join(this.workDir, 'personal.ndx'))
                     );
                     this.personalIndex.forEach(offset =>
                         appendIndexData(indexStream, offset)
@@ -1667,8 +1693,8 @@ class QWKPacketWriter extends EventEmitter {
                         return callback(null);
                     }
 
-                    const indexStream = fs.createWriteStream(
-                        paths.join(this.workDir, '000.ndx')
+                    const indexStream = this._track(
+                        fs.createWriteStream(paths.join(this.workDir, '000.ndx'))
                     );
                     this.inboxIndex.forEach(offset =>
                         appendIndexData(indexStream, offset)
@@ -1684,10 +1710,12 @@ class QWKPacketWriter extends EventEmitter {
                             const offsets = this.publicIndex.get(areaTag);
                             const conferenceNumber =
                                 this._getMessageConferenceNumberByAreaTag(areaTag);
-                            const indexStream = fs.createWriteStream(
-                                paths.join(
-                                    this.workDir,
-                                    `${conferenceNumber.toString().padStart(4, '0')}.ndx`
+                            const indexStream = this._track(
+                                fs.createWriteStream(
+                                    paths.join(
+                                        this.workDir,
+                                        `${conferenceNumber.toString().padStart(4, '0')}.ndx`
+                                    )
                                 )
                             );
                             offsets.forEach(offset =>

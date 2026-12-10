@@ -61,12 +61,17 @@ jobs:
         #  A plain npm ci, as the install docs give it: the install scripts
         #  have to run (better-sqlite3, node-pty). No --include=dev
         #  needed; nothing below uses a devDependency.
+        #
+        #  --strict-allow-scripts fails the install when a dependency has an
+        #  install script that package.json's "allowScripts" does not list
+        #  (#1324). npm 11 only warns and runs it; npm 12 skips it, which
+        #  would leave a native module unbuilt. npm 10 ignores the flag.
         if: ${{ matrix.mode != 'source' }}
-        run: npm ci
+        run: npm ci --strict-allow-scripts
 
       - name: Install (from source)
         if: ${{ matrix.mode == 'source' }}
-        run: npm ci --build-from-source
+        run: npm ci --build-from-source --strict-allow-scripts
 
       - name: Check the install
         run: node .github/scripts/install-check.js ${{ matrix.mode == 'source' && '--expect-compiled' || '' }}

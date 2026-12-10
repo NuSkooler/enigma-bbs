@@ -18,7 +18,7 @@ const { AddressFlavor, WellKnownAreaTags } = require('./message_const.js');
 const StatLog = require('./stat_log.js');
 const SysProps = require('./system_property.js');
 const ArchiveUtil = require('./archive_util.js');
-const { endWriteStream } = require('./file_util.js');
+const { endWriteStream, destroyWriteStream } = require('./file_util.js');
 const Address = require('./ftn_address.js');
 const {
     BulletinNames,
@@ -520,6 +520,20 @@ class BlueWavePacketWriter extends EventEmitter {
         );
     }
 
+    //
+    //  For an export that ends before finish(): closes every open stream,
+    //  waiting for the handles to be released, then removes the work
+    //  directory (which Windows will not do with a file still open).
+    //
+    abort(cb) {
+        destroyWriteStream(this.datStream, () => {
+            //  don't wait on the cleanup: temptmp never calls back when a
+            //  delete fails (EBUSY on Windows), which would hang the caller
+            this.temptmp.cleanup();
+            return cb && cb(null);
+        });
+    }
+
     finish(packetDirectory) {
         async.series(
             [
@@ -527,11 +541,13 @@ class BlueWavePacketWriter extends EventEmitter {
                 callback => this._producePacketArchive(packetDirectory, callback),
             ],
             err => {
+                if (err) {
+                    //  a failed finish() can leave the stream open
+                    return this.abort(() => this.emit('error', err));
+                }
+
                 this.temptmp.cleanup();
 
-                if (err) {
-                    return this.emit('error', err);
-                }
                 return this.emit('finished');
             }
         );

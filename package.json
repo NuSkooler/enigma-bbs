@@ -117,6 +117,13 @@
             "yaml": "^2.8.3"
         }
     },
+    "allowScripts": {
+        "better-sqlite3": true,
+        "cpu-features": true,
+        "dtrace-provider": true,
+        "node-pty": true,
+        "ssh2": true
+    },
     "engines": {
         "node": ">=22"
     }
