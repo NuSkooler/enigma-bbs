@@ -826,24 +826,27 @@ module.exports = class MessageBaseOfflineExport extends MenuModule {
                 //  finish() removes the writer's work directory; an export
                 //  that ended before it (canceled, or an area that failed)
                 //  must do so here, or it stays in the temp dir until exit
-                if (!finishStarted && packetWriter.temptmp) {
-                    packetWriter.temptmp.cleanup();
-                }
+                const closeWriter = done =>
+                    !finishStarted && packetWriter.temptmp
+                        ? packetWriter.abort(done)
+                        : done();
 
-                if (!err) {
-                    finalStatus(
-                        `A ${this.packetFormatName} packet has been placed in your download queue`
-                    );
-                } else if (err.code === Errors.NothingToDo().code) {
-                    finalStatus('No messages to export with current criteria');
-                    err = null;
-                } else if (err.code === Errors.UserInterrupt().code) {
-                    //  ESC during the export: asked for, not a failure
-                    finalStatus('Export canceled');
-                    err = null;
-                }
+                return closeWriter(() => {
+                    if (!err) {
+                        finalStatus(
+                            `A ${this.packetFormatName} packet has been placed in your download queue`
+                        );
+                    } else if (err.code === Errors.NothingToDo().code) {
+                        finalStatus('No messages to export with current criteria');
+                        err = null;
+                    } else if (err.code === Errors.UserInterrupt().code) {
+                        //  ESC during the export: asked for, not a failure
+                        finalStatus('Export canceled');
+                        err = null;
+                    }
 
-                return cb(err);
+                    return cb(err);
+                });
             }
         );
     }

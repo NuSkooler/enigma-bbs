@@ -509,6 +509,11 @@ describe('offline packet export flow', () => {
         function withTrackedTemp(mod) {
             mod.writer.cleanups = 0;
             mod.writer.temptmp = { cleanup: () => (mod.writer.cleanups += 1) };
+            //  the real writers close their streams, then clean up
+            mod.writer.abort = cb => {
+                mod.writer.temptmp.cleanup();
+                return cb(null);
+            };
             return mod;
         }
 
@@ -678,6 +683,84 @@ describe('Blue Wave export format', () => {
                 ['fido_quiet', false],
                 ['private_mail', true],
             ]);
+        });
+    });
+});
+
+//
+//  A canceled export used to remove the writer's work directory with its
+//  output streams still open: a leaked file descriptor everywhere, and a
+//  directory that would not go on Windows.
+//
+describe('offline packet writer abort()', () => {
+    const fs = require('fs');
+    //
+    //  Other suites evict modules from the require cache, so the StatLog this
+    //  file holds may not be the one the writers hold. Load a private copy of
+    //  all three, with StatLog stubbed (it wants a database), and drop them
+    //  again afterwards so no other suite sees the stub.
+    //
+    const privateModules = ['stat_log', 'qwk_mail_packet', 'bluewave_mail_packet'].map(
+        n => require.resolve(`../core/${n}.js`)
+    );
+    let QWKPacketWriter;
+    let BlueWavePacketWriter;
+
+    before(() => {
+        privateModules.forEach(m => delete require.cache[m]);
+        const StatLog = require('../core/stat_log.js');
+        StatLog.init = cb => cb(null);
+        StatLog.getSystemStat = () => 'SysOp Name';
+        ({ QWKPacketWriter } = require('../core/qwk_mail_packet.js'));
+        ({ BlueWavePacketWriter } = require('../core/bluewave_mail_packet.js'));
+    });
+    after(() => privateModules.forEach(m => delete require.cache[m]));
+
+    const user = { username: 'testuser', realName: () => 'Test User' };
+
+    const makers = {
+        QWK: {
+            make: () =>
+                new QWKPacketWriter({
+                    bbsID: 'ENIGMA',
+                    user,
+                    enableHeadersExtension: true,
+                }),
+            streams: w => [w.messagesStream, w.headersDatStream],
+        },
+        'Blue Wave': {
+            make: () => new BlueWavePacketWriter({ bbsID: 'ENIGMA', user }),
+            streams: w => [w.datStream],
+        },
+    };
+
+    Object.entries(makers).forEach(([name, { make, streams }]) => {
+        it(`${name}: closes every stream, then removes the work directory`, done => {
+            const writer = make();
+            writer.once('error', done);
+            writer.once('ready', () => {
+                const open = streams(writer);
+                assert.ok(open.length >= 1);
+                open.forEach(ws => assert.ok(ws, 'precondition: stream open'));
+                const workDir = writer.workDir;
+                assert.ok(fs.existsSync(workDir), 'precondition: work dir');
+
+                writer.abort(err => {
+                    assert.equal(err, null);
+                    open.forEach(ws => {
+                        assert.ok(ws.destroyed, 'destroyed');
+                        assert.ok(ws.closed, 'file handle closed');
+                    });
+                    assert.equal(fs.existsSync(workDir), false, 'work dir removed');
+                    done();
+                });
+            });
+            writer.init();
+        });
+
+        it(`${name}: abort() twice, or before init(), is harmless`, done => {
+            const writer = make();
+            writer.abort(() => writer.abort(done));
         });
     });
 });
