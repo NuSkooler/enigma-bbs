@@ -396,39 +396,37 @@ const matchesPatterns = (entry, patterns) =>
 const entryDepth = entry => (entry.fileName.match(/[\\/]/g) || []).length;
 
 //
-//  The archive entry to use for |patterns|, an ordered list of preferences:
-//  the first pattern with a match decides, and of the entries it matches the
-//  shallowest wins (a root FILE_ID.DIZ over one in a subdirectory), the
-//  earliest in the archive among equals. An entry whose name the archiver
-//  could not be given (ArchiveUtil.isSafeMemberArg()) is passed over, so a
-//  description file under a plain name can still be found, and is logged.
+//  The archive entry to use for |patterns|, an ordered list of preferences.
+//  The shallowest matching entry wins, so the archive's own top-level file
+//  beats one from a bundled subdirectory whatever the patterns say; among
+//  entries at the same depth the earlier pattern wins (FILE_ID.ANS over
+//  FILE_ID.DIZ), then the earlier entry in the archive. An entry whose name
+//  the archiver could not be given (ArchiveUtil.isSafeMemberArg()) is passed
+//  over, so a description file under a plain name can still be found, and is
+//  logged.
 //
 function findEntryByPatterns(entries, patterns) {
     //  each pattern is compiled once, not once per entry
     const regexps = patternList(patterns).map(pat => new RegExp(pat, 'i'));
     const passedOver = [];
     let found;
+    let foundDepth;
+    let foundRank;
 
-    for (const re of regexps) {
-        let best;
-        let bestDepth;
-        for (const e of entries) {
-            if (!re.test(e.fileName)) {
-                continue;
-            }
-            if (!ArchiveUtil.isSafeMemberArg(e.fileName)) {
-                passedOver.push(e.fileName);
-                continue;
-            }
-            const depth = entryDepth(e);
-            if (!best || depth < bestDepth) {
-                best = e;
-                bestDepth = depth;
-            }
+    for (const e of entries) {
+        const rank = regexps.findIndex(re => re.test(e.fileName));
+        if (-1 === rank) {
+            continue;
         }
-        if (best) {
-            found = best;
-            break;
+        if (!ArchiveUtil.isSafeMemberArg(e.fileName)) {
+            passedOver.push(e.fileName);
+            continue;
+        }
+        const depth = entryDepth(e);
+        if (!found || depth < foundDepth || (depth === foundDepth && rank < foundRank)) {
+            found = e;
+            foundDepth = depth;
+            foundRank = rank;
         }
     }
 

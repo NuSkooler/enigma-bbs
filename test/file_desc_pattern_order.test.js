@@ -3,7 +3,7 @@
 const { strict: assert } = require('assert');
 
 //  findEntryByPatterns() picks the description file out of an archive: the
-//  pattern order is the preference, then the shallowest entry
+//  shallowest entry, then the pattern order, then the archive order
 describe('findEntryByPatterns()', () => {
     let find;
 
@@ -54,9 +54,13 @@ describe('findEntryByPatterns()', () => {
         assert.equal(pick(['b/FILE_ID.DIZ', 'a/FILE_ID.DIZ'], PATTERNS), 'b/FILE_ID.DIZ');
     });
 
-    it('does not let a nested entry of an earlier pattern lose to a root one of a later', () => {
+    it('lets a root entry of a later pattern beat a nested one of an earlier', () => {
+        assert.equal(pick(['sub/FILE_ID.ANS', 'FILE_ID.DIZ'], PATTERNS), 'FILE_ID.DIZ');
+    });
+
+    it('uses pattern order among entries of the same depth', () => {
         assert.equal(
-            pick(['FILE_ID.DIZ', 'sub/FILE_ID.ANS'], PATTERNS),
+            pick(['sub/FILE_ID.DIZ', 'sub/FILE_ID.ANS', 'other/x.txt'], PATTERNS),
             'sub/FILE_ID.ANS'
         );
     });
