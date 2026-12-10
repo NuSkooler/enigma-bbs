@@ -88,6 +88,38 @@ const SMBTZToUTCOffset = {
 
 const UTCOffsetToSMBTZ = _.invert(SMBTZToUTCOffset);
 
+//
+//  A Synchronet "@TZ:" value (hex, any case) as minutes east of UTC, or null
+//  if it cannot be read. Decoded the way smb_tzutc() does (smbdefs.h /
+//  smblib.c) rather than looked up, so that every zone is understood, not
+//  only the named ones above:
+//
+//  * a value from -1000 to 1000 as a signed 16 bit number is the offset in
+//    minutes, as current Synchronet writes it ("fed4" = -300, UTC-5);
+//  * otherwise the low 12 bits are the minutes, WESTERN_ZONE (0x2000) or
+//    US_ZONE (0x4000) put them west of UTC, EASTERN_ZONE (0x1000) east, and
+//    DAYLIGHT (0x8000) adds an hour.
+//
+function smbTZToUTCOffsetMinutes(tz) {
+    if (!_.isString(tz) || !/^[0-9a-f]{1,4}$/i.test(tz.trim())) {
+        return null;
+    }
+    const zone = parseInt(tz.trim(), 16);
+    const signed = zone & 0x8000 ? zone - 0x10000 : zone;
+    if (signed >= -1000 && signed <= 1000) {
+        return signed;
+    }
+    const minutes = zone & 0x0fff;
+    const daylight = zone & 0x8000 ? 60 : 0;
+    if (zone & (0x2000 | 0x4000)) {
+        return -minutes + daylight;
+    }
+    if (zone & 0x1000) {
+        return minutes + daylight;
+    }
+    return null;
+}
+
 const QWKMessageBlockSize = 128;
 const QWKHeaderTimestampFormat = 'MM-DD-YYHH:mm';
 const QWKLF = 0xe3;
@@ -746,10 +778,13 @@ class QWKPacketReader extends EventEmitter {
 
                                     //  if we have HEADERS.DAT with a 'Utf8' override for this message,
                                     //  the overridden to/from/subject/message fields are UTF-8
+                                    //  (a section need not have a Utf8 key at all)
                                     if (
                                         currMessage.headersExtension &&
                                         'true' ===
-                                            currMessage.headersExtension.Utf8.toLowerCase()
+                                            String(
+                                                currMessage.headersExtension.Utf8 || ''
+                                            ).toLowerCase()
                                     ) {
                                         encoding = 'utf8';
                                     }
@@ -1008,12 +1043,21 @@ class QWKPacketReader extends EventEmitter {
                                         }
                                     }
 
-                                    //  Update the timestamp if we have a valid TZ
+                                    //
+                                    //  The header's date is the writer's own clock time:
+                                    //  @TZ says which zone that was, so the same clock
+                                    //  time is read in that zone (keepLocalTime) rather
+                                    //  than the instant moved into it.
+                                    //
                                     if (useTZKludge && qwkKludge['@TZ']) {
-                                        const tzOffset =
-                                            SMBTZToUTCOffset[qwkKludge['@TZ']];
-                                        if (tzOffset) {
-                                            message.modTimestamp.utcOffset(tzOffset);
+                                        const tzOffset = smbTZToUTCOffsetMinutes(
+                                            qwkKludge['@TZ']
+                                        );
+                                        if (null !== tzOffset) {
+                                            message.modTimestamp.utcOffset(
+                                                tzOffset,
+                                                true
+                                            );
                                         }
                                     }
 
@@ -1828,6 +1872,7 @@ class QWKPacketWriter extends EventEmitter {
 
 module.exports = {
     buildConferenceMap,
+    smbTZToUTCOffsetMinutes,
     QWKPacketReader,
     QWKPacketWriter,
 };
