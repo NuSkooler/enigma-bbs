@@ -120,6 +120,26 @@ function smbTZToUTCOffsetMinutes(tz) {
     return null;
 }
 
+//
+//  A UTC offset in minutes as a Synchronet "@TZ:" value: the named zone if
+//  there is one, otherwise the offset itself as a signed 16 bit number in hex
+//  ("fed4" = -300), which Synchronet reads for any value from -1000 to 1000.
+//
+function utcOffsetMinutesToSMBTZ(minutes) {
+    const sign = minutes < 0 ? '-' : '+';
+    const abs = Math.abs(minutes);
+    const named =
+        UTCOffsetToSMBTZ[
+            `${sign}${String(Math.trunc(abs / 60)).padStart(2, '0')}:${String(
+                abs % 60
+            ).padStart(2, '0')}`
+        ];
+    if (named) {
+        return named;
+    }
+    return ((minutes + 0x10000) & 0xffff).toString(16).padStart(4, '0');
+}
+
 const QWKMessageBlockSize = 128;
 const QWKHeaderTimestampFormat = 'MM-DD-YYHH:mm';
 const QWKLF = 0xe3;
@@ -1139,6 +1159,7 @@ class QWKPacketWriter extends EventEmitter {
             enableAtKludges = true,
             systemDomain = 'enigma-bbs',
             bbsID = 'ENIGMA',
+            systemID = null,
             user = null,
             archiveFormat = 'application/zip',
             forceEncoding = null,
@@ -1154,6 +1175,7 @@ class QWKPacketWriter extends EventEmitter {
             enableAtKludges,
             systemDomain,
             bbsID,
+            systemID,
             user,
             archiveFormat,
             forceEncoding: forceEncoding ? forceEncoding.toLowerCase() : null,
@@ -1174,6 +1196,7 @@ class QWKPacketWriter extends EventEmitter {
             enableAtKludges: true,
             systemDomain: 'enigma-bbs',
             bbsID: 'ENIGMA',
+            systemID: null,
             user: null,
             archiveFormat: 'application/zip',
             forceEncoding: null,
@@ -1185,7 +1208,22 @@ class QWKPacketWriter extends EventEmitter {
         return {
             User: 'user', //  creation of a packet for a user (non-network); non-mapped confs allowed
             Network: 'network', //  creation of a packet for QWK network
+            //
+            //  A reply packet (.REP), as a QWK network node sends its hub:
+            //  |bbsID| is the system it is for (the hub), and names both the
+            //  archive (VERT.REP) and the messages file in it (VERT.MSG),
+            //  whose first block is that ID. Each header carries the
+            //  conference number where a .QWK carries the message number;
+            //  there is no CONTROL.DAT, no index and no bulletin. Only areas
+            //  with a configured conference are written. See
+            //  http://wiki.synchro.net/ref:qwk
+            //
+            Reply: 'reply',
         };
+    }
+
+    _isReply() {
+        return QWKPacketWriter.Modes.Reply === this.options.mode;
     }
 
     init() {
@@ -1213,7 +1251,14 @@ class QWKPacketWriter extends EventEmitter {
                 },
                 callback => {
                     this.messagesStream = this._track(
-                        fs.createWriteStream(paths.join(this.workDir, 'messages.dat'))
+                        fs.createWriteStream(
+                            paths.join(
+                                this.workDir,
+                                this._isReply()
+                                    ? `${this.options.bbsID}.MSG`
+                                    : 'messages.dat'
+                            )
+                        )
                     );
 
                     if (this.options.enableHeadersExtension) {
@@ -1222,8 +1267,11 @@ class QWKPacketWriter extends EventEmitter {
                         );
                     }
 
-                    //  First block is a space padded ID
-                    const id = `Created with ENiGMA 1/2 BBS v${enigmaVersion} Copyright (c) 2015-2026 Bryan Ashby`;
+                    //  First block is a space padded ID: for a reply packet,
+                    //  that of the system it is for
+                    const id = this._isReply()
+                        ? this.options.bbsID
+                        : `Created with ENiGMA 1/2 BBS v${enigmaVersion} Copyright (c) 2015-2026 Bryan Ashby`;
                     this.messagesStream.write(
                         id.padEnd(QWKMessageBlockSize, ' '),
                         'ascii'
@@ -1267,8 +1315,15 @@ class QWKPacketWriter extends EventEmitter {
         }
     }
 
-    //  true if the message is in the packet, false if it could not be written
-    appendMessage(message) {
+    //
+    //  true if the message is in the packet, false if it could not be written.
+    //
+    //  |replyTo|, for a reply packet: the message this one answers as the
+    //  network knows it -- { messageId, num }, its Message-ID and its number
+    //  in the packet it came in -- for @REPLY, HEADERS.DAT In-Reply-To and the
+    //  header's reply-to number. A local message ID means nothing to the hub.
+    //
+    appendMessage(message, { replyTo = null } = {}) {
         //
         //  Each message has to:
         //  - Append to MESSAGES.DAT
@@ -1310,8 +1365,16 @@ class QWKPacketWriter extends EventEmitter {
                 }
             } else {
                 fullMessageBody += `@MSGID: ${this.makeMessageIdentifier(message)}\n`;
-                fullMessageBody += `@TZ: ${UTCOffsetToSMBTZ[moment().format('Z')]}\n`;
-                //  :TODO: REPLY and REPLYTO
+                if (replyTo && replyTo.messageId) {
+                    fullMessageBody += `@REPLY: ${replyTo.messageId}\n`;
+                }
+                //  the zone of the message's own time, which the header
+                //  carries without one
+                fullMessageBody += `@TZ: ${utcOffsetMinutesToSMBTZ(
+                    message.modTimestamp.utcOffset()
+                )}\n`;
+                //  no @VIA: a message written here goes to the hub directly
+                //  :TODO: REPLYTO
             }
         }
 
@@ -1341,7 +1404,7 @@ class QWKPacketWriter extends EventEmitter {
         const totalBlocks = fullBlocks + 1 + (remainBytes ? 1 : 0);
 
         //  The first block is always a header
-        if (!this._writeMessageHeader(message, totalBlocks)) {
+        if (!this._writeMessageHeader(message, totalBlocks, replyTo)) {
             //  we can't write this message
             return false;
         }
@@ -1352,10 +1415,12 @@ class QWKPacketWriter extends EventEmitter {
             this.messagesStream.write(Buffer.alloc(remainBytes, ' '));
         }
 
-        this._updateIndexTracking(message);
+        if (!this._isReply()) {
+            this._updateIndexTracking(message);
+        }
 
         if (this.options.enableHeadersExtension) {
-            this._appendHeadersExtensionData(message, encoding);
+            this._appendHeadersExtensionData(message, encoding, replyTo);
         }
 
         //  next message starts at this block
@@ -1473,6 +1538,9 @@ class QWKPacketWriter extends EventEmitter {
                     return endWriteStream(this.headersDatStream, callback);
                 },
                 callback => {
+                    if (this._isReply()) {
+                        return callback(null); //  nothing for a reader
+                    }
                     return writeOfflineMailBulletins(
                         this.workDir,
                         this.options.bulletins,
@@ -1484,9 +1552,15 @@ class QWKPacketWriter extends EventEmitter {
                     );
                 },
                 callback => {
+                    if (this._isReply()) {
+                        return callback(null); //  no CONTROL.DAT in a .REP
+                    }
                     return this._createControlData(callback);
                 },
                 callback => {
+                    if (this._isReply()) {
+                        return callback(null); //  nor indexes
+                    }
                     return this._createIndexes(callback);
                 },
                 callback => {
@@ -1508,18 +1582,22 @@ class QWKPacketWriter extends EventEmitter {
     _getNextAvailPacketFileName(packetDirectory, cb) {
         //
         //  According to http://wiki.synchro.net/ref:qwk filenames should
-        //  start with .QWK -> .QW1 ... .QW9 -> .Q10 ... .Q99
+        //  start with .QWK -> .QW1 ... .QW9 -> .Q10 ... .Q99; a reply packet
+        //  likewise from .REP -> .RE1 ... -> .R10 ...
         //
+        const [first, two, one] = this._isReply()
+            ? ['REP', 'RE', 'R']
+            : ['QWK', 'QW', 'Q'];
         let digits = 0;
         async.doWhilst(
             callback => {
                 let ext;
                 if (0 === digits) {
-                    ext = 'QWK';
+                    ext = first;
                 } else if (digits < 10) {
-                    ext = `QW${digits}`;
+                    ext = `${two}${digits}`;
                 } else if (digits < 100) {
-                    ext = `Q${digits}`;
+                    ext = `${one}${digits}`;
                 } else {
                     return callback(
                         Errors.UnexpectedState(
@@ -1602,7 +1680,7 @@ class QWKPacketWriter extends EventEmitter {
         return QWKMessageStatusCodes.UnreadPublic;
     }
 
-    _writeMessageHeader(message, totalBlocks) {
+    _writeMessageHeader(message, totalBlocks, replyTo = null) {
         const asciiNum = (n, l) => {
             if (isNaN(n)) {
                 return '';
@@ -1631,7 +1709,12 @@ class QWKPacketWriter extends EventEmitter {
 
         const header = Buffer.alloc(QWKMessageBlockSize, ' ');
         header.write(this._qwkMessageStatus(message), 0, 1, 'ascii');
-        header.write(asciiNum(message.messageId), 1, 'ascii');
+        //  a reply packet carries the conference here, a .QWK the message
+        header.write(
+            asciiNum(this._isReply() ? conferenceNumber : message.messageId, 7),
+            1,
+            'ascii'
+        );
         header.write(
             message.modTimestamp.format(QWKHeaderTimestampFormat),
             8,
@@ -1642,7 +1725,15 @@ class QWKPacketWriter extends EventEmitter {
         header.write(message.fromUserName.substr(0, 25), 46, 'ascii');
         header.write(message.subject.substr(0, 25), 71, 'ascii');
         header.write(' '.repeat(12), 96, 'ascii'); //  we don't use the password field
-        header.write(asciiNum(message.replyToMsgId), 108, 'ascii');
+        //  the number the network gave the message answered, for a reply
+        //  packet; a local ID would point the hub at some other message
+        header.write(
+            this._isReply()
+                ? asciiNum(_.get(replyTo, 'num') || 0, 8)
+                : asciiNum(message.replyToMsgId),
+            108,
+            'ascii'
+        );
         header.write(asciiTotalBlocks, 116, 'ascii');
         header.writeUInt8(QWKMessageActiveStatus.Active, 122);
         header.writeUInt16LE(conferenceNumber, 123);
@@ -1652,6 +1743,11 @@ class QWKPacketWriter extends EventEmitter {
         this.messagesStream.write(header);
 
         return true;
+    }
+
+    _exportedFrom(message) {
+        const id = this.options.systemID || (this._isReply() ? null : this.options.bbsID);
+        return id ? `${id} ${message.areaTag} ${message.messageId}` : undefined;
     }
 
     _getMessageConferenceNumberByAreaTag(areaTag) {
@@ -1808,11 +1904,11 @@ class QWKPacketWriter extends EventEmitter {
 
     _makeSynchronetTimestamp(ts) {
         const syncTimestamp = ts.format('YYYYMMDDHHmmssZZ');
-        const syncTZ = UTCOffsetToSMBTZ[ts.format('Z')] || '0000'; //  :TODO: what if we don't have a map?
+        const syncTZ = utcOffsetMinutesToSMBTZ(ts.utcOffset());
         return `${syncTimestamp} ${syncTZ}`;
     }
 
-    _appendHeadersExtensionData(message, encoding) {
+    _appendHeadersExtensionData(message, encoding, replyTo = null) {
         const messageData = {
             //  Synchronet style
             Utf8: 'utf8' === encoding ? 'true' : 'false',
@@ -1820,7 +1916,9 @@ class QWKPacketWriter extends EventEmitter {
 
             WhenWritten: this._makeSynchronetTimestamp(message.modTimestamp),
             // WhenImported    : '',   //  :TODO: only if we have a imported time from another external system?
-            ExportedFrom: `${this.options.systemID} ${message.areaTag} ${message.messageId}`,
+            //  this system's QWK-ID, if known: bbsID is that of the
+            //  system a reply packet is for
+            ExportedFrom: this._exportedFrom(message),
             Sender: message.fromUserName,
 
             //  :TODO: if exporting for QWK-Net style/etc.
@@ -1840,10 +1938,15 @@ class QWKPacketWriter extends EventEmitter {
             //  :TODO: Only set if not imported:
             Tags: message.hashTags.join(' '),
 
-            //  :TODO: Needs tested with Sync/etc.; Sync wants Conference *numbers*
+            //  Synchronet wants the conference *number*, and a reply packet
+            //  has nothing else to go by
+            //  :TODO: Needs tested with Sync/etc. for .QWK too
             Conference: message.isPrivate()
                 ? '0'
-                : getMessageConfTagByAreaTag(message.areaTag),
+                : this._isReply()
+                  ? String(this._getMessageConferenceNumberByAreaTag(message.areaTag))
+                  : getMessageConfTagByAreaTag(message.areaTag),
+            'In-Reply-To': _.get(replyTo, 'messageId'),
 
             //  ENiGMA Headers
             MessageUUID: message.messageUuid,
@@ -1899,6 +2002,7 @@ class QWKPacketWriter extends EventEmitter {
 module.exports = {
     buildConferenceMap,
     smbTZToUTCOffsetMinutes,
+    utcOffsetMinutesToSMBTZ,
     QWKPacketReader,
     QWKPacketWriter,
 };
