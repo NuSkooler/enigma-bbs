@@ -26,8 +26,9 @@
 //                    as in the standard archives
 //
 //  and the ZIP comment comes from ZIPCMT.TXT (22 lines of 79 columns at most).
-//  Entry order matters: a BBS takes an upload's description from the first
-//  entry that matches its patterns, so FILE_ID.ANS goes before FILE_ID.DIZ.
+//  Entry order matters: many BBSes take an upload's description from the
+//  first entry that matches their patterns, so FILE_ID.ANS goes before
+//  FILE_ID.DIZ (ENiGMA½ prefers FILE_ID.ANS whatever the order).
 //
 //  Templates are CP437 (the EXTRACT scripts plain ASCII). Their line ends
 //  become CR LF (LF for EXTRACT.SH), trailing blanks and a SAUCE record are
