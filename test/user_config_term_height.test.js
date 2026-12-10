@@ -129,4 +129,15 @@ describe('user config: resolveTermHeight (#1169)', () => {
         assert.equal(resolveTermHeight('121', '120', 24), 121);
         assert.equal(resolveTermHeight('120', '120', 24), 120);
     });
+
+    it('uses the field size when it is known', () => {
+        //  "##" field: "12" filled it, so it is the truncation
+        assert.equal(resolveTermHeight('12', '120', 24, 2), 120);
+        //  "##" field, one digit typed: the user's choice
+        assert.equal(resolveTermHeight('5', '120', 24, 2), 120); // below the minimum
+        assert.equal(resolveTermHeight('99', '120', 24, 2), 99);
+        //  "###" field: nothing is truncated, so "12" is what they want
+        assert.equal(resolveTermHeight('12', '120', 24, 3), 12);
+        assert.equal(resolveTermHeight('130', '120', 24, 3), 130);
+    });
 });

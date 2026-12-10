@@ -47,8 +47,11 @@ const MciCodeIds = {
 //  truncated ("120" as "12"). Don't trust the form blindly:
 //
 //   * not a whole number of 10..999 rows: keep the current height
-//   * 100+ rows currently, and the submitted text is a shorter leading part
-//     of it ("12" or "1" of "120"): that is the mask, not an edit; keep it
+//   * 100+ rows currently, the field holds fewer digits than that, and the
+//     submitted text fills the field and is a leading part of it ("12" of
+//     "120" in a "##" field): that is the mask, not an edit; keep it. With
+//     a "###" field (or when the field size isn't known and the text is
+//     shorter than the current height) the user typed it, so it is stored.
 //
 //  The current height is the stored one, else this session's, else 25.
 //  Anything else is the user's choice and is stored.
@@ -57,7 +60,7 @@ const TERM_HEIGHT_MIN = 10;
 const TERM_HEIGHT_MAX = 999;
 const TERM_HEIGHT_FALLBACK = 25;
 
-function resolveTermHeight(submitted, stored, sessionHeight) {
+function resolveTermHeight(submitted, stored, sessionHeight, fieldDigits) {
     const asHeight = v => {
         const text = String(v ?? '').trim();
         const n = /^\d{1,3}$/.test(text) ? parseInt(text, 10) : NaN;
@@ -73,11 +76,11 @@ function resolveTermHeight(submitted, stored, sessionHeight) {
 
     const currentText = String(current);
     const wantedText = String(wanted);
-    if (
-        current >= 100 &&
-        wantedText.length < currentText.length &&
-        currentText.startsWith(wantedText)
-    ) {
+    const fieldTruncates =
+        Number.isInteger(fieldDigits) && fieldDigits > 0
+            ? fieldDigits < currentText.length && wantedText.length === fieldDigits
+            : wantedText.length < currentText.length;
+    if (current >= 100 && fieldTruncates && currentText.startsWith(wantedText)) {
         return current;
     }
 
@@ -176,7 +179,8 @@ exports.getModule = class UserConfigModule extends MenuModule {
                         resolveTermHeight(
                             formData.value.termHeight,
                             self.client.user.properties[UserProps.TermHeight],
-                            self.client.term.termHeight
+                            self.client.term.termHeight,
+                            self.termHeightFieldDigits()
                         )
                     ),
                     [UserProps.ThemeId]:
@@ -242,6 +246,14 @@ exports.getModule = class UserConfigModule extends MenuModule {
 
     getMenuView(viewId) {
         return this.viewControllers.menu.getView(viewId);
+    }
+
+    //  digit slots in the term height field's mask, if it has one (#1169)
+    termHeightFieldDigits() {
+        const view = this.getMenuView(MciCodeIds.TermHeight);
+        const mask = view && 'string' === typeof view.maskPattern ? view.maskPattern : '';
+        const digits = mask.split('').filter(c => '#A@&'.includes(c)).length;
+        return digits > 0 ? digits : undefined;
     }
 
     mciReady(mciData, cb) {
