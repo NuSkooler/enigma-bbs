@@ -180,6 +180,9 @@ function prepareOTP(otpType, options, cb) {
 //
 function verifyFactor2_OTP(user, token, log, cb) {
     const refused = err => cb(err, true);
+    //  a code was checked and was wrong (counted as a failed login), whatever
+    //  |err| says: the failure may have locked the account
+    const wrongCode = err => cb(err, true, true);
 
     //  the account as stored now
     const fresh = User.refreshLockProperties(user.userId, user.properties);
@@ -231,10 +234,10 @@ function verifyFactor2_OTP(user, token, log, cb) {
             if (!(now instanceof Error)) {
                 const nowErr = User.accountStatusError(now);
                 if (nowErr) {
-                    return refused(nowErr);
+                    return wrongCode(nowErr);
                 }
             }
-            return refused(err);
+            return wrongCode(err);
         });
     });
 }

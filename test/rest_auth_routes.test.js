@@ -719,6 +719,7 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
             }
             //  the last one is answered as an expired challenge, and drops it
             assert.equal(json(last).otpRequired, undefined);
+            assert.match(json(last).detail, /log in again/);
             assert.equal(routes._otpFailures.get(otpUserId).count, limit);
             assert.equal(prop('account_status'), String(User.AccountStatus.active));
 
@@ -747,6 +748,38 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
             });
             assert.equal(ok.status, 200);
             assert.equal(routes._otpFailures.has(otpUserId), false);
+        });
+
+        it('counts a wrong code that locks the account toward the per-account limit', async () => {
+            const routes = require('../core/rest/routes/auth');
+            configModule.get().users.failedLogin.lockAccount = 2;
+            configModule.get().users.failedLogin.disconnect = 0; //  3 per challenge
+            const ctx = makeRoutes();
+
+            const { challenge } = json(await loginStep1(ctx));
+            const first = await ctx.request('login/otp', { challenge, otp: '000000' });
+            assert.equal(json(first).otpRequired, true);
+            //  this one locks the account: answered as the lock, still counted
+            const second = await ctx.request('login/otp', { challenge, otp: '000000' });
+            assert.equal(second.status, 401);
+            assert.equal(json(second).otpRequired, undefined);
+            assert.equal(prop('account_status'), String(User.AccountStatus.locked));
+            assert.equal(routes._otpFailures.get(otpUserId).count, 2);
+        });
+
+        it('settles an attempt once, however often it is called', () => {
+            const routes = require('../core/rest/routes/auth');
+            const userId = 999999;
+            routes._otpFailures.delete(userId);
+            const settle = routes._countOtpAttempt(userId);
+            settle('wrong');
+            settle('other'); //  a second callback must not take the count back
+            assert.equal(routes._otpFailures.get(userId).count, 1);
+            const again = routes._countOtpAttempt(userId);
+            again('right');
+            again('other');
+            assert.equal(routes._otpFailures.has(userId), false);
+            routes._otpFailures.delete(userId);
         });
 
         it('gives the code step its own rate limit bucket, with the login’s budget', async () => {

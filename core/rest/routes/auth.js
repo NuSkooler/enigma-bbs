@@ -166,7 +166,13 @@ function countOtpAttempt(userId) {
     }
     entry.count += 1;
 
+    //  settled once: a second call (a callback called twice) does nothing
+    let settled = false;
     return how => {
+        if (settled) {
+            return;
+        }
+        settled = true;
         if ('right' === how) {
             otpFailures.delete(userId);
         } else if ('other' === how && otpFailures.get(userId) === entry) {
@@ -254,6 +260,7 @@ exports._otpChallenges = otpChallenges;
 exports._otpFailures = otpFailures;
 exports._OTP_FAILURES_LIMIT = OTP_FAILURES_LIMIT;
 exports._OTP_CHALLENGES_PER_USER = OTP_CHALLENGES_PER_USER;
+exports._countOtpAttempt = countOtpAttempt;
 
 exports.register = function register(webServer, log) {
     webServer.addRoute({
@@ -443,7 +450,7 @@ function _loginOtpHandler(req, resp, webServer, log) {
             //  a token that looks like a code, as the terminal takes it
             const otp = body.otp.trim();
 
-            verifyFactor2_OTP(user, otp, log, (verifyErr, wasRefused) => {
+            verifyFactor2_OTP(user, otp, log, (verifyErr, wasRefused, codeWasWrong) => {
                 if (!verifyErr) {
                     settleAttempt('right');
                     return user.clearFailedLogins(clearErr => {
@@ -468,9 +475,11 @@ function _loginOtpHandler(req, resp, webServer, log) {
                     'REST API login failed: second factor (2FA/OTP) refused'
                 );
 
+                //  a code checked and wrong counts, even one that locked the
+                //  account; only a plain wrong code keeps the challenge
+                settleAttempt(codeWasWrong ? 'wrong' : 'other');
                 const wrongCode =
                     wasRefused && ErrorReasons.Invalid2FA === verifyErr.reasonCode;
-                settleAttempt(wrongCode ? 'wrong' : 'other');
                 entry.attemptsLeft -= 1;
                 if (
                     wrongCode &&
@@ -485,6 +494,12 @@ function _loginOtpHandler(req, resp, webServer, log) {
                         entry.expiresAt,
                         'Invalid one-time password'
                     );
+                }
+
+                //  this wrong code used up the account's allowance: answered
+                //  as every refusal after it is
+                if (codeWasWrong && isOtpRefused(entry.userId)) {
+                    return expired();
                 }
 
                 //  locked, disabled, out of attempts, or no second factor
