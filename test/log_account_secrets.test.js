@@ -1134,4 +1134,72 @@ describe('Log record masking, on every stream', function () {
         }
         assert.deepEqual(out.harmless, Harmless);
     });
+
+    it('masks a plain object under a secret name whole; only a key press is walked', () => {
+        const out = Log.hideSensitive({
+            secret: { base32: 'p1' },
+            privateKey: { pem: 'p2' },
+            password: { a: 'p3' },
+            otp: { code: 'p4' },
+            key: { name: 'enter', ctrl: false },
+            Key: { name: 'up' },
+        });
+        for (const name of ['secret', 'privateKey', 'password', 'otp']) {
+            assert.equal(out[name], '********', name);
+        }
+        assert.deepEqual(out.key, { name: 'enter', ctrl: false });
+        assert.deepEqual(out.Key, { name: 'up' });
+    });
+
+    it('masks other credential names: any *token*, api_key, authorization, cookie', () => {
+        const names = [
+            'resetToken',
+            'accessToken',
+            'session_token',
+            'api_key',
+            'private_key',
+            'passwd',
+            'Authorization',
+            'cookie',
+            'jwt',
+            'backupCodes',
+        ];
+        const out = Log.hideSensitive(
+            Object.fromEntries(names.map((name, i) => [name, `v${i}`]))
+        );
+        for (const name of names) {
+            assert.equal(out[name], '********', name);
+        }
+    });
+
+    it('refuses a stream that cannot be written to when it is added', () => {
+        assert.throws(
+            () =>
+                Log.createLogger({
+                    name: 'x',
+                    streams: [{ type: 'stream', stream: {} }],
+                }),
+            TypeError
+        );
+        assert.throws(
+            () => Log.createLogger({ name: 'x', streams: [{ type: 'raw', stream: {} }] }),
+            TypeError
+        );
+    });
+
+    it("the placeholder line does not quote the serialization error's message", async () => {
+        const { logger, filePath } = makeFileLogger();
+        const record = {};
+        Object.defineProperty(record, 'boom', {
+            enumerable: true,
+            get() {
+                throw new Error(Canaries.deepPassword);
+            },
+        });
+        logger.info({ record }, 'throwing getter');
+        await flushed();
+        const text = fs.readFileSync(filePath, 'utf8');
+        assertClean(text, 'log file');
+        assert.ok(/could not be serialized \(Error\)/.test(text), text);
+    });
 });

@@ -31,17 +31,31 @@ const SensitiveKeyNames = new Set(
         'otp',
         'secret',
         'privateKey',
+        'api_key',
+        'private_key',
+        'passwd',
+        'authorization',
+        'cookie',
+        'jwt',
+        'backupCodes',
         ...UserProps.SecretProperties,
     ].map(name => name.toLowerCase())
 );
 
 //
 //  ...and any name with one of these in it: newPassword, jwtSecret,
-//  otpSecret, sshPrivateKey, privateKeyPass and the like. Short words such as
-//  |key| or |pass| would match far too much (keyName, passThrough), so they
-//  only count as the whole name.
+//  otpSecret, sshPrivateKey, privateKeyPass, resetToken, accessToken and the
+//  like. Short words such as |key| or |pass| would match far too much
+//  (keyName, passThrough), so they only count as the whole name.
 //
-const SensitiveKeyNameParts = ['password', 'secret', 'privatekey'];
+const SensitiveKeyNameParts = ['password', 'secret', 'privatekey', 'token'];
+
+//
+//  A plain object under one of these names is walked into rather than
+//  masked whole: formData.key and a keyboard trace's |key| are key presses.
+//  Under any other sensitive name, a plain object is masked like any value.
+//
+const WalkableSensitiveKeyNames = new Set(['key']);
 
 function isSensitiveKeyName(keyName) {
     if ('string' !== typeof keyName || '' === keyName) {
@@ -58,8 +72,9 @@ const MaskedValue = '********';
 
 //
 //  A JSON.stringify() replacer that masks the value under a sensitive name,
-//  unless it is empty or a plain object: that is walked into instead
-//  (formData.key can be a key press). The holder's own value is checked, not
+//  unless it is empty, or a plain object under a walkable name (see
+//  WalkableSensitiveKeyNames): that is walked into instead. The holder's
+//  own value is checked, not
 //  what toJSON() made of it, so a Buffer or Map is masked rather than
 //  written out piecemeal. Given a Set, it also writes "[Circular]" for an
 //  object it has already been through, as bunyan.safeCycles() does.
@@ -68,7 +83,10 @@ function sensitiveValueReplacer(seen) {
     return function (keyName, value) {
         if (isSensitiveKeyName(keyName)) {
             const raw = this[keyName];
-            if (!(_.isNil(raw) || '' === raw || _.isPlainObject(raw))) {
+            const walkable =
+                _.isPlainObject(raw) &&
+                WalkableSensitiveKeyNames.has(keyName.toLowerCase());
+            if (!(_.isNil(raw) || '' === raw || walkable)) {
                 return MaskedValue;
             }
         }
@@ -125,7 +143,10 @@ function recordJson(rec) {
                 msg: 'string' === typeof r.msg ? r.msg : '',
                 time: r.time,
                 v: r.v,
-                logError: `Log record could not be serialized: ${e.message}`,
+                //  the error's name only: its message could quote the value
+                logError: `Log record could not be serialized (${
+                    (e && e.name) || 'Error'
+                })`,
             });
         }
         if (cacheable) {
@@ -216,11 +237,16 @@ function maskingStream(s) {
             break;
 
         case 'stream':
-            target = new MaskedTextStream(s.stream);
-            break;
-
         case 'raw':
-            target = new MaskedRecordStream(s.stream);
+            //  bunyan checks this when the stream is added; keep failing there
+            //  rather than at the first log call
+            if (!s.stream || 'function' !== typeof s.stream.write) {
+                throw new TypeError(`"${streamType(s)}" log stream is not writable`);
+            }
+            target =
+                'raw' === streamType(s)
+                    ? new MaskedRecordStream(s.stream)
+                    : new MaskedTextStream(s.stream);
             break;
 
         default:
@@ -239,7 +265,8 @@ function maskingStream(s) {
 //  A bunyan Logger whose every stream masks (see maskingStream()). Streams
 //  given at creation, added later with addStream(), and those of a child
 //  logger (bunyan makes a child with its parent's constructor) all go
-//  through here.
+//  through here. Every wrapped stream is 'raw' to bunyan, so its
+//  reopenFileStreams() (unused here) finds no file streams to reopen.
 //
 class MaskingLogger extends bunyan {
     addStream(s, defaultLevel) {
