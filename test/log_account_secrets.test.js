@@ -504,6 +504,11 @@ describe('Account secrets out of serialized users and logs', function () {
                 mrc.maskPasswordCommand('identify hunter2'),
                 'identify ********'
             );
+            //  leading blanks (/quote with two spaces) still masked
+            assert.equal(
+                mrc.maskPasswordCommand('  identify hunter2'),
+                'identify ********'
+            );
             assert.equal(mrc.maskPasswordCommand('UPDATE site x'), 'UPDATE site x');
             assert.equal(mrc.maskPasswordCommand('IAMHERE'), 'IAMHERE');
         });
@@ -654,7 +659,7 @@ describe('Account secrets out of serialized users and logs', function () {
             assert.equal(subjectForLog(undefined, 'Hello there'), 'Hello there');
         });
 
-        it('an exported request to AreaFix is logged without its subject', done => {
+        it('an exported NetMail is logged without its subject, whatever the robot', done => {
             const lines = [];
             let logger = makeCapturingLogger(lines);
             const { getModule } = loadWithLogger(
@@ -676,19 +681,20 @@ describe('Account secrets out of serialized users and logs', function () {
                 toUserName: 'AreaFix',
                 subject: 'reqpass-777',
             });
+            //  a robot under another name (a configured rescanTo, say)
             record.call(fake, {
-                messageUuid: 'b0c5e3c6-0000-4000-8000-000000000002',
-                toUserName: 'Bob Smith',
-                subject: 'Hello there',
+                messageUuid: 'b0c5e3c6-0000-4000-8000-000000000003',
+                toUserName: 'SQAFIX',
+                subject: 'rescanpass-888',
             });
-
             setImmediate(() => {
                 logger = undefined;
                 const exported = lines.filter(l => l.includes('Message exported'));
                 assert.equal(exported.length, 2, lines.join(''));
                 assert.ok(!exported[0].includes('reqpass-777'), exported[0]);
                 assert.ok(exported[0].includes('000000000001'), exported[0]);
-                assert.ok(exported[1].includes('Hello there'), exported[1]);
+                assert.ok(!exported[1].includes('rescanpass-888'), exported[1]);
+                assert.ok(exported[1].includes('000000000003'), exported[1]);
                 return done();
             });
         });

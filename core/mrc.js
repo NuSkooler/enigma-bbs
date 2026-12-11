@@ -23,7 +23,7 @@ const moment = require('moment');
 //  MRC server commands whose argument is a password. The input history leaves
 //  them out (as /identify etc.), and the log shows the verb only.
 //
-const PasswordCommandRegExp = /^(identify|register|roompass|update\s+password)\b/i;
+const PasswordCommandRegExp = /^\s*(identify|register|roompass|update\s+password)\b/i;
 
 function maskPasswordCommand(command) {
     if ('string' !== typeof command) {

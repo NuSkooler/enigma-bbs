@@ -6,7 +6,7 @@ const persistMessage = require('./message_area.js').persistMessage;
 const UserProps = require('./user_property.js');
 const { hasMessageConfAndAreaWrite } = require('./message_area.js');
 const { AddressFlavor } = require('./message_const.js');
-const { subjectForLog } = require('./ftn_util.js');
+const Message = require('./message.js');
 
 const async = require('async');
 
@@ -66,8 +66,11 @@ exports.getModule = class AreaPostFSEModule extends FullScreenEditorModule {
                     self.client.log.info(
                         {
                             to: msg.toUserName,
-                            //  not to a robot: the subject is its password
-                            subject: subjectForLog(msg.toUserName, msg.subject),
+                            //  no subject for private mail: a NetMail to a
+                            //  robot (AreaFix, ...) carries its password there
+                            subject: Message.isPrivateAreaTag(msg.areaTag)
+                                ? undefined
+                                : msg.subject,
                             uuid: msg.messageUuid,
                         },
                         `User "${self.client.user.username}" posted message to "${msg.toUserName}" (${msg.areaTag})`

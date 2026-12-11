@@ -2299,11 +2299,8 @@ function FTNMessageScanTossModule() {
                                 {
                                     error: err.message,
                                     msgUuid,
-                                    //  not to a robot: the subject is its password
-                                    subject: ftnUtil.subjectForLog(
-                                        message.toUserName,
-                                        message.subject
-                                    ),
+                                    //  no subject: a NetMail to a robot carries its
+                                    //  password there, whatever the robot is called
                                     dest,
                                 },
                                 'Failed to export NetMail'
@@ -8417,10 +8414,11 @@ FTNMessageScanTossModule.prototype.record = function (message) {
         return;
     }
 
-    //  not the subject of a request to a robot: it is the request password
+    //  no NetMail subject: a request to a robot (AreaFix, a configured
+    //  rescanTo, ...) carries its password there, whatever the robot is called
     const info = {
         uuid: message.messageUuid,
-        subject: ftnUtil.subjectForLog(message.toUserName, message.subject),
+        subject: this.isNetMailMessage(message) ? undefined : message.subject,
     };
 
     function exportLog(err) {
