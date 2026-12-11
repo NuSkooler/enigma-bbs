@@ -761,7 +761,7 @@ describe('Log record masking, on every stream', function () {
     function logEverything(logger) {
         logger.info(
             {
-                //  the original leak's shape: a user under an unlisted name
+                //  a whole user logged under a field name with no serializer
                 userStatEvent: { user: makeUser(9100), statName: 'login_count' },
                 deep: { a: { b: [{ c: { password: Canaries.deepPassword } }] } },
                 list: [{ token: Canaries.arrayToken }, { harmless: Harmless.keyword }],
