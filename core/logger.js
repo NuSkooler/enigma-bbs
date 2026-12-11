@@ -10,16 +10,32 @@ const UserProps = require('./user_property.js');
 
 //
 //  Field names whose values hideSensitive() masks, wherever they are nested:
-//  what a user types as a secret, and the account secrets a user's
-//  properties hold.
+//  what a user types as a secret (a 2FA login form's code is |token|), door
+//  and service credentials in a menu's config, and the account secrets a
+//  user's properties hold. Matched without regard to case; any name with
+//  "password" in it (newPassword, passwordConfirm, ...) is masked as well.
 //
-const SensitiveKeyNames = new Set([
-    'password',
-    'passwordConfirm',
-    'key',
-    'authCode',
-    ...UserProps.SecretProperties,
-]);
+const SensitiveKeyNames = new Set(
+    [
+        'password',
+        'passwordConfirm',
+        'key',
+        'authCode',
+        'sysCode',
+        'schemeCode',
+        'token',
+        'otp',
+        ...UserProps.SecretProperties,
+    ].map(name => name.toLowerCase())
+);
+
+function isSensitiveKeyName(keyName) {
+    if ('string' !== typeof keyName || '' === keyName) {
+        return false;
+    }
+    const lower = keyName.toLowerCase();
+    return SensitiveKeyNames.has(lower) || lower.includes('password');
+}
 
 const MaskedValue = '********';
 
@@ -114,9 +130,11 @@ module.exports = class Log {
         };
 
         //  try to remove sensitive info by default, e.g. 'password' fields
-        ['formData', 'formValue', 'user', 'properties'].forEach(keyName => {
-            serializers[keyName] = fd => Log.hideSensitive(fd);
-        });
+        ['formData', 'formValue', 'user', 'properties', 'config', 'extraArgs'].forEach(
+            keyName => {
+                serializers[keyName] = fd => Log.hideSensitive(fd);
+            }
+        );
 
         return serializers;
     }
@@ -140,21 +158,22 @@ module.exports = class Log {
         try {
             //
             //  A replacer, as we don't know how deeply nested the fields we
-            //  want to seek and destroy may be. Strings, numbers and arrays
-            //  (backup codes) are masked; an object under one of these names
-            //  is walked into instead (formData.key can be a key press).
+            //  want to seek and destroy may be. A value under one of these
+            //  names is masked, unless it is a plain object: that is walked
+            //  into instead (formData.key can be a key press). The holder's
+            //  own value is checked, not what toJSON() made of it, so a
+            //  Buffer or Map is masked rather than written out piecemeal.
             //
             return JSON.parse(
-                JSON.stringify(obj, (keyName, value) => {
-                    if (
-                        SensitiveKeyNames.has(keyName) &&
-                        !_.isNil(value) &&
-                        '' !== value &&
-                        (!_.isObject(value) || Array.isArray(value))
-                    ) {
-                        return MaskedValue;
+                JSON.stringify(obj, function (keyName, value) {
+                    if (!isSensitiveKeyName(keyName)) {
+                        return value;
                     }
-                    return value;
+                    const raw = this[keyName];
+                    if (_.isNil(raw) || '' === raw || _.isPlainObject(raw)) {
+                        return value;
+                    }
+                    return MaskedValue;
                 })
             );
         } catch (e) {

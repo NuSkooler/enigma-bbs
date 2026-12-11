@@ -4,10 +4,27 @@ const Config = require('./config').get;
 //  deps
 const paths = require('path');
 const bunyan = require('bunyan');
-const { get, omit } = require('lodash');
+const { get, omit, mapValues } = require('lodash');
 
 //  Request headers that carry a login: never written to the log.
-const CredentialHeaders = ['authorization', 'proxy-authorization', 'cookie'];
+const CredentialHeaders = Object.freeze([
+    'authorization',
+    'proxy-authorization',
+    'cookie',
+]);
+
+//
+//  A one-time token (password reset, 2FA enrollment) in a query string, as
+//  ?token=... or &token=...: in the request URL itself, and in any header
+//  that repeats it -- Referer, or a proxy's x-original-uri and the like.
+//
+const LinkTokenRegExp = /((?:^|[?&;\s])token=)[^&#;\s]*/gi;
+
+function maskLinkToken(value) {
+    return 'string' === typeof value
+        ? value.replace(LinkTokenRegExp, '$1********')
+        : value;
+}
 
 //
 //  bunyan's |req| serializer, without what would let someone reading the log
@@ -20,11 +37,13 @@ function serializeRequest(req) {
         if (out === req) {
             out = Object.assign({}, req); //  not a request: copy, don't edit the caller's
         }
-        if (out.headers) {
-            out.headers = omit(out.headers, CredentialHeaders);
+        if (out.headers && 'object' === typeof out.headers) {
+            out.headers = mapValues(omit(out.headers, CredentialHeaders), value =>
+                Array.isArray(value) ? value.map(maskLinkToken) : maskLinkToken(value)
+            );
         }
         if ('string' === typeof out.url) {
-            out.url = out.url.replace(/([?&]token=)[^&#]*/gi, '$1********');
+            out.url = maskLinkToken(out.url);
         }
     }
     return out;
@@ -53,5 +72,10 @@ module.exports = class WebLog {
 
     static serializeRequest(req) {
         return serializeRequest(req);
+    }
+
+    //  request headers that carry a login, lower case as Node gives them
+    static get CredentialHeaders() {
+        return CredentialHeaders;
     }
 };

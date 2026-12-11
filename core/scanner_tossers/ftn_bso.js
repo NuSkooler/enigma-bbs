@@ -2299,7 +2299,11 @@ function FTNMessageScanTossModule() {
                                 {
                                     error: err.message,
                                     msgUuid,
-                                    subject: message.subject,
+                                    //  not to a robot: the subject is its password
+                                    subject: ftnUtil.subjectForLog(
+                                        message.toUserName,
+                                        message.subject
+                                    ),
                                     dest,
                                 },
                                 'Failed to export NetMail'
@@ -2888,11 +2892,14 @@ function FTNMessageScanTossModule() {
                             msgId: truncateForLog(skipped.msgId),
                             from: skipped.fromUserName,
                             to: skipped.toUserName,
-                            subject: skipped.subject,
+                            subject: ftnUtil.subjectForLog(
+                                skipped.toUserName,
+                                skipped.subject
+                            ),
                             bodyLength: skipped.bodyLength,
                             maxMessageLength: skipped.maxMessageLength,
                         },
-                        `Message "${skipped.subject}" in packet ${paths.basename(
+                        `Message in packet ${paths.basename(
                             packetPath
                         )} is longer than maxMessageLength (${skipped.bodyLength} > ${
                             skipped.maxMessageLength
@@ -2968,11 +2975,14 @@ function FTNMessageScanTossModule() {
                                 Log.info(
                                     {
                                         area: localAreaTag,
-                                        subject: message.subject,
+                                        subject: ftnUtil.subjectForLog(
+                                            message.toUserName,
+                                            message.subject
+                                        ),
                                         uuid: message.messageUuid,
                                         MSGID: msgId,
                                     },
-                                    `Skipping duplicate message "${message.subject}" in ${localAreaTag}`
+                                    `Skipping duplicate message in ${localAreaTag}`
                                 );
 
                                 return next(null);
@@ -8163,14 +8173,7 @@ FTNMessageScanTossModule.prototype.recordPendingAreaFixRequests = function (
 };
 
 //  Robot usernames these replies arrive from; also reserved in config_default
-const AreaFixRobotNames = [
-    'areafix',
-    'areamgr',
-    'allfix',
-    'filefix',
-    'filemgr',
-    'echomail',
-];
+const AreaFixRobotNames = ftnUtil.AreaFixRobotNames;
 
 FTNMessageScanTossModule.prototype.handleAreaFixReply = function (message, cb) {
     const self = this;
@@ -8414,7 +8417,11 @@ FTNMessageScanTossModule.prototype.record = function (message) {
         return;
     }
 
-    const info = { uuid: message.messageUuid, subject: message.subject };
+    //  not the subject of a request to a robot: it is the request password
+    const info = {
+        uuid: message.messageUuid,
+        subject: ftnUtil.subjectForLog(message.toUserName, message.subject),
+    };
 
     function exportLog(err) {
         if (err) {
