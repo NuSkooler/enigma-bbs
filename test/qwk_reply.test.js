@@ -7,7 +7,11 @@ const paths = require('path');
 
 const ArchiveUtil = require('../core/archive_util.js');
 const configModule = require('../core/config.js');
-const { QWKPacketReader, buildConferenceMap } = require('../core/qwk_mail_packet.js');
+const {
+    QWKPacketReader,
+    buildConferenceMap,
+    smbTZToUTCOffsetMinutes,
+} = require('../core/qwk_mail_packet.js');
 
 //
 //  A QWK reply packet: a single file named for the BBS it is going to,
@@ -45,8 +49,11 @@ const messageHeader = ({
     return b;
 };
 
-const textBlocks = text => {
-    const encoded = Buffer.from(text.replace(/\n/g, String.fromCharCode(QWKLF)), 'ascii');
+const textBlocks = (text, encoding = 'ascii') => {
+    const encoded = Buffer.from(
+        text.replace(/\n/g, String.fromCharCode(QWKLF)),
+        encoding
+    );
     const blocks = Math.ceil(encoded.length / BlockSize) || 1;
     const b = Buffer.alloc(blocks * BlockSize, 0x20);
     encoded.copy(b);
@@ -393,6 +400,130 @@ describe('QWK import: a header date that cannot be read (#1314)', () => {
                 Reader
             );
         });
+    });
+});
+
+//
+//  Synchronet's @TZ kludge names the zone of the writer's clock, which is what
+//  the header's date is in: the same clock time is read in that zone. Any
+//  zone smb_tzutc() understands is read, in either case, including the signed
+//  minutes current Synchronet writes.
+//
+describe('QWK import: the @TZ kludge', () => {
+    it('decodes Synchronet zones as smb_tzutc() does', () => {
+        assert.equal(smbTZToUTCOffsetMinutes('412C'), -300); //  US Eastern
+        assert.equal(smbTZToUTCOffsetMinutes('412c'), -300); //  as Synchronet writes it
+        assert.equal(smbTZToUTCOffsetMinutes('C12C'), -240); //  US Eastern, daylight
+        assert.equal(smbTZToUTCOffsetMinutes('C1E0'), -420); //  US Pacific, daylight
+        assert.equal(smbTZToUTCOffsetMinutes('103C'), 60); //  Berlin
+        assert.equal(smbTZToUTCOffsetMinutes('903c'), 120); //  Berlin, daylight
+        assert.equal(smbTZToUTCOffsetMinutes('114A'), 330); //  Bombay
+        assert.equal(smbTZToUTCOffsetMinutes('21E0'), -480); //  Vancouver
+        assert.equal(smbTZToUTCOffsetMinutes('fed4'), -300); //  signed minutes
+        assert.equal(smbTZToUTCOffsetMinutes('003c'), 60);
+        assert.equal(smbTZToUTCOffsetMinutes('0'), 0);
+        assert.equal(smbTZToUTCOffsetMinutes('xyz'), null);
+        assert.equal(smbTZToUTCOffsetMinutes(''), null);
+        assert.equal(smbTZToUTCOffsetMinutes(undefined), null);
+    });
+
+    const readWithTZ = (tz, cb) => {
+        readReplyPacket(
+            {
+                'ENIGMA.MSG': Buffer.concat([
+                    Buffer.alloc(BlockSize, 0x20),
+                    messageHeader({ confNumber: 1000, timestamp: '03-04-2605:06' }),
+                    textBlocks(`@TZ: ${tz}\nHello.`),
+                ]),
+            },
+            (err, messages) => {
+                assert.equal(err, null);
+                assert.equal(messages.length, 1);
+                assert.equal(messages[0].meta.QwkKludge['@TZ'], tz);
+                return cb(messages[0].modTimestamp);
+            }
+        );
+    };
+
+    it('reads the header time as the clock time in that zone', done => {
+        readWithTZ('412c', ts => {
+            assert.equal(ts.format('YYYY-MM-DD HH:mm Z'), '2026-03-04 05:06 -05:00');
+            assert.equal(ts.toISOString(), '2026-03-04T10:06:00.000Z');
+            done();
+        });
+    });
+
+    it('with a signed-minutes zone too', done => {
+        readWithTZ('fed4', ts => {
+            assert.equal(ts.toISOString(), '2026-03-04T10:06:00.000Z');
+            done();
+        });
+    });
+
+    it('east of UTC, with daylight time', done => {
+        readWithTZ('903C', ts => {
+            assert.equal(ts.format('YYYY-MM-DD HH:mm Z'), '2026-03-04 05:06 +02:00');
+            assert.equal(ts.toISOString(), '2026-03-04T03:06:00.000Z');
+            done();
+        });
+    });
+
+    it('a zone that cannot be read leaves the time as it was', done => {
+        readWithTZ('nope', ts => {
+            assert.equal(ts.format('YYYY-MM-DD HH:mm'), '2026-03-04 05:06');
+            done();
+        });
+    });
+});
+
+//
+//  HEADERS.DAT has one section per message; Utf8 is one of its keys, and a
+//  section need not carry it.
+//
+describe('QWK import: HEADERS.DAT', () => {
+    const withHeaders = (headersDat, text, encoding, cb) => {
+        const body = textBlocks(text, encoding);
+        readReplyPacket(
+            {
+                'ENIGMA.MSG': Buffer.concat([
+                    Buffer.alloc(BlockSize, 0x20),
+                    messageHeader({
+                        confNumber: 1000,
+                        blocks: 1 + body.length / BlockSize,
+                    }),
+                    body,
+                ]),
+                'HEADERS.DAT': headersDat,
+            },
+            cb
+        );
+    };
+
+    it('reads a message whose section has no Utf8 key', done => {
+        withHeaders(
+            '[80]\r\nSender = ANNE\r\n',
+            'Plain text.',
+            'ascii',
+            (err, messages) => {
+                assert.equal(err, null);
+                assert.equal(messages.length, 1);
+                assert.match(messages[0].message, /Plain text\./);
+                done();
+            }
+        );
+    });
+
+    it('reads the text as UTF-8 when the section says Utf8 = true', done => {
+        withHeaders(
+            '[80]\r\nUtf8 = true\r\n',
+            'Caf\u00e9 \u2014 ok',
+            'utf8',
+            (err, messages) => {
+                assert.equal(err, null);
+                assert.match(messages[0].message, /Caf\u00e9 \u2014 ok/);
+                done();
+            }
+        );
     });
 });
 
