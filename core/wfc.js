@@ -544,7 +544,9 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
                         this.logRingBuffer = new bunyan.RingBuffer({
                             limit: quickLogView.dimens.height || 24,
                         });
-                        Log.log.addStream({
+                        //  through Log.addStream(): its records are masked
+                        //  like the log file's
+                        Log.addStream({
                             name: 'wfc-ringbuffer',
                             type: 'raw',
                             level: logLevel,
@@ -614,10 +616,10 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
         //  Remove by stream identity, not by name: every WFC instance adds a
         //  stream under the same 'wfc-ringbuffer' name, so a name match removed
         //  *every* op's stream and silently froze the quick log of anyone else
-        //  still at the dashboard. bunyan shallow-copies the descriptor, so the
-        //  RingBuffer we passed is still the identity to match on.
+        //  still at the dashboard. Log.removeStream() matches the RingBuffer
+        //  we passed, behind the masking stream wrapped around it.
         if (this.logRingBuffer) {
-            _.remove(Log.log.streams, stream => stream.stream === this.logRingBuffer);
+            Log.removeStream(this.logRingBuffer);
         }
 
         Events.removeListener(

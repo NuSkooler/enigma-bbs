@@ -61,7 +61,8 @@ module.exports = class WebLog {
         serializers.req = serializeRequest;
         serializers.res = bunyan.stdSerializers.res;
 
-        const webLog = bunyan.createLogger({
+        //  masks sensitive values in every record, as the system log does
+        const webLog = Logger.createLogger({
             name: 'ENiGMA½',
             streams: [rotatingFile],
             serializers,

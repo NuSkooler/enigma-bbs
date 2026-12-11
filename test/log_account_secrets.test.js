@@ -57,9 +57,9 @@ function makeUser(userId = 9001) {
     return user;
 }
 
-//  a bunyan logger as Log.init() makes one, writing lines to |lines|
+//  a logger as Log.init() makes one, writing lines to |lines|
 function makeCapturingLogger(lines) {
-    return bunyan.createLogger({
+    return Log.createLogger({
         name: 'test',
         level: 'trace',
         serializers: Log.standardSerializers(),
@@ -698,5 +698,440 @@ describe('Account secrets out of serialized users and logs', function () {
                 return done();
             });
         });
+    });
+});
+
+//
+//  Every field of every record, on every stream: the log file (a rotating
+//  file, made as Log.init() makes it) and a raw RingBuffer (as the WFC quick
+//  log adds one), whatever a field is called and however deep the secret is.
+//
+describe('Log record masking, on every stream', function () {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const util = require('util');
+
+    //  values that must not reach any output
+    const Canaries = {
+        deepPassword: 'canary-deep-password-1f2e',
+        arrayToken: 'canary-array-token-3d4c',
+        mixedSecret: 'canary-mixed-secret-5b6a',
+        apiKey: 'canary-apikey-7980',
+        authPass: 'canary-smtp-pass-a1b2',
+        jwtSecret: 'canary-jwt-secret-c3d4',
+        privateKeyPass: 'canary-ssh-passphrase-e5f6',
+        bufferToken: 'canary-buffer-token-0a0b',
+        cyclePassword: 'canary-cycle-password-1c1d',
+        childToken: 'canary-child-token-2e2f',
+        simpleChildOtp: 'canary-simple-child-otp-3a3b',
+        doorKey: 'canary-bbslink-key-4c4d',
+    };
+    const AllNeedles = [...SecretNeedles, ...Object.values(Canaries)];
+
+    //  harmless fields that must still come through as they are
+    const Harmless = {
+        username: 'secretkeeper',
+        keyName: 'enter',
+        passThrough: 'yes-pass-through',
+        publicKey: 'ssh-ed25519 AAAAC3-public',
+        keyword: 'Seenby',
+        limitKey: 'pwResetGet',
+        addressKey: '203.0.113.9',
+        statusCode: 401,
+    };
+
+    function assertClean(text, what) {
+        for (const needle of AllNeedles) {
+            assert.ok(!text.includes(needle), `${what} contains "${needle}": ${text}`);
+        }
+        //  a Buffer would come out as bytes: no run of the canary's
+        const bytes = Buffer.from(Canaries.bufferToken).toJSON().data.join(',');
+        assert.ok(!text.includes(bytes), `${what} contains the Buffer's bytes`);
+    }
+
+    function cyclic() {
+        const obj = { label: 'loop', password: Canaries.cyclePassword };
+        obj.self = obj;
+        obj.list = [obj];
+        return obj;
+    }
+
+    //  one call that has every shape in it
+    function logEverything(logger) {
+        logger.info(
+            {
+                //  the original leak's shape: a user under an unlisted name
+                userStatEvent: { user: makeUser(9100), statName: 'login_count' },
+                deep: { a: { b: [{ c: { password: Canaries.deepPassword } }] } },
+                list: [{ token: Canaries.arrayToken }, { harmless: Harmless.keyword }],
+                PassWord: 'canary-not-listed-but-masked',
+                SECRET: Canaries.mixedSecret,
+                APIKEY: Canaries.apiKey,
+                transport: {
+                    host: 'smtp.example',
+                    auth: { user: 'mailer', pass: Canaries.authPass },
+                },
+                restApi: { jwtSecret: Canaries.jwtSecret },
+                ssh: { privateKeyPass: Canaries.privateKeyPass },
+                frame: { token: Buffer.from(Canaries.bufferToken) },
+                state: cyclic(),
+                door: { key: Canaries.doorKey, door: 'lord' },
+                harmless: Object.assign({}, Harmless),
+                keyPress: { key: { name: 'enter' } },
+            },
+            'everything %s',
+            'formatted'
+        );
+    }
+
+    let tempDir;
+    let savedLog;
+
+    beforeEach(() => {
+        tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'enig-logmask-'));
+        savedLog = Log.log;
+    });
+
+    afterEach(() => {
+        //  stop rotation timers before the files go
+        if (Log.log && Array.isArray(Log.log.streams)) {
+            Log.log.streams.forEach(s => {
+                [s.stream, s.stream && s.stream.stream].forEach(rfs => {
+                    if (rfs instanceof bunyan.RotatingFileStream) {
+                        clearTimeout(rfs.timeout);
+                    }
+                });
+            });
+        }
+        Log.log = savedLog;
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    //  a logger as Log.init() makes one, its rotating file in tempDir
+    function makeFileLogger(rotatingFile = {}) {
+        const filePath = path.join(tempDir, 'enigma-bbs.log');
+        const logger = Log.createLogger({
+            name: 'ENiGMA½',
+            streams: [
+                Object.assign(
+                    {
+                        type: 'rotating-file',
+                        fileName: 'enigma-bbs.log',
+                        path: filePath,
+                        period: '1d',
+                        count: 3,
+                        level: 'trace',
+                    },
+                    rotatingFile
+                ),
+            ],
+            serializers: Log.standardSerializers(),
+        });
+        Log.log = logger; //  for Log.flush(), addStream(), removeStream()
+        return { logger, filePath };
+    }
+
+    const flushed = () => new Promise(resolve => Log.flush(resolve));
+
+    function readLines(filePath) {
+        return fs
+            .readFileSync(filePath, 'utf8')
+            .split('\n')
+            .filter(l => l.length > 0);
+    }
+
+    function addRing(level = 'trace') {
+        const ring = new bunyan.RingBuffer({ limit: 50 });
+        Log.addStream({ name: 'wfc-ringbuffer', type: 'raw', level, stream: ring });
+        return ring;
+    }
+
+    it('the log file has no secret, under any field name or depth', async () => {
+        const { logger, filePath } = makeFileLogger();
+        logEverything(logger);
+        await flushed();
+
+        const lines = readLines(filePath);
+        assert.equal(lines.length, 1, lines.join('\n'));
+        assertClean(lines[0], 'log file');
+
+        const rec = JSON.parse(lines[0]);
+        assert.equal(rec.msg, 'everything formatted');
+        assert.deepEqual(rec.harmless, Harmless);
+        assert.equal(rec.userStatEvent.user.username, 'secretkeeper');
+        assert.equal(
+            rec.userStatEvent.user.properties[UserProps.RealName],
+            'Keeper Of Secrets'
+        );
+        assert.equal(rec.deep.a.b[0].c.password, '********');
+        assert.equal(rec.list[0].token, '********');
+        assert.equal(rec.list[1].harmless, 'Seenby');
+        assert.equal(rec.PassWord, '********');
+        assert.equal(rec.SECRET, '********');
+        assert.equal(rec.APIKEY, '********');
+        assert.equal(rec.transport.auth.user, 'mailer');
+        assert.equal(rec.transport.auth.pass, '********');
+        assert.equal(rec.transport.host, 'smtp.example');
+        assert.equal(rec.restApi.jwtSecret, '********');
+        assert.equal(rec.ssh.privateKeyPass, '********');
+        assert.equal(rec.frame.token, '********');
+        assert.equal(rec.door.key, '********');
+        assert.equal(rec.door.door, 'lord');
+        assert.deepEqual(rec.keyPress, { key: { name: 'enter' } });
+        assert.equal(rec.state.label, 'loop');
+        assert.equal(rec.state.password, '********');
+        assert.equal(rec.state.self, '[Circular]');
+        assert.equal(rec.name, 'ENiGMA½');
+        assert.equal(rec.level, bunyan.INFO);
+    });
+
+    it('a raw RingBuffer stream, as the WFC adds one, gets masked records', async () => {
+        const { logger, filePath } = makeFileLogger();
+        const ring = addRing();
+        logEverything(logger);
+        logger.debug(
+            { nodeId: 2, sessionId: 'abc', token: Canaries.arrayToken },
+            'second'
+        );
+        await flushed();
+
+        assert.equal(ring.records.length, 2);
+        assertClean(JSON.stringify(ring.records), 'RingBuffer');
+        assertClean(util.inspect(ring.records, { depth: null }), 'RingBuffer (inspect)');
+
+        const [first, second] = ring.records;
+        assert.ok(first.time instanceof Date, 'time is a Date, as bunyan gives it');
+        assert.equal(first.msg, 'everything formatted');
+        assert.deepEqual(first.harmless, Harmless);
+        assert.equal(second.nodeId, 2);
+        assert.equal(second.sessionId, 'abc');
+        assert.equal(second.level, bunyan.DEBUG);
+        assert.equal(second.token, '********');
+
+        //  the file got the same, unaffected by the second stream
+        const lines = readLines(filePath);
+        assert.equal(lines.length, 2);
+        lines.forEach(l => assertClean(l, 'log file'));
+    });
+
+    it('a child logger has its own fields masked too, simple or not', async () => {
+        const { logger, filePath } = makeFileLogger();
+        const ring = addRing();
+        const child = logger.child({
+            nodeId: 7,
+            session: { token: Canaries.childToken, kind: 'telnet' },
+        });
+        const simple = child.child({ otp: Canaries.simpleChildOtp, module: 'MRC' }, true);
+        child.info({ username: 'secretkeeper' }, 'child line');
+        simple.warn({ user: makeUser(9101) }, 'simple child line');
+        await flushed();
+
+        const lines = readLines(filePath);
+        assert.equal(lines.length, 2);
+        lines.forEach(l => assertClean(l, 'child log file'));
+        assertClean(JSON.stringify(ring.records), 'child RingBuffer');
+
+        const [a, b] = lines.map(l => JSON.parse(l));
+        assert.equal(a.nodeId, 7);
+        assert.equal(a.session.kind, 'telnet');
+        assert.equal(a.session.token, '********');
+        assert.equal(b.module, 'MRC');
+        assert.equal(b.otp, '********');
+        assert.equal(b.user.username, 'secretkeeper');
+    });
+
+    it('a stream added to a logger directly is masked as well', async () => {
+        const { logger } = makeFileLogger();
+        const ring = new bunyan.RingBuffer({ limit: 5 });
+        const text = [];
+        logger.addStream({ type: 'raw', level: 'trace', stream: ring });
+        logger.addStream({ level: 'trace', stream: { write: line => text.push(line) } });
+        logEverything(logger);
+        await flushed();
+
+        assert.equal(ring.records.length, 1);
+        assertClean(JSON.stringify(ring.records), 'direct RingBuffer');
+        assert.equal(text.length, 1);
+        assertClean(text[0], 'direct text stream');
+        assert.ok(text[0].endsWith(os.EOL));
+        assert.deepEqual(JSON.parse(text[0]).harmless, Harmless);
+    });
+
+    it('keeps levels, err stacks, and removes a RingBuffer by identity', async () => {
+        const { logger, filePath } = makeFileLogger({ level: 'info' });
+        const warnRing = addRing('warn');
+        const otherRing = addRing('trace');
+
+        logger.debug({ token: Canaries.arrayToken }, 'below the file level');
+        logger.info('info line');
+        const err = new Error('boom');
+        err.password = Canaries.deepPassword; //  not picked by the err serializer
+        logger.warn({ err, extra: { secret: Canaries.mixedSecret } }, 'warn line');
+        logger.error(err); //  log.error(err) form
+
+        Log.removeStream(warnRing);
+        logger.error('after removal');
+        await flushed();
+
+        const lines = readLines(filePath).map(l => JSON.parse(l));
+        assert.deepEqual(
+            lines.map(l => l.msg),
+            ['info line', 'warn line', 'boom', 'after removal']
+        );
+        assert.equal(lines[1].err.message, 'boom');
+        assert.ok(lines[1].err.stack.includes('boom'));
+        assert.equal(lines[1].extra.secret, '********');
+        assert.ok(lines[2].err.stack.includes('boom'));
+        assertClean(fs.readFileSync(filePath, 'utf8'), 'log file');
+
+        assert.deepEqual(
+            warnRing.records.map(r => r.msg),
+            ['warn line', 'boom'],
+            'the warn ring got warn and up, until removed'
+        );
+        assert.equal(otherRing.records.length, 5, 'the other ring is still attached');
+        assert.equal(
+            Log.log.streams.some(
+                s => s.stream === warnRing || s.stream.stream === warnRing
+            ),
+            false
+        );
+        assert.equal(Log.log.streams.length, 2);
+    });
+
+    it('rotates the masked file as configured', async () => {
+        //  a log file from before the last rotation time: bunyan rotates it
+        //  as soon as the stream opens, as it does at startup
+        const filePath = path.join(tempDir, 'enigma-bbs.log');
+        fs.writeFileSync(filePath, '{"msg":"from yesterday"}\n');
+        const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+        fs.utimesSync(filePath, old, old);
+
+        const { logger } = makeFileLogger({ period: '1d', count: 2 });
+        const rfs = Log.log.streams[0].stream.stream;
+        assert.ok(rfs instanceof bunyan.RotatingFileStream);
+        logger.info({ token: Canaries.arrayToken }, 'during rotation'); //  queued
+        if (rfs.rotating) {
+            await new Promise(resolve => rfs.once('drain', resolve));
+        }
+        logger.info({ password: Canaries.deepPassword }, 'after rotation');
+        await flushed();
+
+        assert.equal(
+            fs.readFileSync(`${filePath}.0`, 'utf8'),
+            '{"msg":"from yesterday"}\n'
+        );
+        const lines = readLines(filePath);
+        assert.deepEqual(
+            lines.map(l => JSON.parse(l).msg),
+            ['during rotation', 'after rotation']
+        );
+        lines.forEach(l => assertClean(l, 'rotated log file'));
+    });
+
+    it('the web log masks every field too', async () => {
+        const configModule = require('../core/config.js');
+        const previous = configModule._pushTestConfig({
+            paths: { logs: tempDir },
+            contentServers: {
+                web: {
+                    logging: {
+                        rotatingFile: {
+                            level: 'trace',
+                            type: 'rotating-file',
+                            fileName: 'enigma-bbs.web.log',
+                            period: '1d',
+                            count: 3,
+                        },
+                    },
+                },
+            },
+        });
+        //  web_log.js captured config.js's get when it was loaded: a fresh
+        //  copy sees the config pushed here; the cached one is put back
+        const resolved = require.resolve('../core/web_log.js');
+        const cached = require.cache[resolved];
+        let webLog;
+        try {
+            delete require.cache[resolved];
+            webLog = require(resolved).createWebLog();
+        } finally {
+            require.cache[resolved] = cached;
+            configModule._popTestConfig(previous);
+        }
+        Log.log = webLog; //  for flush() and the timer cleanup
+
+        webLog.child({ webHandler: 'RestApi' }).info(
+            {
+                req: {
+                    connection: { remoteAddress: '127.0.0.1', remotePort: 1 },
+                    method: 'POST',
+                    url: `/api/v1/auth?token=${Canaries.arrayToken}`,
+                    headers: { host: 'bbs.example', authorization: 'Bearer abc' },
+                },
+                body: { username: 'secretkeeper', password: Canaries.deepPassword },
+                result: { apiKey: Canaries.apiKey, user: makeUser(9102) },
+            },
+            'web line'
+        );
+        await flushed();
+
+        const text = fs.readFileSync(path.join(tempDir, 'enigma-bbs.web.log'), 'utf8');
+        assertClean(text, 'web log');
+        const rec = JSON.parse(text.trim());
+        assert.equal(rec.body.username, 'secretkeeper');
+        assert.equal(rec.body.password, '********');
+        assert.equal(rec.result.apiKey, '********');
+        assert.equal(rec.req.headers.host, 'bbs.example');
+        assert.ok(!('authorization' in rec.req.headers));
+        assert.equal(rec.webHandler, 'RestApi');
+    });
+
+    it('a record that cannot be serialized is replaced, not written raw', async () => {
+        const { logger, filePath } = makeFileLogger();
+        const ring = addRing();
+        logger.info({ big: 10n, password: Canaries.deepPassword }, 'bigint line');
+        await flushed();
+
+        const text = fs.readFileSync(filePath, 'utf8');
+        assertClean(text, 'log file');
+        const rec = JSON.parse(text.trim());
+        assert.equal(rec.msg, 'bigint line');
+        assert.ok(/could not be serialized/.test(rec.logError), text);
+        assertClean(JSON.stringify(ring.records), 'RingBuffer');
+    });
+
+    it('the WFC quick log adds and removes its RingBuffer through Log', () => {
+        const src = fs.readFileSync(require.resolve('../core/wfc.js'), 'utf8');
+        assert.ok(/Log\.addStream\(\{\s*name: 'wfc-ringbuffer'/.test(src));
+        assert.ok(src.includes('Log.removeStream(this.logRingBuffer)'));
+        assert.ok(!/Log\.log\.(addStream|streams)/.test(src));
+        assert.ok(!/bunyan\.createLogger/.test(src));
+    });
+
+    it('masks the newer names, whole or in part, and leaves the renamed fields alone', () => {
+        const out = Log.hideSensitive({
+            pass: 'p1',
+            Passphrase: 'p2',
+            apikey: 'p3',
+            secret: 'p4',
+            clientSecret: 'p5',
+            privateKey: 'p6',
+            sshPrivateKeyPem: 'p7',
+            harmless: Object.assign({}, Harmless),
+        });
+        for (const name of [
+            'pass',
+            'Passphrase',
+            'apikey',
+            'secret',
+            'clientSecret',
+            'privateKey',
+            'sshPrivateKeyPem',
+        ]) {
+            assert.equal(out[name], '********', name);
+        }
+        assert.deepEqual(out.harmless, Harmless);
     });
 });

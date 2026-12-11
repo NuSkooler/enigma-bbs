@@ -6653,7 +6653,7 @@ FTNMessageScanTossModule.prototype.processTicFilesInDirectory = function (
                                     Log.warn(
                                         {
                                             tic: fullPath,
-                                            key: w.key,
+                                            keyword: w.key, //  |key| is masked
                                             value: w.value,
                                             reason: w.reason,
                                         },
