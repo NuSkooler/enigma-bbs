@@ -419,6 +419,7 @@ describe('config schema against config_default.js', () => {
             'logging.rotatingFile.fileName',
             'logging.rotatingFile.level',
             'logging.rotatingFile.period',
+            'logging.traceUserKeyboardInput',
             'loginServers.ssh.enabled',
             'loginServers.ssh.firstMenu',
             'loginServers.ssh.firstMenuNewUser',

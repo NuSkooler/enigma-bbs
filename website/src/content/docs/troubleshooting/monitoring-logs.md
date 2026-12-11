@@ -24,6 +24,39 @@ tail -F /path/to/enigma-bbs/logs/enigma-bbs.log | bunyan
 
 See `bunyan --help` for more information on what you can do!
 
+## Log Levels
+
+`logging.rotatingFile.level` in `config.hjson` sets the lowest level written to `enigma-bbs.log`: `fatal`, `error`, `warn`, `info`, `debug` (the default) or `trace`.
+
+```hjson
+logging: {
+    rotatingFile: {
+        level: debug
+    }
+}
+```
+
+At every level, a field whose name marks it as a credential (`password`, `key`, `token`, `secret` and the like) is masked as `********`. Masking goes by field name only: a credential inside a door's `args`, or in what a user types, is not recognised.
+
+:::danger[trace is for debugging only]
+`trace` is meant to be very verbose, and it logs things the other levels never do:
+
+* **Door arguments.** A door's `args` and `preCmdArgs` are logged as they are passed, after variable substitution. Anything a door is given on its command line, such as a password, ends up in the log.
+* **Every key a user presses**, if `logging.traceUserKeyboardInput` is also `true`. That includes passwords as they are typed at login, so the log holds them in plain text.
+
+Turn `trace` and `traceUserKeyboardInput` on only while chasing a problem, turn them off again afterwards, and delete those logs (rotated copies too). Never share a `trace` log, or post one in a bug report, without reading it first.
+:::
+
+```hjson
+logging: {
+    rotatingFile: {
+        level: trace
+    }
+    //  logs every key pressed, passwords included -- see above
+    traceUserKeyboardInput: true
+}
+```
+
 ## Example
 Logs _without_ Bunyan:
 ```bash

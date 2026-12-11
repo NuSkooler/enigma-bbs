@@ -2599,6 +2599,11 @@
                         "^_": true
                     },
                     "additionalProperties": false
+                },
+                "traceUserKeyboardInput": {
+                    "description": "Log every key a user presses at trace, passwords included. For debugging input only; never leave it on.",
+                    "type": "boolean",
+                    "default": false
                 }
             },
             "patternProperties": {
