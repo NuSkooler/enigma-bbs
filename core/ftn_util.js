@@ -51,6 +51,37 @@ exports.getQuotePrefix = getQuotePrefix;
 exports.normalizeKludges = normalizeKludges;
 
 //
+//  Names of the robots a NetMail request goes to (AreaFix, FileFix, ...),
+//  lower case. Such a request carries its password as the subject, so a log
+//  line about one leaves the subject out: see subjectForLog().
+//
+const AreaFixRobotNames = Object.freeze([
+    'areafix',
+    'areamgr',
+    'allfix',
+    'filefix',
+    'filemgr',
+    'echomail',
+]);
+
+function isAreaFixRobotName(name) {
+    return AreaFixRobotNames.includes(
+        String(name || '')
+            .trim()
+            .toLowerCase()
+    );
+}
+
+//  |subject| for a log line, or undefined when it may be a request password
+function subjectForLog(toUserName, subject) {
+    return isAreaFixRobotName(toUserName) ? undefined : subject;
+}
+
+exports.AreaFixRobotNames = AreaFixRobotNames;
+exports.isAreaFixRobotName = isAreaFixRobotName;
+exports.subjectForLog = subjectForLog;
+
+//
 //  Namespace for RFC-4122 name based UUIDs generated from
 //  FTN kludges MSGID + AREA
 //

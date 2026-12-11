@@ -106,11 +106,12 @@ function loadMenu(options, cb) {
                 });
             },
             function createModuleInstance(modData, callback) {
+                //  not the menu's config: a door menu's holds its credentials
                 Log.trace(
                     {
+                        menuName: options.name,
                         moduleName: modData.name,
                         extraArgs: _.omit(options.extraArgs, ['items']),
-                        config: modData.config,
                         info: modData.mod.modInfo,
                     },
                     'Creating menu module instance'

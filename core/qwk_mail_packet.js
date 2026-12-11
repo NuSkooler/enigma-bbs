@@ -753,6 +753,11 @@ class QWKPacketReader extends EventEmitter {
                                             .trim();
                                     });
 
+                                    //  kept as it arrived for the message UUID, in
+                                    //  case it cannot be read (see below)
+                                    header.rawTimestamp = header.timestamp
+                                        .replace(/\0/g, '')
+                                        .trim();
                                     header.timestamp = moment(
                                         header.timestamp,
                                         QWKHeaderTimestampFormat
@@ -999,6 +1004,23 @@ class QWKPacketReader extends EventEmitter {
                                         }
                                     }
 
+                                    //
+                                    //  A date that cannot be read is stored as the time
+                                    //  of import, as FTN import does. The UUID is built
+                                    //  from the field as it arrived instead: built from
+                                    //  the time of import it would differ each time the
+                                    //  same message is imported, and built from the
+                                    //  invalid date it would be the same for every such
+                                    //  message (#1314).
+                                    //
+                                    let unparsedTimestamp;
+                                    if (!messageTimestamp.isValid()) {
+                                        unparsedTimestamp =
+                                            currMessage.header.rawTimestamp;
+                                        messageTimestamp = moment();
+                                        useTZKludge = false;
+                                    }
+
                                     const message = new Message({
                                         toUserName: currMessage.toName,
                                         fromUserName: currMessage.fromName,
@@ -1007,6 +1029,10 @@ class QWKPacketReader extends EventEmitter {
                                         message: bodyLines.join('\n'),
                                         hashTags: currMessage.hashTags,
                                     });
+
+                                    if (undefined !== unparsedTimestamp) {
+                                        message.unparsedModTimestamp = unparsedTimestamp;
+                                    }
 
                                     //  Indicate this message was imported from a QWK packet
                                     message.meta.System[

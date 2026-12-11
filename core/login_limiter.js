@@ -319,7 +319,7 @@ function _warnOverBudget(key, address, limits) {
         log.warn(
             {
                 ip: address,
-                key,
+                addressKey: key, //  not |key|: the log masks a field by that name
                 perAddress: limits.perAddress,
                 windowMinutes: limits.windowMinutes,
             },

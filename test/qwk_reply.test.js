@@ -64,7 +64,7 @@ const textBlocks = (text, encoding = 'ascii') => {
 //  The reader opens an archive; these tests hand it the members directly, so
 //  what is under test is the parsing rather than the archiver.
 //
-const readReplyPacket = (members, cb) => {
+const readReplyPacket = (members, cb, Reader = QWKPacketReader) => {
     const sourceDir = fs.mkdtempSync(paths.join(os.tmpdir(), 'enig-qwkrep-'));
     Object.keys(members).forEach(name =>
         fs.writeFileSync(paths.join(sourceDir, name), members[name])
@@ -81,8 +81,8 @@ const readReplyPacket = (members, cb) => {
         },
     });
 
-    const reader = new QWKPacketReader(sourceDir, {
-        mode: QWKPacketReader.Modes.REP,
+    const reader = new Reader(sourceDir, {
+        mode: Reader.Modes.REP,
     });
 
     const messages = [];
@@ -252,6 +252,153 @@ describe('QWK import: tear line and origin', () => {
                 assert.equal(bare.meta.FtnProperty.ftn_tear_line, undefined);
                 done();
             });
+        });
+    });
+});
+
+//
+//  A header date that cannot be read is stored as the time of import, and the
+//  message UUID is built from the field as it arrived (#1314): built from the
+//  invalid date, every such message with the same subject and text had the
+//  same UUID; built from the time of import, the same message would get a new
+//  one each time it is imported.
+//
+describe('QWK import: a header date that cannot be read (#1314)', () => {
+    const packet = (...messages) => ({
+        'ENIGMA.MSG': Buffer.concat([
+            Buffer.alloc(BlockSize, 0x20),
+            ...messages.map(({ timestamp, text = 'Same text.' }) =>
+                Buffer.concat([
+                    messageHeader({ confNumber: 1000, subject: 'Same', timestamp }),
+                    textBlocks(text),
+                ])
+            ),
+        ]),
+    });
+
+    it('stores the time of import and keeps the field as it arrived', done => {
+        const before = Date.now();
+        readReplyPacket(packet({ timestamp: '13-45-26xx:yy' }), (err, messages) => {
+            assert.equal(err, null);
+            assert.equal(messages.length, 1);
+            const msg = messages[0];
+            assert.ok(msg.modTimestamp.isValid());
+            assert.ok(msg.modTimestamp.valueOf() >= before - 1000);
+            assert.ok(msg.modTimestamp.valueOf() <= Date.now() + 1000);
+            assert.equal(msg.unparsedModTimestamp, '13-45-26xx:yy');
+            done();
+        });
+    });
+
+    it('a date that can be read is used as before, with nothing kept aside', done => {
+        readReplyPacket(packet({ timestamp: '03-04-2605:06' }), (err, messages) => {
+            assert.equal(err, null);
+            const msg = messages[0];
+            assert.equal(msg.modTimestamp.format('YYYY-MM-DD HH:mm'), '2026-03-04 05:06');
+            assert.equal(msg.unparsedModTimestamp, undefined);
+            done();
+        });
+    });
+
+    describe('message UUID', () => {
+        const Database = require('better-sqlite3');
+        let prevMessageDb;
+        let testDb;
+        let Message;
+        let Reader;
+
+        before(() => {
+            //  message.js captures dbs.message at load, and the reader the
+            //  Message class: the database goes in first, then both reload
+            const dbModule = require('../core/database.js');
+            prevMessageDb = dbModule.dbs.message;
+            testDb = new Database(':memory:');
+            dbModule.initMessageDatabase(testDb);
+            dbModule.dbs.message = testDb;
+            delete require.cache[require.resolve('../core/message.js')];
+            delete require.cache[require.resolve('../core/qwk_mail_packet.js')];
+            Message = require('../core/message.js');
+            Reader = require('../core/qwk_mail_packet.js').QWKPacketReader;
+        });
+
+        after(() => {
+            require('../core/database.js').dbs.message = prevMessageDb;
+            testDb.close();
+            delete require.cache[require.resolve('../core/message.js')];
+            delete require.cache[require.resolve('../core/qwk_mail_packet.js')];
+        });
+
+        const persistAll = (messages, cb) => {
+            const results = [];
+            const next = i => {
+                if (i === messages.length) {
+                    return cb(results);
+                }
+                messages[i].areaTag = 'general';
+                messages[i].persist(err => {
+                    results.push(err ? err.message : messages[i].messageUuid);
+                    next(i + 1);
+                });
+            };
+            next(0);
+        };
+
+        it('two messages with different unreadable dates are both stored', done => {
+            readReplyPacket(
+                packet({ timestamp: 'garbage-one' }, { timestamp: 'garbage-two' }),
+                (err, messages) => {
+                    assert.equal(err, null);
+                    assert.ok(messages[0] instanceof Message);
+                    persistAll(messages, results => {
+                        assert.equal(results.length, 2);
+                        assert.notEqual(results[0], results[1]);
+                        results.forEach(r => assert.match(r, /^[0-9a-f-]{36}$/));
+                        const rows = testDb
+                            .prepare(
+                                `SELECT modified_timestamp FROM message WHERE subject = 'Same'`
+                            )
+                            .all();
+                        assert.equal(rows.length, 2);
+                        rows.forEach(r =>
+                            assert.notEqual(r.modified_timestamp, 'Invalid date')
+                        );
+                        done();
+                    });
+                },
+                Reader
+            );
+        });
+
+        it('the same message imported again gets the same UUID', done => {
+            const members = packet({ timestamp: 'garbage-three', text: 'Once only.' });
+            readReplyPacket(
+                members,
+                (err, first) => {
+                    assert.equal(err, null);
+                    setTimeout(() => {
+                        readReplyPacket(
+                            members,
+                            (err2, second) => {
+                                assert.equal(err2, null);
+                                assert.notEqual(
+                                    first[0].modTimestamp.valueOf(),
+                                    second[0].modTimestamp.valueOf()
+                                );
+                                persistAll([first[0]], one => {
+                                    persistAll([second[0]], two => {
+                                        assert.match(one[0], /^[0-9a-f-]{36}$/);
+                                        //  refused as the same message
+                                        assert.match(two[0], /UNIQUE/);
+                                        done();
+                                    });
+                                });
+                            },
+                            Reader
+                        );
+                    }, 1100);
+                },
+                Reader
+            );
         });
     });
 });

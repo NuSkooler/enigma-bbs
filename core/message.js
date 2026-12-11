@@ -1047,9 +1047,14 @@ module.exports = class Message {
         try {
             msgDb.transaction(() => {
                 if (!self.messageUuid) {
+                    //  |unparsedModTimestamp|: the date field of an imported
+                    //  message that could not be read, as it arrived; the
+                    //  stored date is then the time of import (#1314)
                     self.messageUuid = Message.createMessageUUID(
                         self.areaTag,
-                        self.modTimestamp,
+                        _.isString(self.unparsedModTimestamp)
+                            ? self.unparsedModTimestamp
+                            : self.modTimestamp,
                         self.subject,
                         self.message
                     );

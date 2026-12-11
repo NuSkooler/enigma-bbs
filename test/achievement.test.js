@@ -962,3 +962,245 @@ describe('Achievements earned at login, before the theme is applied (#1311)', fu
         });
     }
 });
+
+// ─── achievements earned after the caller has gone ───────────────────────────
+//
+//  A stat can change after its caller has disconnected: a door's run time is
+//  counted as the door exits, which on dropped carrier is after the session
+//  has been removed. The listener used to stop when it found no session for
+//  the user, so the achievement and its points were never recorded. It is now
+//  recorded as usual; only the pop-up, which needs a session, is left out.
+//
+
+describe('Achievements earned after the caller has disconnected', function () {
+    const ClientConnections = require('../core/client_connections.js');
+    const Events = require('../core/events.js');
+    const Theme = require('../core/theme.js');
+    const UserInterruptQueue = require('../core/user_interrupt_queue.js');
+    const UserProps = require('../core/user_property.js');
+    const Log = require('../core/logger.js').log;
+
+    const realGetUserThemeHelpers = Theme.getUserThemeHelpers;
+    const realQueue = UserInterruptQueue.queue;
+    const realWarn = Log.warn;
+
+    let rejections;
+    let queueCalls;
+    let warnings;
+    const onRejection = reason => rejections.push(reason);
+
+    before(done => applySchema(_testDb, done));
+    beforeEach(() => {
+        _testDb.exec('DELETE FROM user_achievement;');
+        ClientConnections.clientConnections.length = 0;
+        rejections = [];
+        queueCalls = [];
+        warnings = [];
+        process.on('unhandledRejection', onRejection);
+        Theme.getUserThemeHelpers = () => undefined;
+        //  what the caller asked for: queue() fills in |opts.clients| itself
+        UserInterruptQueue.queue = function (item, opts) {
+            queueCalls.push({ item, clients: opts ? opts.clients : undefined });
+            return realQueue.call(this, item, opts);
+        };
+        Log.warn = (...args) => warnings.push(args);
+    });
+    afterEach(() => {
+        Theme.getUserThemeHelpers = realGetUserThemeHelpers;
+        UserInterruptQueue.queue = realQueue;
+        Log.warn = realWarn;
+        process.removeListener('unhandledRejection', onRejection);
+        ClientConnections.clientConnections.length = 0;
+    });
+
+    //  a door minutes achievement; tier 10 has text for everyone else
+    function doorAchievementData() {
+        return {
+            type: 'userStatIncNewVal',
+            statName: 'door_run_total_minutes',
+            match: {
+                5: makeDetails({ title: 'Door Dabbler', points: 5 }),
+                10: makeDetails({
+                    title: 'Door Regular',
+                    text: '{userName} on node {nodeId} at {timestamp}',
+                    globalText: '{userName} is a door regular',
+                    points: 10,
+                }),
+            },
+        };
+    }
+
+    //  an instance listening for stat events, with the listener and the
+    //  events it emitted handed back
+    function listeningAchievements() {
+        let listener;
+        const emitted = [];
+        const events = {
+            addMultipleEventListener: (_names, l) => {
+                listener = l;
+                return [];
+            },
+            removeMultipleEventListener: () => {},
+            emit: (name, e) => emitted.push({ name, e }),
+        };
+        const instance = new Achievements(events);
+        instance.config = {
+            get: () =>
+                Object.assign({}, TEST_CONFIG, {
+                    enabled: true,
+                    achievements: { door_minutes: doorAchievementData() },
+                }),
+        };
+        instance._buildAchievementIndex();
+        instance.monitorUserStatEvents();
+        return {
+            instance,
+            emitted,
+            emit: e => listener(e, Events.getSystemEvents().UserStatIncrement),
+        };
+    }
+
+    const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
+    const earnedRows = userId =>
+        _testDb
+            .prepare(
+                'SELECT match, title, text, points FROM user_achievement WHERE user_id = ? ORDER BY CAST(match AS INTEGER);'
+            )
+            .all(userId);
+
+    //  the event trackDoorRunEnd() raises, for a user with no session
+    const doorMinutesEvent = (user, total) => ({
+        user,
+        statName: 'door_run_total_minutes',
+        statValue: total,
+        statIncrementBy: total,
+    });
+
+    it('records the achievement and its points with no session for the user', async () => {
+        const user = makeLoginUser(40);
+        const { emitted, emit } = listeningAchievements();
+
+        emit(doorMinutesEvent(user, 12));
+        await settle();
+
+        assert.deepEqual(rejections, []);
+        const rows = earnedRows(40);
+        //  10 and, retroactively, 5
+        assert.deepEqual(
+            rows.map(r => r.match),
+            ['5', '10']
+        );
+        assert.equal(user.getPropertyAsNumber(UserProps.AchievementTotalCount), 2);
+        assert.equal(user.getPropertyAsNumber(UserProps.AchievementTotalPoints), 15);
+
+        const earnedEvents = emitted.filter(
+            ({ name }) => Events.getSystemEvents().UserAchievementEarned === name
+        );
+        assert.deepEqual(
+            earnedEvents.map(({ e }) => e.achievementTag),
+            ['door_minutes', 'door_minutes']
+        );
+        assert.ok(earnedEvents.every(({ e }) => user === e.user));
+    });
+
+    it('formats the stored text without a theme or a node', async () => {
+        const user = makeLoginUser(41);
+        const { emit } = listeningAchievements();
+
+        emit(doorMinutesEvent(user, 10));
+        await settle();
+
+        const tier = earnedRows(41).find(r => '10' === r.match);
+        assert.ok(tier, 'tier 10 recorded');
+        //  board format for the timestamp; no node to name
+        assert.match(tier.text, /^testuser on node N\/A at \d\d\/\d\d\/\d{4} /);
+    });
+
+    it('queues no interrupt and warns of nothing', async () => {
+        const user = makeLoginUser(42);
+        const { emit } = listeningAchievements();
+
+        emit(doorMinutesEvent(user, 12));
+        await settle();
+
+        assert.equal(earnedRows(42).length, 2);
+        //  nothing for the earner's session, which is gone
+        assert.equal(queueCalls.filter(c => c.clients).length, 0, 'no local interrupt');
+        //  and the global item had nobody else online to go to
+        assert.equal(ClientConnections.getActiveConnections().length, 0);
+        assert.deepEqual(warnings, []);
+        assert.deepEqual(rejections, []);
+    });
+
+    it('still tells everyone else online, as it would have a moment earlier', async () => {
+        const user = makeLoginUser(43);
+        const otherQueued = [];
+        ClientConnections.clientConnections.push(
+            makeLoginClient(makeLoginUser(44), otherQueued)
+        );
+        const { emit } = listeningAchievements();
+
+        emit(doorMinutesEvent(user, 10));
+        await settle();
+
+        assert.equal(earnedRows(43).length, 2);
+        //  only tier 10 has global text
+        assert.equal(otherQueued.length, 1);
+        assert.equal(
+            otherQueued[0].type,
+            UserInterruptQueue.InterruptType.AchievementGlobal
+        );
+        assert.equal(otherQueued[0].from.userId, 43);
+        assert.equal(otherQueued[0].from.nodeId, undefined);
+        assert.deepEqual(warnings, []);
+    });
+
+    it('does not record the same tier twice once the caller is gone', async () => {
+        const user = makeLoginUser(45);
+        const { emit } = listeningAchievements();
+
+        emit(doorMinutesEvent(user, 10));
+        await settle();
+        emit(doorMinutesEvent(user, 11));
+        await settle();
+
+        assert.equal(earnedRows(45).length, 2);
+        assert.equal(user.getPropertyAsNumber(UserProps.AchievementTotalCount), 2);
+        assert.deepEqual(warnings, []);
+    });
+
+    it('record() and createAchievementInterruptItems() take a null client', done => {
+        const user = makeUser(46);
+        const instance = makeAchievements();
+        //  art configured: there is no session to look it up for
+        const info = makeRecordInfo(user, {
+            client: null,
+            details: makeDetails({
+                title: 'Return Caller',
+                points: 5,
+                globalText: '{userName} came back',
+                art: { localHeader: 'some_header', globalHeader: 'some_header' },
+            }),
+        });
+
+        instance.createAchievementInterruptItems(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(info.dateTimeFormat, 'MM/DD/YYYY h:mm a');
+            assert.ok(items.local && items.global);
+            assert.equal(items.local.contents, undefined);
+            instance.record(info, items.local, err => {
+                assert.ifError(err);
+                assert.equal(earnedRows(46).length, 1);
+                instance.display(info, items, err => {
+                    assert.ifError(err);
+                    //  only the global item, addressed to everyone else
+                    assert.equal(queueCalls.length, 1);
+                    assert.equal(queueCalls[0].item, items.global);
+                    assert.equal(queueCalls[0].clients, undefined);
+                    done();
+                });
+            });
+        });
+    });
+});
