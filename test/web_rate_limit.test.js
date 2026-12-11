@@ -105,7 +105,7 @@ describe('WebServerModule.checkRateLimit()', function () {
         assert.ok(web.checkRateLimit(viaProxy('1.2.3.4'), {}, 'k', opts));
         assert.ok(web.checkRateLimit(viaProxy('5.6.7.8'), {}, 'k', opts));
         assert.ok(!web.checkRateLimit(viaProxy('1.2.3.4'), {}, 'k', opts));
-        assert.deepEqual(web.warnings, [{ ip: '1.2.3.4', key: 'k' }]);
+        assert.deepEqual(web.warnings, [{ ip: '1.2.3.4', limitKey: 'k' }]);
     });
 
     it('keys an untrusted peer on its own address when proxied', () => {
@@ -115,7 +115,7 @@ describe('WebServerModule.checkRateLimit()', function () {
 
         assert.ok(web.checkRateLimit(direct('1.2.3.4'), {}, 'k', opts));
         assert.ok(!web.checkRateLimit(direct('5.6.7.8'), {}, 'k', opts));
-        assert.deepEqual(web.warnings, [{ ip: '203.0.113.9', key: 'k' }]);
+        assert.deepEqual(web.warnings, [{ ip: '203.0.113.9', limitKey: 'k' }]);
     });
 
     it('uses the connecting address when not proxied, trusted peer or not', () => {
@@ -125,7 +125,7 @@ describe('WebServerModule.checkRateLimit()', function () {
 
             assert.ok(web.checkRateLimit(viaProxy('1.2.3.4'), {}, 'k', opts));
             assert.ok(!web.checkRateLimit(viaProxy('5.6.7.8'), {}, 'k', opts));
-            assert.deepEqual(web.warnings, [{ ip: '127.0.0.1', key: 'k' }]);
+            assert.deepEqual(web.warnings, [{ ip: '127.0.0.1', limitKey: 'k' }]);
             assert.equal(web.getClientAddress(viaProxy('1.2.3.4')), '127.0.0.1');
         }
     });

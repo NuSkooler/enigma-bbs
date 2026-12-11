@@ -322,6 +322,11 @@ module.exports = {
         min: 0,
         description: 'Rotated files to keep.',
     },
+    'logging.traceUserKeyboardInput': {
+        type: 'boolean',
+        description:
+            'Log every key a user presses at trace, passwords included. For debugging input only; never leave it on.',
+    },
     'contentServers.web.logging.rotatingFile.level': {
         type: 'string',
         enum: LOG_LEVELS,

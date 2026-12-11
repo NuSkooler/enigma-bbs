@@ -333,8 +333,17 @@ class Achievements {
         const cleanTitle = stripMciColorCodes(localInterruptItem.title);
         const cleanText = stripMciColorCodes(localInterruptItem.achievText);
 
+        //
+        //  The session's user when there is one, so its in-memory totals move
+        //  with the stored ones; otherwise the user the stat event was for. A
+        //  stat can change after its caller has gone -- a door's run time is
+        //  counted as the door exits, which may be on dropped carrier -- and
+        //  that achievement is still earned. See getConnectionForAchievement().
+        //
+        const user = info.client ? info.client.user : info.user;
+
         const recordData = [
-            info.client.user.userId,
+            user.userId,
             info.achievementTag,
             getISOTimestampString(info.timestamp),
             coerceToText(info.matchField),
@@ -361,9 +370,9 @@ class Achievements {
             return cb(err);
         }
 
-        StatLog.incrementUserStat(info.client.user, UserProps.AchievementTotalCount, 1);
+        StatLog.incrementUserStat(user, UserProps.AchievementTotalCount, 1);
         StatLog.incrementUserStat(
-            info.client.user,
+            user,
             UserProps.AchievementTotalPoints,
             info.details.points
         );
@@ -383,7 +392,7 @@ class Achievements {
             {
                 userName: info.user.username,
                 userId: info.user.userId,
-                nodeId: info.client.node,
+                nodeId: _.get(info, 'client.node'),
                 achievementTag: info.achievementTag,
                 points: info.details.points,
                 title: cleanTitle,
@@ -392,7 +401,7 @@ class Achievements {
         );
 
         events.emit(Events.getSystemEvents().UserAchievementEarned, {
-            user: info.client.user,
+            user,
             achievementTag: info.achievementTag,
             points: info.details.points,
             title: cleanTitle,
@@ -403,10 +412,13 @@ class Achievements {
     }
 
     display(info, interruptItems, cb) {
-        if (interruptItems.local) {
+        //  nobody to show it to when the earner has already gone
+        if (interruptItems.local && info.client) {
             UserInterruptQueue.queue(interruptItems.local, { clients: info.client });
         }
 
+        //  everyone else online still hears of it, as they would have a moment
+        //  earlier; |omit| of nothing omits nobody
         if (interruptItems.global) {
             UserInterruptQueue.queue(interruptItems.global, { omit: info.client });
         }
@@ -523,16 +535,11 @@ class Achievements {
                                     );
                                 },
                                 callback => {
-                                    const client = getConnectionByUserId(
-                                        userStatEvent.user.userId
+                                    //  null when the caller has already gone
+                                    const client = this.getConnectionForAchievement(
+                                        userStatEvent,
+                                        achievementTag
                                     );
-                                    if (!client) {
-                                        return callback(
-                                            Errors.UnexpectedState(
-                                                'Failed to get client for user ID'
-                                            )
-                                        );
-                                    }
 
                                     const info = {
                                         achievementTag,
@@ -633,8 +640,17 @@ class Achievements {
                             ],
                             err => {
                                 if (err && ErrorReasons.TooMany !== err.reasonCode) {
+                                    //  identifiers only: keep account secrets out of the log
                                     Log.warn(
-                                        { error: err.message, userStatEvent },
+                                        {
+                                            error: err.message,
+                                            userId: userStatEvent.user?.userId,
+                                            username: userStatEvent.user?.username,
+                                            statName: userStatEvent.statName,
+                                            statValue: userStatEvent.statValue,
+                                            statIncrementBy:
+                                                userStatEvent.statIncrementBy,
+                                        },
                                         'Error handling achievement for user stat event'
                                     );
                                 }
@@ -645,6 +661,29 @@ class Achievements {
                 );
             }
         );
+    }
+
+    //
+    //  The session of the user a stat event is for, or null if there is none.
+    //
+    //  None is normal, not an error: a stat can change after its caller has
+    //  disconnected. A door's run time is counted as the door exits, and that
+    //  is just as likely to be on dropped carrier as on a clean exit, so the
+    //  session is already gone. Such an achievement is recorded all the same,
+    //  with its points and its UserAchievementEarned event; only the pop-up,
+    //  which needs a session to be shown on, is left out, and its text is
+    //  formatted as it is for a session whose theme has no helpers.
+    //
+    getConnectionForAchievement(userStatEvent, achievementTag) {
+        const userId = _.get(userStatEvent, 'user.userId');
+        const client = getConnectionByUserId(userId) || null;
+        if (!client) {
+            Log.debug(
+                { userId, achievementTag, statName: userStatEvent.statName },
+                'No session for user; recording achievement without displaying it'
+            );
+        }
+        return client;
     }
 
     stopMonitoringUserStatEvents() {
@@ -660,7 +699,8 @@ class Achievements {
             userRealName: info.user.realName(false) || 'N/A',
             userLocation: info.user.properties[UserProps.Location] || 'N/A',
             userAffils: info.user.properties[UserProps.Affiliations] || 'N/A',
-            nodeId: info.client.node,
+            //  no node once the caller has gone; see getConnectionForAchievement()
+            nodeId: _.get(info, 'client.node', 'N/A'),
             title: info.details.title,
             points: info.details.points,
             achievedValue: info.achievedValue,
@@ -675,8 +715,8 @@ class Achievements {
     //  getFormatObject() again (avoids redundant property reads per display).
     getFormattedTextFor(info, textType, defaultSgr = '|07', formatObj = null) {
         const themeDefaults = _.get(
-            info.client.currentTheme,
-            'achievements.defaults',
+            info,
+            'client.currentTheme.achievements.defaults',
             {}
         );
         const textTypeSgr = themeDefaults[`${textType}SGR`] || defaultSgr;
@@ -712,9 +752,13 @@ class Achievements {
         //  has. The board's format is the last resort, as it is for the theme
         //  helper itself.
         //
-        const themeHelpers =
-            Theme.getUserThemeHelpers(info.client) ||
-            _.get(info.client, 'currentTheme.helpers');
+        //  With no session at all (see getConnectionForAchievement()) there is
+        //  no theme to ask, and the board's format is used.
+        //
+        const themeHelpers = info.client
+            ? Theme.getUserThemeHelpers(info.client) ||
+              _.get(info.client, 'currentTheme.helpers')
+            : undefined;
         info.dateTimeFormat =
             info.details.dateTimeFormat ||
             info.achievement.data.dateTimeFormat ||
@@ -744,7 +788,8 @@ class Achievements {
                 _.get(info.details, `art.${name}`) ||
                 _.get(info.achievement, `data.art.${name}`) ||
                 _.get(this.config.get(), `art.${name}`);
-            if (!spec) {
+            //  art is the theme's, and there is no session to say which theme
+            if (!spec || !info.client) {
                 return callback(null);
             }
             const getArtOpts = {
@@ -788,14 +833,16 @@ class Achievements {
                                         : InterruptType.Achievement,
                                 //  Who earned it: the ticker and log sinks format
                                 //  on this rather than re-parsing |text|. Reads
-                                //  info.user / info.client.node exactly as
-                                //  getFormatObject() does -- both are always set
-                                //  on this path, including retroactive tiers,
-                                //  which Object.assign from the same basicInfo.
+                                //  info.user / info.client.node as
+                                //  getFormatObject() does -- the user is always
+                                //  set on this path, including retroactive tiers,
+                                //  which Object.assign from the same basicInfo;
+                                //  the client is not once the caller has gone,
+                                //  and there is then no node.
                                 from: {
                                     userName: info.user.username,
                                     userId: info.user.userId,
-                                    nodeId: info.client.node,
+                                    nodeId: _.get(info, 'client.node'),
                                 },
                                 achievementTag: info.achievementTag,
                                 points: _.get(info, 'details.points', 0),
@@ -806,8 +853,8 @@ class Achievements {
                             };
                             if (headerArt || footerArt) {
                                 const themeDefaults = _.get(
-                                    info.client.currentTheme,
-                                    'achievements.defaults',
+                                    info,
+                                    'client.currentTheme.achievements.defaults',
                                     {}
                                 );
                                 const defaultContentsFormat = '{title}\r\n{message}';
