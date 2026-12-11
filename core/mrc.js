@@ -19,6 +19,22 @@ const async = require('async');
 const net = require('net');
 const moment = require('moment');
 
+//
+//  MRC server commands whose argument is a password. The input history leaves
+//  them out (as /identify etc.), and the log shows the verb only.
+//
+const PasswordCommandRegExp = /^\s*(identify|register|roompass|update\s+password)\b/i;
+
+function maskPasswordCommand(command) {
+    if ('string' !== typeof command) {
+        return command;
+    }
+    const m = PasswordCommandRegExp.exec(command);
+    return m ? `${m[1]} ********` : command;
+}
+
+exports.maskPasswordCommand = maskPasswordCommand;
+
 exports.moduleInfo = {
     name: 'MRC Client',
     desc: 'Connects to an MRC chat server',
@@ -168,9 +184,8 @@ exports.getModule = class mrcModule extends MenuModule {
                 // Don't save password commands to history
                 const isPasswordCmd =
                     inputData &&
-                    /^\/(?:identify|register|roompass|update\s+password)\b/i.test(
-                        inputData
-                    );
+                    inputData.startsWith('/') &&
+                    PasswordCommandRegExp.test(inputData.slice(1));
                 if (inputData && !isPasswordCmd) {
                     this.state.inputHistory.push(inputData);
                     if (this.state.inputHistory.length > 50) {
@@ -1646,7 +1661,11 @@ exports.getModule = class mrcModule extends MenuModule {
      * Sends an MRC 'server' message
      */
     sendServerMessage(command, to_site) {
-        Log.debug({ module: 'mrc', command: command }, 'Sending server command');
+        //  the verb only for a password command: keep secrets out of the log
+        this.log.debug(
+            { command: maskPasswordCommand(command) },
+            'Sending server command'
+        );
         this.sendMessageToMultiplexer('SERVER', to_site || '', this.state.room, command);
     }
 

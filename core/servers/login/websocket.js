@@ -5,6 +5,7 @@
 const Config = require('../../config.js').get;
 const TelnetClient = require('./telnet.js').TelnetClient;
 const Log = require('../../logger.js').log;
+const WebLog = require('../../web_log.js');
 const LoginServerModule = require('../../login_server_module.js');
 const { Errors } = require('../../enig_error.js');
 const { listenServer } = require('../../server_listen.js');
@@ -161,7 +162,11 @@ class WebSocketClient extends TelnetClient {
 
         super(wsDuplex);
 
-        Log.trace({ headers: req.headers }, 'WebSocket connection headers');
+        //  not the credential headers: keep a login out of the log
+        Log.trace(
+            { headers: _.omit(req.headers, WebLog.CredentialHeaders) },
+            'WebSocket connection headers'
+        );
 
         const peerAddress = req.socket.remoteAddress;
         const resolved = resolveConnection({

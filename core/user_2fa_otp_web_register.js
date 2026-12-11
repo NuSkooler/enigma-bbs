@@ -112,8 +112,14 @@ module.exports = class User2FA_OTPWebRegister {
                                 'Failed sending 2FA/OTP register email'
                             );
                         } else {
+                            //  not all of |info|: with some transports it
+                            //  carries the message, link and token included
                             Log.info(
-                                { info },
+                                {
+                                    userId: user.userId,
+                                    messageId: info && info.messageId,
+                                    response: info && info.response,
+                                },
                                 'Successfully sent 2FA/OTP register email'
                             );
                         }
@@ -285,7 +291,8 @@ module.exports = class User2FA_OTPWebRegister {
                     deleteToken(formData.token, err => {
                         if (err) {
                             Log.error(
-                                { error: err.message, token: formData.token },
+                                //  not the token itself: it is still good
+                                { error: err.message, userId: tokenInfo.user.userId },
                                 'Failed to delete temporary token'
                             );
                         }
