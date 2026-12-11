@@ -2001,6 +2001,11 @@ module.exports = () => {
                 level: 'debug',
             },
 
+            //  Log every key a user presses -- passwords included -- at
+            //  'trace' (rotatingFile.level must be 'trace' too). For chasing
+            //  an input problem only: turn it off again and remove the log.
+            traceUserKeyboardInput: false,
+
             //  :TODO: syslog - https://github.com/mcavage/node-bunyan-syslog
         },
 

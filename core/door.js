@@ -171,9 +171,15 @@ module.exports = class Door {
                         stringFormat(arg, formatObj)
                     );
 
+                    //  arguments only at trace: a sysop may pass a credential
+                    //  in them, and the default level is debug
                     this.client.log.info(
-                        { cmd: exeInfo.preCmd, args: preCmdArgs },
+                        { cmd: exeInfo.preCmd },
                         `Executing external door pre-command (${exeInfo.name})`
+                    );
+                    this.client.log.trace(
+                        { args: preCmdArgs },
+                        'External door pre-command arguments'
                     );
 
                     try {
@@ -197,9 +203,10 @@ module.exports = class Door {
                 },
                 callback => {
                     this.client.log.info(
-                        { cmd: exeInfo.cmd, args, io: this.io },
+                        { cmd: exeInfo.cmd, io: this.io },
                         `Executing external door (${exeInfo.name})`
                     );
+                    this.client.log.trace({ args }, 'External door arguments');
 
                     try {
                         this.doorPty = pty.spawn(exeInfo.cmd, args, spawnOptions);
