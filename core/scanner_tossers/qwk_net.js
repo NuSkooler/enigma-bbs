@@ -38,7 +38,9 @@
 //
 //  With |ftp| set, a poll exports, sends VERT.REP if there is one, fetches
 //  VERT.QWK if the hub has one, and tosses it: what Mystic's QWKPOLL did.
-//  Plain FTP: the password and the packets travel unencrypted. A poll has
+//  With |ftp.tls|, explicit FTPS: everything encrypted, the certificate
+//  checked against |ftp.tlsServerName| (default the host). Without it, plain
+//  FTP: the password and the packets travel unencrypted. A poll has
 //  a deadline (|ftp.pollTimeoutSeconds|, 30 minutes) and a packet a size
 //  cap (|ftp.maxPacketMegabytes|, 50).
 //          },
@@ -741,6 +743,21 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
         const repPath = paths.join(conf.paths.outbound, `${name}.REP`);
         const summary = { sent: 0, received: 0 };
 
+        //
+        //  A TLS switch that is not a real true or false ("true", yes in
+        //  quotes) is refused rather than read as off: off would send the
+        //  password in clear when the sysop meant to encrypt it.
+        //
+        ['tls', 'tlsAllowInvalidCertificate'].forEach(key => {
+            if (undefined !== ftp[key] && 'boolean' !== typeof ftp[key]) {
+                throw new Error(
+                    `ftp.${key} for ${name} must be true or false, not ${JSON.stringify(
+                        ftp[key]
+                    )}; not polling`
+                );
+            }
+        });
+
         await new Promise(resolve => this.exportHub(hubId, () => resolve()));
 
         //  a name for what comes in, before asking: the hub drops a packet
@@ -760,6 +777,9 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
             timeoutMs: (ftp.timeoutSeconds || 60) * 1000,
             maxDownloadBytes:
                 (ftp.maxPacketMegabytes || DefaultMaxPacketMegabytes) * 1024 * 1024,
+            tls: ftp.tls,
+            tlsServerName: ftp.tlsServerName || null,
+            tlsAllowInvalidCertificate: ftp.tlsAllowInvalidCertificate,
         });
         //  a server that keeps the poll going (slowly) cannot keep the next
         //  ones from running: past the deadline the connection is dropped

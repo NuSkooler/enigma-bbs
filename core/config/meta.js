@@ -581,7 +581,7 @@ module.exports = {
                     type: 'object',
                     closedKeys: true,
                     description:
-                        'Exchange packets with the hub over FTP (passive, binary). Plain FTP: the password and the packets travel unencrypted.',
+                        'Exchange packets with the hub over FTP (passive, binary). Without tls, plain FTP: the password and the packets travel unencrypted.',
                     children: {
                         host: { type: 'string' },
                         port: { type: 'number' },
@@ -610,6 +610,21 @@ module.exports = {
                             min: 1,
                             description:
                                 'Largest hub packet fetched; a larger one is aborted. Default 50.',
+                        },
+                        tls: {
+                            type: 'boolean',
+                            description:
+                                'Explicit FTPS (AUTH TLS): the password, the commands and the packets encrypted. Default false.',
+                        },
+                        tlsServerName: {
+                            type: 'string',
+                            description:
+                                "The name the hub's certificate must carry, when not the host's.",
+                        },
+                        tlsAllowInvalidCertificate: {
+                            type: 'boolean',
+                            description:
+                                'Accept a certificate that cannot be verified (self-signed, expired, another name): encrypted, but anyone on the path can pose as the hub. Default false.',
                         },
                     },
                 },
