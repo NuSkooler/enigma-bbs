@@ -120,6 +120,43 @@ function smbTZToUTCOffsetMinutes(tz) {
     return null;
 }
 
+//
+//  HEADERS.DAT read line by line, as a fallback when the INI parser gives up
+//  on the file: "[section]" lines, then "key: value" or "key = value" lines
+//  (the first ':' or '=' ends the key, as for the INI parser). A line that is
+//  neither, such as the rest of a value that held a line break, is skipped,
+//  so one bad line costs that line and not the headers of every message in
+//  the packet. Returns { sections, skipped, firstSkippedLine }.
+//
+function parseHeadersDatLines(text) {
+    const sections = {};
+    let section = null;
+    let skipped = 0;
+    let firstSkippedLine = null;
+    String(text)
+        .split(/\r\n|\r|\n/)
+        .forEach((line, index) => {
+            if (!line.trim()) {
+                return;
+            }
+            const head = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+            if (head) {
+                section = head[1].trim();
+                sections[section] = sections[section] || {};
+                return;
+            }
+            const at = line.search(/[:=]/);
+            const key = at > 0 ? line.slice(0, at).trim() : '';
+            if (!section || !key) {
+                skipped += 1;
+                firstSkippedLine = firstSkippedLine || index + 1;
+                return;
+            }
+            sections[section][key] = line.slice(at + 1).trim();
+        });
+    return { sections, skipped, firstSkippedLine };
+}
+
 const QWKMessageBlockSize = 128;
 const QWKHeaderTimestampFormat = 'MM-DD-YYHH:mm';
 const QWKLF = 0xe3;
@@ -637,9 +674,15 @@ class QWKPacketReader extends EventEmitter {
                     parserOptions
                 );
             } catch (e) {
+                //  read what can be read: one bad line should not cost the
+                //  headers of every message in the packet
+                const lines = parseHeadersDatLines(iniData);
+                this.packetInfo.headers.ini = lines.sections;
                 this.emit(
                     'warning',
-                    Errors.Invalid(`HEADERS.DAT file appears to be invalid: ${e.message}`)
+                    Errors.Invalid(
+                        `HEADERS.DAT file appears to be invalid: ${e.message}; read line by line instead, ${lines.skipped} line(s) skipped (the first is line ${lines.firstSkippedLine})`
+                    )
                 );
             }
 
@@ -1898,6 +1941,7 @@ class QWKPacketWriter extends EventEmitter {
 
 module.exports = {
     buildConferenceMap,
+    parseHeadersDatLines,
     smbTZToUTCOffsetMinutes,
     QWKPacketReader,
     QWKPacketWriter,

@@ -10,6 +10,7 @@ const configModule = require('../core/config.js');
 const {
     QWKPacketReader,
     buildConferenceMap,
+    parseHeadersDatLines,
     smbTZToUTCOffsetMinutes,
 } = require('../core/qwk_mail_packet.js');
 
@@ -86,7 +87,9 @@ const readReplyPacket = (members, cb, Reader = QWKPacketReader) => {
     });
 
     const messages = [];
+    const warnings = [];
     reader.on('message', message => messages.push(message));
+    reader.on('warning', warning => warnings.push(warning));
     reader.on('error', err => {
         ArchiveUtil.getInstance = realGetInstance;
         fs.rmSync(sourceDir, { recursive: true, force: true });
@@ -95,7 +98,7 @@ const readReplyPacket = (members, cb, Reader = QWKPacketReader) => {
     reader.on('done', () => {
         ArchiveUtil.getInstance = realGetInstance;
         fs.rmSync(sourceDir, { recursive: true, force: true });
-        cb(null, messages);
+        cb(null, messages, warnings);
     });
 
     reader.read();
@@ -524,6 +527,46 @@ describe('QWK import: HEADERS.DAT', () => {
                 done();
             }
         );
+    });
+
+    //
+    //  A value with a line break in it leaves a line that starts with ':'
+    //  or '=': the INI parser stops on it ("Empty key"), and every message
+    //  lost its headers. The rest of the file is read line by line.
+    //
+    it('keeps the headers when one line cannot be read', done => {
+        withHeaders(
+            '[80]\r\nUtf8 = true\r\nMessage-ID: <1@vert>\r\nSubject: two\r\n: lines\r\n',
+            'Caf\u00e9 \u2014 ok',
+            'utf8',
+            (err, messages, warnings) => {
+                assert.equal(err, null);
+                assert.equal(messages.length, 1);
+                assert.match(messages[0].message, /Caf\u00e9 \u2014 ok/);
+                assert.equal(messages[0].meta.QwkKludge['@MSGID'], '<1@vert>');
+                assert.equal(warnings.length, 1);
+                assert.match(warnings[0].message, /Empty key/);
+                assert.match(
+                    warnings[0].message,
+                    /1 line\(s\) skipped \(the first is line 5\)/
+                );
+                done();
+            }
+        );
+    });
+});
+
+describe('parseHeadersDatLines()', () => {
+    it('reads what the INI parser reads, and skips only the bad lines', () => {
+        const { sections, skipped, firstSkippedLine } = parseHeadersDatLines(
+            'stray\n[80]\nSender = ANNE\nSubject: a = b\n= nothing\n\n[100]\nTo: All\nTo: Bob\n'
+        );
+        assert.deepEqual(sections, {
+            80: { Sender: 'ANNE', Subject: 'a = b' },
+            100: { To: 'Bob' },
+        });
+        assert.equal(skipped, 2);
+        assert.equal(firstSkippedLine, 1);
     });
 });
 
