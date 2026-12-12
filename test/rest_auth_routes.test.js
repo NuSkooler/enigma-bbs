@@ -456,6 +456,24 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
 
         const json = resp => JSON.parse(resp.body);
 
+        //
+        //  A code is valid for its 30 second time step only, and a test
+        //  can spend a few seconds hashing passwords between making a code
+        //  and the last use of it. Each test starts one second into a time
+        //  step (the clock is shifted back, never forward, and still runs),
+        //  so that it does not cross into the next step on a slow machine.
+        //
+        const realDateNow = Date.now;
+        beforeEach(() => {
+            const now = realDateNow();
+            const offset = Math.floor(now / 30000) * 30000 + 1000 - now;
+            Date.now = () => realDateNow() + offset;
+        });
+
+        afterEach(() => {
+            Date.now = realDateNow;
+        });
+
         beforeEach(async () => {
             const configDefault = require('../core/config_default');
             Object.assign(configModule.get(), {
