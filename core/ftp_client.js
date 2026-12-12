@@ -22,11 +22,14 @@
 //  anywhere. Reusing the address, rather than the host name, keeps it on
 //  the same server when the name has several (round-robin DNS).
 //
-//  A broken or hostile server cannot wear the board down: lines, multi-line
-//  replies and unclaimed replies are capped, every command has a deadline
-//  for its whole reply (not just for silence), and every transfer has a
-//  deadline and, for a download, a size cap. Past any of them the
-//  connection is dropped and the call rejects.
+//  A broken or hostile server cannot wear the board down: lines, replies
+//  (in lines and in bytes) and unclaimed replies are capped, every command
+//  has a deadline for its whole reply (not just for silence), and every
+//  transfer has a deadline and, for a download, a size cap. Past any of
+//  them the connection is dropped and the call rejects. A reply no command
+//  asked for is dropped before the next command, so it cannot be taken for
+//  that command's answer; one saying the server is closing (421) ends the
+//  session. What a server says only reaches an error message cut short.
 //
 //  Plain FTP is not encrypted: the password and the files travel in clear.
 //
@@ -38,7 +41,15 @@ const DefaultTimeoutMs = 60 * 1000;
 const DefaultTransferTimeoutMs = 15 * 60 * 1000;
 const MaxLineLength = 8 * 1024; //  RFC 959 replies are short lines
 const MaxReplyLines = 1000; //  a long multi-line welcome banner fits
+const MaxReplyBytes = 64 * 1024; //  a whole reply, all its lines
 const MaxQueuedReplies = 16; //  replies no command was waiting for
+const MaxQuotedLength = 200; //  of a server's text in an error message
+
+//  |text| from the server, short enough for an error message and the log
+function quoted(text) {
+    const s = String(text);
+    return s.length > MaxQuotedLength ? `${s.slice(0, MaxQuotedLength)}...` : s;
+}
 
 class FTPError extends Error {
     constructor(message, ftpCode) {
@@ -134,7 +145,10 @@ class FTPClient {
                             [230, 202]
                         );
                     } else if (230 !== user.code) {
-                        throw new FTPError(`Login refused: ${user.text}`, user.code);
+                        throw new FTPError(
+                            `Login refused: ${user.code} ${quoted(user.text)}`,
+                            user.code
+                        );
                     }
                     await this._expect(this.command('TYPE I'), [200]);
                     return resolve(this);
@@ -146,13 +160,33 @@ class FTPClient {
             socket.once('error', err =>
                 reject(socketError(err, 'FTP control connection'))
             );
+            //  closed without an error (abort() or close() before the
+            //  connection was up): settled all the same
+            socket.once('close', () =>
+                reject(this.failure || new FTPError('FTP control connection closed'))
+            );
         });
     }
 
-    //  sends |line| and resolves with the reply { code, text }
+    //
+    //  Sends |line| and resolves with the reply { code, text }. Replies that
+    //  came with no command waiting are dropped first, so none is taken for
+    //  this one's; a 421 among them (the server is closing) ends the session.
+    //
     command(line) {
         if (!this.socket || this.socket.destroyed) {
             return Promise.reject(this.failure || new FTPError('Not connected'));
+        }
+        const unclaimed = this.replies;
+        this.replies = [];
+        const closing = unclaimed.find(r => 421 === r.code);
+        if (closing) {
+            const err = new FTPError(
+                `The FTP server is closing the connection: ${quoted(closing.text)}`,
+                421
+            );
+            this.abort(err);
+            return Promise.reject(err);
         }
         const reply = this._reply();
         this.socket.write(`${line}\r\n`, 'latin1');
@@ -219,7 +253,7 @@ class FTPClient {
         const reply = await replyPromise;
         if (!codes.includes(reply.code)) {
             throw new FTPError(
-                `Unexpected FTP reply: ${reply.code} ${reply.text}`,
+                `Unexpected FTP reply: ${reply.code} ${quoted(reply.text)}`,
                 reply.code
             );
         }
@@ -268,6 +302,10 @@ class FTPClient {
             if (this.multiline.lines.length >= MaxReplyLines) {
                 return this._protocolError(`a reply of more than ${MaxReplyLines} lines`);
             }
+            this.multiline.bytes += line.length + 1;
+            if (this.multiline.bytes > MaxReplyBytes) {
+                return this._protocolError(`a reply of more than ${MaxReplyBytes} bytes`);
+            }
             this.multiline.lines.push(line);
             if (line.startsWith(`${this.multiline.code} `)) {
                 const { code, lines } = this.multiline;
@@ -282,7 +320,7 @@ class FTPClient {
         }
         const code = parseInt(m[1], 10);
         if ('-' === m[2]) {
-            this.multiline = { code: m[1], lines: [m[3]] };
+            this.multiline = { code: m[1], lines: [m[3]], bytes: line.length + 1 };
             return;
         }
         return this._deliver({ code, text: m[3] });
@@ -322,13 +360,16 @@ class FTPClient {
         const reply = await this._expect(this.command('PASV'), [227]);
         const m = /(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)/.exec(reply.text);
         if (!m) {
-            throw new FTPError(`Cannot read PASV reply: ${reply.text}`, reply.code);
+            throw new FTPError(
+                `Cannot read PASV reply: ${quoted(reply.text)}`,
+                reply.code
+            );
         }
         const [hi, lo] = [parseInt(m[5], 10), parseInt(m[6], 10)];
         const port = hi * 256 + lo;
         if (hi > 255 || lo > 255 || port < 1) {
             throw new FTPError(
-                `PASV reply names no valid port: ${reply.text}`,
+                `PASV reply names no valid port: ${quoted(reply.text)}`,
                 reply.code
             );
         }
@@ -354,9 +395,9 @@ class FTPClient {
 
     //
     //  Runs one transfer over |data|, started with |startLine| (RETR/STOR).
-    //  Once the server has said 150, |pipe(fail)| connects the streams and
-    //  resolves once the data is all through; |cleanup| destroys the local
-    //  file stream.
+    //  Once the server has said 150, |pipe(fail)| opens the local file,
+    //  connects the streams and resolves once the data is all through;
+    //  |cleanup| destroys the local file stream, if there is one.
     //  resolves with the server's final reply. Past the transfer deadline,
     //  or on any failure, both streams are destroyed and the connection is
     //  dropped: the server's state is unknown by then.
@@ -392,7 +433,7 @@ class FTPClient {
         }
         if (125 !== start.code && 150 !== start.code) {
             const err = new FTPError(
-                `${startLine}: ${start.code} ${start.text}`,
+                `${startLine}: ${start.code} ${quoted(start.text)}`,
                 start.code
             );
             fail(err);
@@ -429,8 +470,10 @@ class FTPClient {
         );
         //  the control connection is quiet while the data flows: its idle
         //  timeout waits until the data is through, the transfer has its own
+        //  and a control connection gone (or the deadline) ends the transfer
+        //  too: its result could not be confirmed any more
         const done = this._reply(transferTimeoutMs);
-        done.catch(() => null);
+        done.catch(err => fail(err));
         this._pauseControlTimeout();
         try {
             await flowed;
@@ -443,7 +486,7 @@ class FTPClient {
         }
         const end = await done;
         if (226 !== end.code && 250 !== end.code) {
-            throw new FTPError(`${startLine}: ${end.code} ${end.text}`, end.code);
+            throw new FTPError(`${startLine}: ${end.code} ${quoted(end.text)}`, end.code);
         }
         return end;
     }
@@ -457,14 +500,19 @@ class FTPClient {
     async download(remoteName, localPath) {
         const port = await this._passive();
         const data = await this._openData(port);
-        const file = fs.createWriteStream(localPath);
         const { maxDownloadBytes } = this.options;
         let bytes = 0;
+        let file = null;
         await this._transfer(
             data,
             `RETR ${remoteName}`,
             fail =>
                 new Promise((resolve, reject) => {
+                    //  only once the server has it to send, and listened to
+                    //  from the start: a local directory gone or read-only
+                    //  fails the transfer, not the board
+                    file = fs.createWriteStream(localPath);
+                    file.once('error', reject);
                     data.on('data', chunk => {
                         bytes += chunk.length;
                         if (maxDownloadBytes && bytes > maxDownloadBytes) {
@@ -487,11 +535,10 @@ class FTPClient {
                             );
                         }
                     });
-                    file.once('error', reject);
                     file.once('finish', resolve);
                     data.pipe(file);
                 }),
-            () => file.destroy()
+            () => file && file.destroy()
         );
         return bytes;
     }

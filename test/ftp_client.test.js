@@ -292,6 +292,108 @@ describe('FTP client', () => {
             client.close();
         });
 
+        it('opens the local file only once there is one to fetch: a missing directory fails the download, not the board', async () => {
+            const missing = paths.join(dir, 'gone', 'VERT.QWK.part');
+            const client = await connect();
+            //  nothing to fetch: a plain 550, and no file was tried
+            await assert.rejects(client.download('NOPE.QWK', missing), err => {
+                assert.equal(err.ftpCode, 550);
+                return true;
+            });
+            await rejectsWith(client.download('VERT.QWK', missing), /ENOENT/);
+            client.close();
+        });
+
+        it('settles connect() when it is aborted before the connection is up', async () => {
+            const client = new FTPClient({ host: '127.0.0.1', port: server.port });
+            const connecting = client.connect();
+            client.abort(new Error('QWK poll not done within 1 seconds'));
+            await rejectsWith(connecting, /not done within 1 seconds/);
+        });
+
+        it('caps a whole reply at 64 KB', async () => {
+            const raw = await rawServer(s =>
+                s.write(`${'220-'.padEnd(4000, 'x')}\r\n`.repeat(20) + '220 hi\r\n')
+            );
+            try {
+                await rejectsWith(
+                    new FTPClient({ host: '127.0.0.1', port: raw.port }).connect(),
+                    /a reply of more than 65536 bytes/
+                );
+            } finally {
+                await raw.close();
+            }
+        });
+
+        it('quotes only the start of what the server says in an error', async () => {
+            const raw = await rawServer(s => {
+                s.write('220 hi\r\n');
+                s.once('data', () => s.write(`530 ${'x'.repeat(7000)}\r\n`));
+            });
+            try {
+                await assert.rejects(
+                    new FTPClient({ host: '127.0.0.1', port: raw.port }).connect(),
+                    err => {
+                        assert.match(err.message, /^Login refused: 530 x+\.\.\.$/);
+                        assert.ok(err.message.length < 300, `${err.message.length}`);
+                        return true;
+                    }
+                );
+            } finally {
+                await raw.close();
+            }
+        });
+
+        it('ends a transfer when the control connection drops', async () => {
+            server.hooks.set('RETR', (arg, { send, control, data }) => {
+                send('150 Opening');
+                data.then(socket => {
+                    socket.write(Buffer.alloc(1000, 1));
+                    setTimeout(() => control.destroy(), 50);
+                });
+            });
+            const client = await new FTPClient({
+                host: '127.0.0.1',
+                port: server.port,
+                username: 'MYBBS',
+                password: 'secret',
+                transferTimeoutMs: 20000,
+            }).connect();
+            const started = Date.now();
+            await rejectsWith(
+                client.download('VERT.QWK', paths.join(dir, 'cut.part')),
+                /control connection closed/
+            );
+            assert.ok(Date.now() - started < 3000);
+        });
+
+        it('drops a reply no command asked for, rather than take it for the next one', async () => {
+            server.hooks.set('TYPE', (arg, { send }) => {
+                send('200 Binary it is');
+                send('200 And another thing');
+            });
+            const client = await connect();
+            //  it came while nothing was asked: before the next command
+            await new Promise(r => setTimeout(r, 100));
+            const local = paths.join(dir, 'VERT.QWK.part');
+            assert.equal(await client.download('VERT.QWK', local), 7);
+            await client.quit();
+        });
+
+        it('ends the session on a 421 no command asked for', async () => {
+            server.hooks.set('TYPE', (arg, { send }) => {
+                send('200 Binary it is');
+                send('421 Going down for maintenance');
+            });
+            const client = await connect();
+            //  it came while nothing was asked: before the next command
+            await new Promise(r => setTimeout(r, 100));
+            await rejectsWith(
+                client.download('VERT.QWK', paths.join(dir, 'x.part')),
+                /closing the connection: Going down for maintenance/
+            );
+        });
+
         it('says so when PASV names no valid port', async () => {
             server.hooks.set('PASV', (arg, { send }) =>
                 send('227 Entering Passive Mode (10,9,8,7,999,999)')
