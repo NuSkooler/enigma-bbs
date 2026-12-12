@@ -17,6 +17,7 @@ const {
     createBackupCodes,
     otpFromType,
     totpTimeStepOf,
+    hotpCounterOf,
 } = require('./user_2fa_otp.js');
 const { sendMail } = require('./email.js');
 const UserProps = require('./user_property.js');
@@ -253,13 +254,14 @@ module.exports = class User2FA_OTPWebRegister {
                 return badRequest();
             }
 
-            //  a time-based code: its time step, stored with the secret below
+            //
+            //  A time-based code: its time step; a counter-based (HOTP) one:
+            //  its counter, from 0 (a new secret) through the look-ahead.
+            //  Stored with the secret below.
+            //
             const step = totpTimeStepOf(otp, formData.otp, formData.secret);
-            const valid =
-                null !== step ||
-                ('function' !== typeof otp.checkDelta &&
-                    otp.verify({ token: formData.otp, secret: formData.secret }));
-            if (!valid) {
+            const counter = hotpCounterOf(otp, formData.otp, formData.secret, 0);
+            if (null === step && null === counter) {
                 return User2FA_OTPWebRegister.accessDenied(webServer, resp);
             }
 
@@ -284,6 +286,8 @@ module.exports = class User2FA_OTPWebRegister {
                 //
                 if (null !== step) {
                     props[UserProps.AuthFactor2OTPLastStep] = String(step);
+                } else {
+                    props[UserProps.AuthFactor2OTPCounter] = String(counter + 1);
                 }
 
                 tokenInfo.user.persistProperties(props, err => {
@@ -296,11 +300,12 @@ module.exports = class User2FA_OTPWebRegister {
                         );
                     }
 
-                    //  counter-based (HOTP): a step kept from an earlier
-                    //  time-based secret goes
-                    if (null === step) {
-                        tokenInfo.user.removeProperty(UserProps.AuthFactor2OTPLastStep);
-                    }
+                    //  what was kept for an earlier secret of the other kind goes
+                    tokenInfo.user.removeProperty(
+                        null === step
+                            ? UserProps.AuthFactor2OTPLastStep
+                            : UserProps.AuthFactor2OTPCounter
+                    );
 
                     //
                     //  User may be online still - find account & update it if so
