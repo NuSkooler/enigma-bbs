@@ -19,7 +19,7 @@ function startFakeFtpServer({ username = 'USER', password = 'secret', files = {}
         files: Object.assign({}, files),
         commands: [],
         sockets: new Set(),
-        hooks: {},
+        hooks: Object.create(null),
     };
 
     const server = net.createServer(control => {
@@ -49,8 +49,12 @@ function startFakeFtpServer({ username = 'USER', password = 'secret', files = {}
             const [verb, ...rest] = line.split(' ');
             const arg = rest.join(' ');
             state.commands.push('PASS' === verb.toUpperCase() ? 'PASS ****' : line);
-            const hook = state.hooks[verb.toUpperCase()];
-            if (hook) {
+            //  only a hook the test set: the verb comes off the wire
+            const name = verb.toUpperCase();
+            const hook = Object.prototype.hasOwnProperty.call(state.hooks, name)
+                ? state.hooks[name]
+                : null;
+            if ('function' === typeof hook) {
                 return hook(arg, { send, control, data });
             }
             switch (verb.toUpperCase()) {
