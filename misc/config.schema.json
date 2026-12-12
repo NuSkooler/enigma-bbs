@@ -2351,7 +2351,7 @@
                                         "type": "boolean"
                                     },
                                     "ftp": {
-                                        "description": "Exchange packets with the hub over FTP (passive, binary).",
+                                        "description": "Exchange packets with the hub over FTP (passive, binary). Plain FTP: the password and the packets travel unencrypted.",
                                         "type": "object",
                                         "properties": {
                                             "host": {
@@ -2369,6 +2369,17 @@
                                                 "type": "string"
                                             },
                                             "timeoutSeconds": {
+                                                "description": "Silence allowed on a connection, and the deadline of a command's reply. Default 60.",
+                                                "type": "number",
+                                                "minimum": 1
+                                            },
+                                            "pollTimeoutSeconds": {
+                                                "description": "Deadline of a whole poll: past it the connection is dropped. Default 1800.",
+                                                "type": "number",
+                                                "minimum": 1
+                                            },
+                                            "maxPacketMegabytes": {
+                                                "description": "Largest hub packet fetched; a larger one is aborted. Default 50.",
                                                 "type": "number",
                                                 "minimum": 1
                                             }

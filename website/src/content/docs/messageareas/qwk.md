@@ -42,7 +42,7 @@ ENiGMA½ can be a node of a QWK network such as DOVE-Net: it tosses the packets 
 
 It works through two directories, and can move the packets to and from the hub itself over FTP (see [Polling a Hub over FTP](#polling-a-hub-over-ftp)), or leave that to something else, such as a script run on a schedule:
 
-* `scannerTossers.qwk_net.paths.inbound`: a hub packet placed here (`VERT.QWK`, or `VERT.QW1` ... when several wait) is tossed on the import schedule, then removed. One that cannot be read is moved to `paths.reject`.
+* `scannerTossers.qwk_net.paths.inbound`: a hub packet placed here (`VERT.QWK`, or `VERT.QW1` ... when several wait) is tossed on the import schedule, then removed. One that cannot be read is moved to `paths.reject`, and so is one with messages that could not be stored (a database error, say): move it back to `paths.inbound` to toss it again, and what is already in is skipped as a duplicate. Another program should put a packet there in one step (copy it to another name, then rename it), so that half of one is never read.
 * `scannerTossers.qwk_net.paths.outbound`: new local posts are written here as `VERT.REP` on the export schedule. While the last `VERT.REP` is still there, nothing is added to it; the next one is written once the transport has taken it.
 
 Defaults are `mail/qwk_in/`, `mail/qwk_out/` and `mail/qwk_reject/`.
@@ -78,12 +78,12 @@ Only areas with a `conference` are exchanged, and only with their hub. When impo
 
 * A message whose Message-ID (`@MSGID`, or `Message-ID` in `HEADERS.DAT`) is already in the message base, from any area or packet, is skipped. One with none is still caught by the message UUID.
 * A message with this board's QWK-ID in its `@VIA` path has gone round the network and is skipped.
-* Private mail (conference 0, or a private status) goes to the local user it is addressed to, or else to the sysop: a hub writes to the node's QWK-ID, for instance about a reply packet it could not take. The name it was addressed to is kept, and the sender is shown as `name@HUB`.
+* Private mail (conference 0, or a private status) goes to the local user it is addressed to, or else to the sysop: a hub writes to the node's QWK-ID, for instance about a reply packet it could not take. The name it was addressed to is kept, and the sender is shown as `name@HUB`, so that mail from a name a local user also has never looks local.
 * Conferences mapped to no area are skipped and logged.
 * What is imported is flagged as such, and is never sent back.
-* A reply is linked to the message it answers, in its area: by Message-ID (`@REPLY`, or `In-Reply-To` in `HEADERS.DAT`), else by the hub's number for that message in the header. One that comes before what it answers is linked once that arrives.
+* A reply is linked to the message it answers, in its area: by Message-ID (`@REPLY`, or `In-Reply-To` in `HEADERS.DAT`), else by the hub's number for that message in the header. One that comes before what it answers is linked once that arrives. A reply to a post written here names it by the Message-ID it was sent with, and is linked to it too.
 
-When exporting, only messages written on this board go out: nothing imported, from this network or any other. An area that has never been exported starts from its current last message, so its history is not sent. A reply carries the Message-ID of the message it answers (`@REPLY`, `In-Reply-To`) and that message's number in the hub's packet. A message written here carries no `@VIA`: it goes to the hub directly.
+When exporting, only messages written on this board go out: nothing imported, from this network or any other. A local post that another network has sent too (an FTN echo, or ActivityPub) still goes. Private mail is never exported, so a reply to private mail from the hub stays here. An area that has never been exported starts from its current last message, so its history is not sent. A reply carries the Message-ID of the message it answers (`@REPLY`, `In-Reply-To`) and that message's number in the hub's packet. A message written here carries no `@VIA`: it goes to the hub directly. One that cannot be added to the packet holds back its area's later messages until the next export, so that they go in order; after three tries it is logged and given up on.
 
 #### Polling a Hub over FTP
 Give a hub an `ftp` block and a `poll` schedule, and each poll does what Mystic's QWKPOLL or Synchronet's QNET-FTP do: write the reply packet, log in, send `VERT.REP` (removed here once the hub confirms it), fetch `VERT.QWK` if the hub has one, and toss it. A `550` to the fetch means the hub has nothing new. The packet is fetched to a temporary name and renamed once complete, so the import never sees half of one; if the hub cannot be reached, `VERT.REP` stays for the next poll.
@@ -101,6 +101,7 @@ scannerTossers: {
                     host: dove.synchro.net
                     password: "@file:secrets/vert-qwk-password"   // or "@environment:VERT_QWK_PASSWORD"
                     // username: defaults to qwkId; port: 21; timeoutSeconds: 60
+                    // pollTimeoutSeconds: 1800; maxPacketMegabytes: 50
                 }
             }
         }
@@ -108,7 +109,11 @@ scannerTossers: {
 }
 ```
 
-The client is plain FTP in passive mode, binary. It always opens the data connection to the hub's host, whatever address the server's `PASV` reply names. Keep the password out of `config.hjson` with an `@file:` spec, whose path is relative to the config directory, or an `@environment:` spec.
+:::caution
+Plain FTP is not encrypted: the password and every packet travel in clear text, and anyone on the path can read them, or swap in a packet of their own. Use it only where the hub offers nothing better.
+:::
+
+The client is plain FTP in passive mode, binary. It always opens the data connection to the address its control connection reached, whatever address the server's `PASV` reply names. A server that misbehaves cannot hold the board up: replies are capped in size, each command and each transfer has a deadline, a whole poll has `pollTimeoutSeconds`, and a packet larger than `maxPacketMegabytes` is aborted and removed. Keep the password out of `config.hjson` with an `@file:` spec, whose path is relative to the config directory, or an `@environment:` spec.
 
 ### Areas and Scan Pointers
 A QWK packet carries the same areas as a Blue Wave packet, from one list per caller, and each area starts from the caller's ordinary new scan pointer. A message read online, or downloaded in a packet of either format, is not packed again, and the pointers move only once the packet has actually been downloaded. Setting a new scan date moves where the next packet starts too. A caller's earlier per-format area lists are moved over once, the first time they export after upgrading. If the packet cannot take a message, that area stops there and the rest of its new mail comes in the next packet. See [Areas and Scan Pointers](./bluewave.md#areas-and-scan-pointers).

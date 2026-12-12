@@ -370,6 +370,13 @@ describe('QWK network node tosser (qwk_net)', () => {
         assert.equal(row.to_user_name, 'Guido');
         assert.equal(meta(row.message_id, 'System', 'local_to_user_id'), '7');
         assert.equal(meta(row.message_id, 'System', 'remote_from_user'), 'Mickey@VERT');
+        //  shown with the hub, so it never looks like a local user's
+        assert.equal(
+            rows(
+                `SELECT from_user_name AS f FROM message WHERE message_id = ${row.message_id}`
+            )[0].f,
+            'Mickey@VERT'
+        );
     });
 
     it('delivers private mail for no local user (the node QWK-ID) to the sysop', async () => {
@@ -405,6 +412,35 @@ describe('QWK network node tosser (qwk_net)', () => {
             rows("SELECT 1 FROM message WHERE area_tag <> 'private_mail'").length,
             2
         );
+    });
+
+    it('counts what it tosses in the system stats, private mail aside', async () => {
+        const StatLog = require('../core/stat_log.js');
+        const before = parseInt(StatLog.systemStats.message_post_total_count || 0, 10);
+        const today = parseInt(StatLog.systemStats.message_post_today || 0, 10);
+        writeHubPacket(inbound(), 'VERT.QWK', [
+            {
+                num: 151,
+                conf: 2001,
+                subject: 'Counted',
+                kludges: ['@MSGID: <6757A1B2.151.dove-gen@vert.synchro.net>'],
+                text: 'One.',
+            },
+            {
+                num: 152,
+                conf: 2001,
+                status: '+',
+                to: 'Guido',
+                subject: 'Not counted',
+                text: 'Two.',
+            },
+        ]);
+        await importNow();
+        assert.equal(
+            parseInt(StatLog.systemStats.message_post_total_count, 10),
+            before + 1
+        );
+        assert.equal(parseInt(StatLog.systemStats.message_post_today, 10), today + 1);
     });
 
     it('moves a packet it cannot read to the reject directory', async () => {
@@ -626,6 +662,226 @@ describe('QWK network node tosser (qwk_net)', () => {
         assert.equal(results[0].exported, 0);
     });
 
+    describe('export, alongside other networks and failures', () => {
+        const rep = () => paths.join(outbound(), 'VERT.REP');
+        const sent = () =>
+            new Promise((resolve, reject) => {
+                const reader = new QWKPacketReader(rep(), {
+                    mode: QWKPacketReader.Modes.REP,
+                });
+                const got = [];
+                reader.on('message', m => got.push(m));
+                reader.on('error', reject);
+                reader.on('done', () => {
+                    fs.rmSync(rep(), { recursive: true });
+                    resolve(got);
+                });
+                reader.read();
+            });
+        const exported = async () => {
+            await exportNow();
+            return fs.existsSync(rep()) ? (await sent()).map(m => m.subject) : [];
+        };
+
+        it('sends a local post that another network has already sent', async () => {
+            //  ftn_bso's Exported, and the ActivityPub tosser's own bit
+            await persist({
+                areaTag: 'dove_gen',
+                subject: 'Also an echo',
+                message: 'x',
+                meta: { System: { state_flags0: String(Message.StateFlags0.Exported) } },
+            });
+            await persist({
+                areaTag: 'dove_gen',
+                subject: 'Also federated',
+                message: 'x',
+                meta: {
+                    System: {
+                        state_flags0: String(Message.StateFlags0.ActivityPubExported),
+                    },
+                },
+            });
+            await persist({
+                areaTag: 'dove_gen',
+                subject: 'Imported elsewhere',
+                message: 'x',
+                meta: {
+                    System: {
+                        state_flags0: String(
+                            Message.StateFlags0.Imported | Message.StateFlags0.Exported
+                        ),
+                    },
+                },
+            });
+            assert.deepEqual(await exported(), ['Also an echo', 'Also federated']);
+        });
+
+        it('sends a message that could not be added with the next export, and those after it in order', async () => {
+            const a = await persist({ areaTag: 'dove_gen', subject: 'A', message: 'x' });
+            const b = await persist({ areaTag: 'dove_gen', subject: 'B', message: 'x' });
+            await persist({ areaTag: 'dove_gen', subject: 'C', message: 'x' });
+            await persist({ areaTag: 'dove_ads', subject: 'D', message: 'x' });
+            const real = tosser._appendForExport;
+            let failB = true;
+            tosser._appendForExport = (writer, id, cb) =>
+                id === b && failB
+                    ? ((failB = false), cb(false))
+                    : real.call(tosser, writer, id, cb);
+            try {
+                //  B fails: C waits with it, the other area goes on
+                assert.deepEqual(await exported(), ['A', 'D']);
+                assert.deepEqual(await exported(), ['B', 'C']);
+                assert.deepEqual(await exported(), []);
+            } finally {
+                tosser._appendForExport = real;
+            }
+            assert.ok(a < b);
+        });
+
+        it('gives up on a message that never goes, so that its area moves on', async () => {
+            const e = await persist({ areaTag: 'dove_gen', subject: 'E', message: 'x' });
+            await persist({ areaTag: 'dove_gen', subject: 'F', message: 'x' });
+            const real = tosser._appendForExport;
+            tosser._appendForExport = (writer, id, cb) =>
+                id === e ? cb(false) : real.call(tosser, writer, id, cb);
+            try {
+                assert.deepEqual(await exported(), []);
+                assert.deepEqual(await exported(), []);
+                assert.deepEqual(await exported(), ['F']);
+                assert.deepEqual(await exported(), []);
+            } finally {
+                tosser._appendForExport = real;
+            }
+        });
+
+        it('runs one export at a time, whoever asks', async () => {
+            await persist({ areaTag: 'dove_gen', subject: 'G', message: 'x' });
+            const real = tosser._exportHub;
+            let running = 0;
+            let most = 0;
+            tosser._exportHub = (hubId, cb) => {
+                running += 1;
+                most = Math.max(most, running);
+                real.call(tosser, hubId, (err, summary) => {
+                    running -= 1;
+                    cb(err, summary);
+                });
+            };
+            try {
+                const one = new Promise(r => tosser.exportHub('VERT', (...a) => r(a)));
+                const two = new Promise(r => tosser.exportHub('VERT', (...a) => r(a)));
+                const [[err1, s1], [err2, s2]] = await Promise.all([one, two]);
+                assert.equal(err1, null);
+                assert.equal(err2, null);
+                assert.equal(most, 1);
+                //  the first wrote it, the second found it waiting to go
+                assert.equal(s1.exported, 1);
+                assert.equal(s2.waiting, true);
+            } finally {
+                tosser._exportHub = real;
+            }
+            assert.deepEqual(
+                (await sent()).map(m => m.subject),
+                ['G']
+            );
+        });
+
+        it('follows an export asked for while one runs with another', async () => {
+            await persist({ areaTag: 'dove_ads', subject: 'H', message: 'x' });
+            const first = exportNow();
+            const second = await exportNow();
+            assert.equal(second.ran, false);
+            await first;
+            fs.rmSync(rep(), { recursive: true });
+            await persist({ areaTag: 'dove_ads', subject: 'I', message: 'x' });
+            //  the run that follows picks I up, without the schedule
+            await new Promise(r => setTimeout(r, 200));
+            assert.deepEqual(
+                (await sent()).map(m => m.subject),
+                ['I']
+            );
+        });
+
+        it('links the hub reply to a post written here', async () => {
+            await persist({
+                areaTag: 'dove_gen',
+                subject: 'Ours',
+                message: 'Asked here.',
+            });
+            const [ours] = await (async () => {
+                await exportNow();
+                return sent();
+            })();
+            const ourId = ours.meta.QwkKludge['@MSGID'];
+            assert.match(ourId, /^<\d+\.[0-9a-f-]{36}@sealink\.example>$/);
+            writeHubPacket(inbound(), 'VERT.QWK', [
+                {
+                    num: 501,
+                    conf: 2001,
+                    subject: 'Re: Ours',
+                    kludges: [
+                        '@MSGID: <6757A1B2.501.dove-gen@vert.synchro.net>',
+                        `@REPLY: ${ourId}`,
+                    ],
+                    text: 'Answered there.',
+                },
+            ]);
+            await importNow();
+            const parent = rows(
+                "SELECT reply_to_message_id AS p FROM message WHERE subject = 'Re: Ours'"
+            )[0].p;
+            const ourRow = rows(
+                "SELECT message_id FROM message WHERE subject = 'Ours'"
+            )[0];
+            assert.equal(parent, ourRow.message_id);
+        });
+
+        it('keeps a packet whose messages could not all be stored, in reject', async () => {
+            const real = tosser._persistImported;
+            tosser._persistImported = (message, cb) =>
+                'Breaks' === message.subject
+                    ? cb(new Error('database is locked'))
+                    : real.call(tosser, message, cb);
+            writeHubPacket(inbound(), 'VERT.QWK', [
+                {
+                    num: 601,
+                    conf: 2001,
+                    subject: 'Fine',
+                    kludges: ['@MSGID: <6757A1B2.601.dove-gen@vert.synchro.net>'],
+                    text: 'ok',
+                },
+                {
+                    num: 602,
+                    conf: 2001,
+                    subject: 'Breaks',
+                    kludges: ['@MSGID: <6757A1B2.602.dove-gen@vert.synchro.net>'],
+                    text: 'not ok',
+                },
+            ]);
+            let results;
+            try {
+                ({ results } = await importNow());
+            } finally {
+                tosser._persistImported = real;
+            }
+            assert.equal(results[0].imported, 1);
+            assert.equal(results[0].failed, 1);
+            assert.deepEqual(fs.readdirSync(inbound()), []);
+            const kept = fs
+                .readdirSync(paths.join(root, 'reject'))
+                .filter(f => f.startsWith('VERT.QWK.'));
+            assert.equal(kept.length, 1);
+
+            //  tossed again, it adds only what was missing
+            const again = paths.join(inbound(), 'VERT.QWK');
+            fs.renameSync(paths.join(root, 'reject', kept[0]), again);
+            ({ results } = await importNow());
+            assert.equal(results[0].imported, 1);
+            assert.equal(results[0].duplicate, 1);
+            assert.equal(results[0].failed, 0);
+        });
+    });
+
     //
     //  The module's own transport: export, send VERT.REP, fetch VERT.QWK,
     //  toss. Packets travel as files here, so the stub archiver packs the
@@ -773,6 +1029,52 @@ describe('QWK network node tosser (qwk_net)', () => {
             assert.equal(again.results[0].error, undefined);
             assert.ok(server.files['VERT.REP']);
             assert.deepEqual(fs.readdirSync(outbound()), []);
+        });
+
+        it('lets a scheduled export and a poll run at the same moment', async () => {
+            await persist({ areaTag: 'dove_ads', subject: 'Same minute', message: 'x' });
+            delete server.files['VERT.REP'];
+            const [poll, exp] = await Promise.all([pollNow(), exportNow()]);
+            assert.equal(poll.results[0].error, undefined);
+            exp.results.forEach(r => assert.ok(!r.error));
+            //  one packet, and it went
+            assert.ok(server.files['VERT.REP']);
+            assert.equal(
+                fs.readdirSync(outbound()).filter(f => f.startsWith('.qwk_net_tmp'))
+                    .length,
+                0
+            );
+        });
+
+        it('drops a poll that takes too long, and the next one still runs', async () => {
+            server.hooks.RETR = (arg, { send }) => send('150 Here it comes, one day');
+            hub().ftp.pollTimeoutSeconds = 0.5;
+            try {
+                const started = Date.now();
+                const { results } = await pollNow();
+                assert.match(results[0].error, /not done within/);
+                assert.ok(Date.now() - started < 5000);
+                assert.deepEqual(fs.readdirSync(inbound()), []);
+            } finally {
+                delete server.hooks.RETR;
+                delete hub().ftp.pollTimeoutSeconds;
+            }
+            const { ran, results } = await pollNow();
+            assert.equal(ran, true);
+            assert.equal(results[0].error, undefined);
+        });
+
+        it('refuses a packet larger than the cap, leaving no part behind', async () => {
+            server.files['VERT.QWK'] = Buffer.alloc(300 * 1024, 7);
+            hub().ftp.maxPacketMegabytes = 0.1;
+            try {
+                const { results } = await pollNow();
+                assert.match(results[0].error, /larger than/);
+                assert.deepEqual(fs.readdirSync(inbound()), []);
+            } finally {
+                delete hub().ftp.maxPacketMegabytes;
+                delete server.files['VERT.QWK'];
+            }
         });
     });
 });

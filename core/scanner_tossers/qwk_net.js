@@ -38,6 +38,9 @@
 //
 //  With |ftp| set, a poll exports, sends VERT.REP if there is one, fetches
 //  VERT.QWK if the hub has one, and tosses it: what Mystic's QWKPOLL did.
+//  Plain FTP: the password and the packets travel unencrypted. A poll has
+//  a deadline (|ftp.pollTimeoutSeconds|, 30 minutes) and a packet a size
+//  cap (|ftp.maxPacketMegabytes|, 50).
 //          },
 //      },
 //      messageNetworks: {
@@ -60,7 +63,10 @@ const User = require('../user.js');
 const msgDb = require('../database.js').dbs.message;
 const { isDuplicateKeyError } = require('../database.js');
 const { QWKPacketReader, QWKPacketWriter } = require('../qwk_mail_packet.js');
-const { FTPClient } = require('../ftp_client.js');
+const { FTPClient, FTPError } = require('../ftp_client.js');
+const { parseScanTossSchedule, watchScheduleFile } = require('../scan_toss_schedule.js');
+const StatLog = require('../stat_log.js');
+const SysProps = require('../system_property.js');
 
 //  deps
 const _ = require('lodash');
@@ -69,15 +75,12 @@ const fs = require('graceful-fs');
 const fse = require('fs-extra');
 const paths = require('path');
 const later = require('@breejs/later');
-const sane = require('sane');
 
 exports.moduleInfo = {
     name: 'QWK Network',
     desc: 'QWK network node: imports hub packets, exports reply packets',
     author: 'NuSkooler',
 };
-
-const SCHEDULE_REGEXP = /(?:^|or )?(@watch:|@immediate)([^\0]+)?$/;
 
 //  message_area_last_scan.scan_toss, one export watermark per hub
 const scanTossKey = hubId => `qwk_net:${hubId.toUpperCase()}`;
@@ -92,12 +95,26 @@ const ExportTempDirName = '.qwk_net_tmp';
 //  the sysop (ref:qwk)
 const PrivateStatuses = new Set(['+', '*', '~', '`']);
 const ImmediateExportDelayMs = 5000;
+//  a message that cannot be added to a reply packet is tried this many
+//  exports, holding back its area's later messages, then given up on
+const MaxExportAttempts = 3;
+const DefaultPollTimeoutSeconds = 30 * 60;
+const DefaultMaxPacketMegabytes = 50;
+
+//  the identifier QWKPacketWriter.makeMessageIdentifier() gives a message
+//  written here: <message_id.message_uuid@domain>
+const OwnMessageIdRegExp =
+    /^<(\d+)\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})@[^>]+>$/i;
 
 exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
     constructor() {
         super();
         this.timers = [];
         this.watchers = [];
+        //  every export, scheduled or by a poll, runs after the one before:
+        //  they share the temporary directory and the watermarks
+        this.exportQueue = Promise.resolve();
+        this.exportAttempts = new Map(); //  messageId -> failed attempts
     }
 
     //  read when used: the logger is set up after this module is loaded
@@ -208,28 +225,10 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
     }
 
     parseScheduleString(schedStr) {
-        if (!_.isString(schedStr) || !schedStr.trim()) {
-            return;
-        }
-        const schedule = {};
-        const m = SCHEDULE_REGEXP.exec(schedStr);
-        if (m) {
-            schedStr = schedStr.substr(0, m.index).trim();
-            if ('@watch:' === m[1]) {
-                schedule.watchFile = m[2];
-            } else {
-                schedule.immediate = true;
-            }
-        }
-        if (schedStr.length > 0) {
-            const sched = later.parse.text(schedStr);
-            if (-1 === sched.error) {
-                schedule.sched = sched;
-            } else {
-                this.log.warn({ schedule: schedStr }, 'Schedule not understood; ignored');
-            }
-        }
-        return _.isEmpty(schedule) ? undefined : schedule;
+        return parseScanTossSchedule(schedStr, {
+            onInvalid: text =>
+                this.log.warn({ schedule: text }, 'Schedule not understood; ignored'),
+        });
     }
 
     _setupSchedule(which, run) {
@@ -247,17 +246,7 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
         }
         if ('import' === which && _.isString(schedule.watchFile)) {
             const watchFile = schedule.watchFile;
-            const watcher = sane(paths.dirname(watchFile), {
-                glob: `**/${paths.basename(watchFile)}`,
-            });
-            ['change', 'add'].forEach(event =>
-                watcher.on(event, (fileName, fileRoot) => {
-                    if (paths.join(fileRoot, fileName) === watchFile) {
-                        run();
-                    }
-                })
-            );
-            this.watchers.push(watcher);
+            this.watchers.push(watchScheduleFile(watchFile, () => run()));
             fs.access(watchFile, fs.constants.R_OK, err => {
                 if (!err) {
                     run();
@@ -268,16 +257,25 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
 
     //  ── Import ──────────────────────────────────────────────────────────
 
-    //  one run at a time; |cb| gets a summary per packet
+    //
+    //  One run at a time; |cb| gets a summary per packet. A call while one
+    //  runs gets { ran: false }, and another run follows that one, so a
+    //  packet that came in meanwhile is not left waiting for the schedule.
+    //
     importNow(cb = () => {}) {
         if (this.importing) {
+            this.importAgain = true;
             return cb(null, { ran: false });
         }
         this.importing = true;
+        this.importAgain = false;
         this.importPackets((err, results) => {
             this.importing = false;
             if (err) {
                 this.log.warn({ error: err.message }, 'QWK import failed');
+            }
+            if (this.importAgain) {
+                setImmediate(() => this.importNow());
             }
             return cb(err, { ran: true, results });
         });
@@ -327,6 +325,15 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                             });
                         }
                         results.push(Object.assign({ path: packet.path }, summary));
+                        if (summary.failed > 0) {
+                            //  not lost: tossed again, what is in already is
+                            //  skipped as a duplicate
+                            this.log.warn(
+                                { packet: packet.path, failed: summary.failed },
+                                'QWK packet had messages that could not be stored; moved to reject: move it back to inbound to toss it again'
+                            );
+                            return this._reject(packet.path, () => next(null));
+                        }
                         fse.remove(packet.path, () => next(null));
                     });
                 },
@@ -465,7 +472,7 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
     //  local user of the name it is addressed to, else to the sysop -- a hub
     //  writes to the node's QWK-ID ("SEALINK"), for instance to say what it
     //  made of a reply packet. The name it was addressed to is kept in
-    //  QwkProperty.qwk_to_name, and the sender as <name>@<hub>.
+    //  QwkProperty.qwk_to_name, and the sender is <name>@<hub>.
     //
     _deliverPrivate(message, hubId, cb) {
         const addressedTo = message.toUserName;
@@ -473,8 +480,11 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
             message.areaTag = Message.WellKnownAreaTags.Private;
             message.meta.System = message.meta.System || {};
             message.meta.System[Message.SystemMetaNames.LocalToUserID] = String(userId);
-            message.meta.System[Message.SystemMetaNames.RemoteFromUser] =
-                `${message.fromUserName}@${hubId.toUpperCase()}`;
+            //  shown as from <name>@<hub>, so that mail from a name a local
+            //  user also has (the sysop's, say) never looks local
+            const remoteFrom = `${message.fromUserName}@${hubId.toUpperCase()}`;
+            message.meta.System[Message.SystemMetaNames.RemoteFromUser] = remoteFrom;
+            message.fromUserName = remoteFrom;
             message.meta.QwkProperty = message.meta.QwkProperty || {};
             message.meta.QwkProperty.qwk_to_name = addressedTo;
             message.toUserName = userName;
@@ -522,6 +532,14 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                 if (err) {
                     return isDuplicateKeyError(err) ? cb(null, 'duplicate') : cb(err);
                 }
+                //  counted only once stored, as ftn_bso does
+                if (!message.isPrivate()) {
+                    StatLog.incrementNonPersistentSystemStat(
+                        SysProps.MessageTotalCount,
+                        1
+                    );
+                    StatLog.incrementNonPersistentSystemStat(SysProps.MessagesToday, 1);
+                }
                 try {
                     this._adoptReplies(message, messageId);
                 } catch (e) {
@@ -552,9 +570,25 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
     //  hub gave the message answered (the header's reply-to number), which
     //  is all a packet without Message-IDs carries. 0 if not here (yet).
     //
+    //  A reply to a post written here names it by the identifier it was
+    //  sent with, <message_id.message_uuid@domain>, which no meta holds:
+    //  that one is found by its UUID.
+    //
     _findParent(message) {
         const areaTag = message.areaTag;
         const reply = _.get(message, ['meta', 'QwkKludge', '@REPLY']);
+        const own = _.isString(reply) && OwnMessageIdRegExp.exec(reply.trim());
+        if (own) {
+            const row = msgDb
+                .prepare(
+                    `SELECT message_id AS id FROM message
+                    WHERE area_tag = ? AND message_uuid = ?;`
+                )
+                .get(areaTag, own[2].toLowerCase());
+            if (row && row.id) {
+                return row.id;
+            }
+        }
         if (_.isString(reply) && reply.trim()) {
             const row = msgDb
                 .prepare(
@@ -668,8 +702,29 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
             username: ftp.username || hub.qwkId,
             password: ftp.password || '',
             timeoutMs: (ftp.timeoutSeconds || 60) * 1000,
+            maxDownloadBytes:
+                (ftp.maxPacketMegabytes || DefaultMaxPacketMegabytes) * 1024 * 1024,
         });
-        await client.connect();
+        //  a server that keeps the poll going (slowly) cannot keep the next
+        //  ones from running: past the deadline the connection is dropped
+        const pollTimeoutSeconds = ftp.pollTimeoutSeconds || DefaultPollTimeoutSeconds;
+        const deadline = setTimeout(
+            () =>
+                client.abort(
+                    new FTPError(`QWK poll not done within ${pollTimeoutSeconds} seconds`)
+                ),
+            pollTimeoutSeconds * 1000
+        );
+        client.options.transferTimeoutMs = Math.min(
+            client.options.transferTimeoutMs,
+            pollTimeoutSeconds * 1000
+        );
+        try {
+            await client.connect();
+        } catch (err) {
+            clearTimeout(deadline);
+            throw err;
+        }
         try {
             if (fs.existsSync(repPath)) {
                 summary.sent = await client.upload(repPath, `${name}.REP`);
@@ -696,6 +751,7 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
             this.log.info({ hubId, bytes: summary.received }, 'QWK packet received');
             return summary;
         } finally {
+            clearTimeout(deadline);
             await client.quit();
         }
     }
@@ -715,11 +771,18 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
 
     //  ── Export ──────────────────────────────────────────────────────────
 
+    //
+    //  Every hub. A call while one runs gets { ran: false }, and another run
+    //  follows that one: a post made meanwhile ('@immediate') is not left
+    //  waiting for the schedule.
+    //
     exportNow(cb = () => {}) {
         if (this.exporting) {
+            this.exportAgain = true;
             return cb(null, { ran: false });
         }
         this.exporting = true;
+        this.exportAgain = false;
         const results = [];
         async.eachSeries(
             this.hubIds(),
@@ -735,6 +798,9 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                 }),
             () => {
                 this.exporting = false;
+                if (this.exportAgain) {
+                    setImmediate(() => this.exportNow());
+                }
                 return cb(null, { ran: true, results });
             }
         );
@@ -760,9 +826,11 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
     }
 
     //
-    //  The messages of |areaTag| to send |hubId|: written here (no
-    //  state_flags0: nothing imported, by this module or any other), newer
-    //  than the watermark. An area never exported before starts from now,
+    //  The messages of |areaTag| to send |hubId|: written here (no Imported
+    //  bit in state_flags0: nothing imported, by this module or any other),
+    //  newer than the watermark. Other bits do not matter: a local post that
+    //  ftn_bso (Exported) or the ActivityPub tosser has sent elsewhere still
+    //  goes to the hub. An area never exported before starts from now,
     //  rather than sending the hub its whole history.
     //
     newLocalMessageIds(hubId, areaTag) {
@@ -789,6 +857,7 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                         SELECT 1 FROM message_meta
                         WHERE message_id = m.message_id AND meta_category = 'System'
                           AND meta_name = 'state_flags0'
+                          AND (CAST(meta_value AS INTEGER) & ${Message.StateFlags0.Imported}) <> 0
                     )
                 ORDER BY message_id;`
             )
@@ -796,7 +865,20 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
             .map(r => r.message_id);
     }
 
+    //  queued after any export still running; see |exportQueue|
     exportHub(hubId, cb) {
+        this.exportQueue = this.exportQueue.then(
+            () =>
+                new Promise(resolve =>
+                    this._exportHub(hubId, (err, summary) => {
+                        resolve();
+                        return cb(err, summary);
+                    })
+                )
+        );
+    }
+
+    _exportHub(hubId, cb) {
         const outbound = this.moduleConfig.paths.outbound;
         const repName = `${hubId.toUpperCase()}.REP`;
         const repPath = paths.join(outbound, repName);
@@ -854,18 +936,59 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                     writer.init();
                 },
                 callback => {
+                    //
+                    //  An area's messages go in order, up to the first that
+                    //  cannot be added: its watermark stops before that one,
+                    //  so it is tried again with those after it by the next
+                    //  export, rather than never sent. After MaxExportAttempts
+                    //  it is given up on (and logged), so that one bad
+                    //  message cannot hold up its area for good.
+                    //
                     async.eachSeries(
                         pending,
-                        ({ ids }, nextArea) =>
+                        (area, nextArea) => {
+                            area.lastId = null; //  the watermark to set, if any
                             async.eachSeries(
-                                ids,
+                                area.ids,
                                 (messageId, nextMessage) =>
                                     this._appendForExport(writer, messageId, ok => {
-                                        written += ok ? 1 : 0;
-                                        return nextMessage();
+                                        if (ok) {
+                                            written += 1;
+                                            this.exportAttempts.delete(messageId);
+                                            area.lastId = messageId;
+                                            return nextMessage();
+                                        }
+                                        const attempts =
+                                            (this.exportAttempts.get(messageId) || 0) + 1;
+                                        if (attempts >= MaxExportAttempts) {
+                                            this.exportAttempts.delete(messageId);
+                                            this.log.warn(
+                                                {
+                                                    hubId,
+                                                    areaTag: area.areaTag,
+                                                    messageId,
+                                                    attempts,
+                                                },
+                                                'QWK export: message could not be added; given up on'
+                                            );
+                                            area.lastId = messageId;
+                                            return nextMessage();
+                                        }
+                                        this.exportAttempts.set(messageId, attempts);
+                                        this.log.info(
+                                            {
+                                                hubId,
+                                                areaTag: area.areaTag,
+                                                messageId,
+                                                attempts,
+                                            },
+                                            "QWK export: message could not be added; it and the area's later messages wait for the next export"
+                                        );
+                                        return nextMessage(true); //  stop this area
                                     }),
                                 () => nextArea()
-                            ),
+                            );
+                        },
                         () => callback(null)
                     );
                 },
@@ -895,9 +1018,11 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                     return;
                 }
                 try {
-                    pending.forEach(({ areaTag, ids }) =>
-                        this.setLastScanId(hubId, areaTag, ids[ids.length - 1])
-                    );
+                    pending
+                        .filter(({ lastId }) => null !== lastId)
+                        .forEach(({ areaTag, lastId }) =>
+                            this.setLastScanId(hubId, areaTag, lastId)
+                        );
                 } catch (e) {
                     return cb(e);
                 }

@@ -557,7 +557,8 @@ module.exports = {
                 ftp: {
                     type: 'object',
                     closedKeys: true,
-                    description: 'Exchange packets with the hub over FTP (passive, binary).',
+                    description:
+                        'Exchange packets with the hub over FTP (passive, binary). Plain FTP: the password and the packets travel unencrypted.',
                     children: {
                         host: { type: 'string' },
                         port: { type: 'number' },
@@ -569,7 +570,24 @@ module.exports = {
                             type: 'string',
                             description: "Better as '@file:' or '@environment:' than in the file.",
                         },
-                        timeoutSeconds: { type: 'number', min: 1 },
+                        timeoutSeconds: {
+                            type: 'number',
+                            min: 1,
+                            description:
+                                "Silence allowed on a connection, and the deadline of a command's reply. Default 60.",
+                        },
+                        pollTimeoutSeconds: {
+                            type: 'number',
+                            min: 1,
+                            description:
+                                'Deadline of a whole poll: past it the connection is dropped. Default 1800.',
+                        },
+                        maxPacketMegabytes: {
+                            type: 'number',
+                            min: 1,
+                            description:
+                                'Largest hub packet fetched; a larger one is aborted. Default 50.',
+                        },
                     },
                 },
             },
