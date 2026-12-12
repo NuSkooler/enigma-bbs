@@ -77,6 +77,8 @@ const fs = require('graceful-fs');
 const fse = require('fs-extra');
 const paths = require('path');
 const later = require('@breejs/later');
+const temptmp = require('temptmp');
+const { randomUUID } = require('crypto');
 
 exports.moduleInfo = {
     name: 'QWK Network',
@@ -90,8 +92,6 @@ const scanTossKey = hubId => `qwk_net:${hubId.toUpperCase()}`;
 //  VERT.QWK, VERT.QW1 ... VERT.Q99, in any case
 const packetNameRegExp = hubId =>
     new RegExp(`^${_.escapeRegExp(hubId)}\\.(?:qwk|qw[0-9]|q[0-9]{2})$`, 'i');
-
-const ExportTempDirName = '.qwk_net_tmp';
 
 //  QWK header status of a private message: unread or read, or a comment to
 //  the sysop (ref:qwk)
@@ -130,9 +130,10 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
         this.timers = [];
         this.watchers = [];
         //  every export, scheduled or by a poll, runs after the one before:
-        //  they share the temporary directory and the watermarks
+        //  they share VERT.REP and the watermarks
         this.exportQueue = Promise.resolve();
         this.exportTimeoutMs = ExportTimeoutMs;
+        this.activeExports = new Set(); //  the run state of exports under way
         this.exportAttempts = new Map(); //  messageId -> failed attempts
         this.activeClients = new Set(); //  FTP clients of polls under way
     }
@@ -146,16 +147,33 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
         return _.get(Config(), 'scannerTossers.qwk_net', {});
     }
 
-    //  the configured hubs whose key is a usable QWK-ID; see HubIdRegExp
+    //
+    //  The configured hubs whose key is a usable QWK-ID; see HubIdRegExp.
+    //  Of keys that differ only in case (vert, VERT), the first is taken:
+    //  they would share VERT.REP and the export watermark.
+    //
     hubIds() {
-        return Object.keys(this.moduleConfig.hubs || {}).filter(id =>
-            HubIdRegExp.test(id)
-        );
+        const seen = new Set();
+        return Object.keys(this.moduleConfig.hubs || {}).filter(id => {
+            if (!HubIdRegExp.test(id) || seen.has(id.toUpperCase())) {
+                return false;
+            }
+            seen.add(id.toUpperCase());
+            return true;
+        });
     }
 
     invalidHubIds() {
         return Object.keys(this.moduleConfig.hubs || {}).filter(
             id => !HubIdRegExp.test(id)
+        );
+    }
+
+    //  the keys left out of hubIds() for naming a hub another key names
+    duplicateHubIds() {
+        const taken = this.hubIds();
+        return Object.keys(this.moduleConfig.hubs || {}).filter(
+            id => HubIdRegExp.test(id) && !taken.includes(id)
         );
     }
 
@@ -208,6 +226,13 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                 'QWK hubs left out: a hub key must be its QWK-ID, 1-8 letters and digits starting with a letter'
             );
         }
+        const duplicate = this.duplicateHubIds();
+        if (duplicate.length > 0) {
+            this.log.warn(
+                { hubs: duplicate },
+                'QWK hubs left out: another hub key names the same QWK-ID in another case'
+            );
+        }
         if (!this.isConfigured()) {
             return cb(null); //  not in use
         }
@@ -241,6 +266,8 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
         this.activeClients.forEach(client =>
             client.abort(new FTPError('QWK network node shutting down'))
         );
+        //  an export stays stopped after a startup that comes before it ends
+        this.activeExports.forEach(run => (run.cancelled = true));
         this.timers.forEach(t => t.clear());
         this.timers = [];
         this.watchers.forEach(w => w.close());
@@ -710,7 +737,11 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
         const results = [];
         async.eachSeries(
             hubs,
-            (hubId, next) =>
+            (hubId, next) => {
+                //  a shutdown between hubs ends the poll
+                if (this.stopped) {
+                    return next(true);
+                }
                 this.pollHub(hubId)
                     .then(summary => results.push(Object.assign({ hubId }, summary)))
                     .catch(err => {
@@ -720,7 +751,8 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                         );
                         results.push({ hubId, error: err.message });
                     })
-                    .then(() => next()),
+                    .then(() => next());
+            },
             () => {
                 this.polling = false;
                 //  toss what came in
@@ -759,6 +791,9 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
         });
 
         await new Promise(resolve => this.exportHub(hubId, () => resolve()));
+        if (this.stopped) {
+            throw new FTPError('QWK network node shutting down');
+        }
 
         //  a name for what comes in, before asking: the hub drops a packet
         //  once it has sent it, so there must be somewhere to put it
@@ -830,8 +865,9 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
             return summary;
         } finally {
             clearTimeout(deadline);
-            this.activeClients.delete(client);
+            //  still abortable: a shutdown ends a QUIT the hub never answers
             await client.quit();
+            this.activeClients.delete(client);
         }
     }
 
@@ -955,11 +991,15 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
     //  Queued after any export still running; see |exportQueue|. Nothing can
     //  stop the queue: a throw is |cb|'s error, and an export that has not
     //  called back within |exportTimeoutMs| gets one too and lets the next
-    //  run. |cb| is called once.
+    //  run. The one given up on is cancelled: it stops, changing nothing the
+    //  next one could see (see _exportHub). |cb| is called once.
     //
     exportHub(hubId, cb) {
         const run = () =>
             new Promise(resolve => {
+                //  set by the give-up timeout, and by a shutdown
+                const state = { cancelled: false };
+                this.activeExports.add(state);
                 let called = false;
                 const finish = (err, summary) => {
                     if (called) {
@@ -967,22 +1007,22 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                     }
                     called = true;
                     clearTimeout(timer);
+                    this.activeExports.delete(state);
                     resolve();
                     return cb(err, summary);
                 };
-                const timer = setTimeout(
-                    () =>
-                        finish(
-                            new Error(
-                                `QWK export not done within ${Math.round(
-                                    this.exportTimeoutMs / 1000
-                                )} seconds`
-                            )
-                        ),
-                    this.exportTimeoutMs
-                );
+                const timer = setTimeout(() => {
+                    state.cancelled = true;
+                    finish(
+                        new Error(
+                            `QWK export not done within ${Math.round(
+                                this.exportTimeoutMs / 1000
+                            )} seconds`
+                        )
+                    );
+                }, this.exportTimeoutMs);
                 try {
-                    this._exportHub(String(hubId), finish);
+                    this._exportHub(String(hubId), finish, state);
                 } catch (err) {
                     finish(err);
                 }
@@ -990,7 +1030,18 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
         this.exportQueue = this.exportQueue.catch(() => null).then(run);
     }
 
-    _exportHub(hubId, cb) {
+    //
+    //  Each export builds its packet in a temporary directory of its own,
+    //  then copies it into |paths.outbound| under a hidden name and renames
+    //  it VERT.REP there, so the transport never sees half a packet: the
+    //  temporary directory can be on another file system, which a rename
+    //  cannot cross.
+    //
+    //  A run that is cancelled (|run.cancelled|: given up on, or shutting
+    //  down) stops at its next step, and in any case before VERT.REP and the
+    //  watermarks, which go together: it changes nothing another run sees.
+    //
+    _exportHub(hubId, cb, run = { cancelled: false }) {
         const outbound = this.moduleConfig.paths.outbound;
         const repName = `${hubId.toUpperCase()}.REP`;
         const repPath = paths.join(outbound, repName);
@@ -1021,20 +1072,32 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
         }
 
         const hub = this.hubConfig(hubId) || {};
-        const tempDir = paths.join(outbound, ExportTempDirName);
+        //  unique: temptmp tracks, and cleans up, by session ID
+        const temp = temptmp.createTrackedSession(`qwknetexport_${randomUUID()}`);
+        let tempDir;
         let writer;
+        let writerOpen = false; //  neither finished nor aborted yet
         let packetPath;
+        let partPath; //  the copy in |outbound| until it is VERT.REP
         let written = 0;
 
-        //  a shutdown stops an export between its steps
+        const isStopped = () => run.cancelled || this.stopped;
+        const stoppedError = () =>
+            new Error(
+                this.stopped ? 'QWK network node shutting down' : 'QWK export cancelled'
+            );
+
+        //  a cancelled run, or a shutdown, stops an export between its steps
         const step = fn => callback =>
-            this.stopped
-                ? callback(new Error('QWK network node shutting down'))
-                : fn(callback);
+            isStopped() ? callback(stoppedError()) : fn(callback);
 
         async.series(
             [
-                callback => fse.emptyDir(tempDir, callback),
+                callback =>
+                    temp.mkdir({ prefix: 'enigqwknet-' }, (err, dir) => {
+                        tempDir = dir;
+                        return callback(err);
+                    }),
                 callback => {
                     writer = new QWKPacketWriter({
                         mode: QWKPacketWriter.Modes.Reply,
@@ -1046,6 +1109,7 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                         enableQWKE: true === hub.qwke,
                         enableHeadersExtension: false !== hub.headersDat,
                     });
+                    writerOpen = true;
                     writer.on('warning', w =>
                         this.log.info({ hubId, warning: w.message }, 'QWK export warning')
                     );
@@ -1068,7 +1132,10 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                             area.lastId = null; //  the watermark to set, if any
                             async.eachSeries(
                                 area.ids,
-                                (messageId, nextMessage) =>
+                                (messageId, nextMessage) => {
+                                    if (isStopped()) {
+                                        return nextMessage(stoppedError());
+                                    }
                                     this._appendForExport(writer, messageId, ok => {
                                         if (ok) {
                                             written += 1;
@@ -1103,14 +1170,18 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                                             "QWK export: message could not be added; it and the area's later messages wait for the next export"
                                         );
                                         return nextMessage(true); //  stop this area
-                                    }),
-                                () => nextArea()
+                                    });
+                                },
+                                //  true stops only this area; an error, the export
+                                stop => nextArea(stop instanceof Error ? stop : null)
                             );
                         },
-                        () => callback(null)
+                        err => callback(err || null)
                     );
                 },
                 callback => {
+                    //  either way the writer closes its own files
+                    writerOpen = false;
                     if (0 === written) {
                         writer.abort(() => callback(null));
                         return;
@@ -1125,36 +1196,70 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                     if (!packetPath) {
                         return callback(null);
                     }
-                    //  in one step, so the transport never sees half a packet
-                    fs.rename(packetPath, repPath, callback);
+                    //  a name that neither the transport nor an import looks for
+                    partPath = paths.join(outbound, `.${repName}.${randomUUID()}.part`);
+                    fse.copy(
+                        packetPath,
+                        partPath,
+                        { overwrite: false, errorOnExist: true },
+                        callback
+                    );
                 },
             ].map(step),
             err => {
+                const done = (err, summary) => {
+                    //  don't wait on the cleanup: temptmp never calls back when a
+                    //  delete fails (EBUSY on Windows), which would hang the caller
+                    temp.cleanup();
+                    if (!partPath) {
+                        return cb(err, summary);
+                    }
+                    //  there only if it never became VERT.REP
+                    fse.remove(partPath, () => cb(err, summary));
+                };
+
                 if (err) {
                     //  watermarks stay: the same messages go in the next one
-                    fse.remove(tempDir, () => cb(err));
-                    return;
+                    if (writerOpen) {
+                        writerOpen = false;
+                        return writer.abort(() => done(err));
+                    }
+                    return done(err);
+                }
+
+                //
+                //  The last check, then VERT.REP and the watermarks at once:
+                //  nothing else runs in between, so a run cancelled by now
+                //  leaves both alone, and one whose packet is VERT.REP has
+                //  moved its watermarks. A failure of either undoes both.
+                //
+                if (isStopped()) {
+                    return done(stoppedError());
                 }
                 try {
-                    pending
-                        .filter(({ lastId }) => null !== lastId)
-                        .forEach(({ areaTag, lastId }) =>
-                            this.setLastScanId(hubId, areaTag, lastId)
-                        );
+                    msgDb.transaction(() => {
+                        pending
+                            .filter(({ lastId }) => null !== lastId)
+                            .forEach(({ areaTag, lastId }) =>
+                                this.setLastScanId(hubId, areaTag, lastId)
+                            );
+                        if (partPath) {
+                            fs.renameSync(partPath, repPath);
+                            partPath = null;
+                        }
+                    })();
                 } catch (e) {
-                    return cb(e);
+                    return done(e);
                 }
-                fse.remove(tempDir, () => {
-                    if (written > 0) {
-                        this.log.info(
-                            { hubId, packet: repPath, exported: written },
-                            'QWK reply packet written'
-                        );
-                    }
-                    return cb(null, {
-                        exported: written,
-                        packet: packetPath ? repPath : null,
-                    });
+                if (written > 0) {
+                    this.log.info(
+                        { hubId, packet: repPath, exported: written },
+                        'QWK reply packet written'
+                    );
+                }
+                return done(null, {
+                    exported: written,
+                    packet: packetPath ? repPath : null,
                 });
             }
         );
