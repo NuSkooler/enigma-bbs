@@ -344,6 +344,29 @@ describe('FTP client', () => {
             }
         });
 
+        it('quotes what the server says on one line, without control characters', async () => {
+            const raw = await rawServer(s => {
+                s.write('220 hi\r\n');
+                s.once('data', () =>
+                    s.write('530-Go\taway\r\n530 for\x07good\x1b[2J\x7f\r\n')
+                );
+            });
+            try {
+                await assert.rejects(
+                    new FTPClient({ host: '127.0.0.1', port: raw.port }).connect(),
+                    err => {
+                        assert.equal(
+                            err.message,
+                            'Login refused: 530 Go away 530 for good [2J '
+                        );
+                        return true;
+                    }
+                );
+            } finally {
+                await raw.close();
+            }
+        });
+
         it('ends a transfer when the control connection drops', async () => {
             server.hooks.set('RETR', (arg, { send, control, data }) => {
                 send('150 Opening');
