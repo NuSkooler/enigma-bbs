@@ -197,6 +197,8 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
             './user.js': {
                 AuthFactors: User.AuthFactors,
                 refreshLockProperties: (userId, props) => props,
+                //  no database here: every time step is new
+                claimTotpTimeStep: () => true,
                 accountStatusError: () => null,
                 loadLockProperties: () => ({}),
             },

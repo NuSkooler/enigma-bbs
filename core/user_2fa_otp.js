@@ -19,6 +19,7 @@ exports.createQRCode = createQRCode;
 exports.otpFromType = otpFromType;
 exports.loginFactor2_OTP = loginFactor2_OTP;
 exports.verifyFactor2_OTP = verifyFactor2_OTP;
+exports.totpTimeStepOf = totpTimeStepOf;
 
 const OTPTypes = (exports.OTPTypes = {
     RFC6238_TOTP: 'rfc6238_TOTP', //  Time-Based, SHA-512
@@ -111,6 +112,41 @@ function validateAndConsumeBackupCode(user, token, cb) {
     } catch (e) {
         return cb(e);
     }
+}
+
+//
+//  The time step a time-based code (TOTP, Google Authenticator) was made
+//  for, or null if it is not a code for this secret now. Read against one
+//  fixed time, so the step found is the step checked. null as well for a
+//  counter-based (HOTP) one, which has no time step.
+//
+function totpTimeStepOf(otp, token, secret) {
+    if ('function' !== typeof otp.checkDelta) {
+        return null;
+    }
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    let delta;
+    try {
+        otp.options = { epoch: nowSeconds };
+        delta = otp.checkDelta(token, secret);
+    } finally {
+        otp.options = { epoch: null };
+    }
+    if (!Number.isInteger(delta)) {
+        return null;
+    }
+    return Math.floor(nowSeconds / otp.optionsAll.step) + delta;
+}
+
+//
+//  The latest time step a code can be accepted for now: the current one,
+//  plus the steps ahead the verify window allows (a number, or [past,
+//  future]).
+//
+function latestTotpTimeStep(otp) {
+    const { step, window } = otp.optionsAll;
+    const ahead = Array.isArray(window) ? window[1] : window;
+    return Math.floor(Date.now() / 1000 / step) + (parseInt(ahead, 10) || 0);
 }
 
 function createQRCode(otp, options, secret) {
@@ -206,21 +242,8 @@ function verifyFactor2_OTP(user, token, log, cb) {
         return cb(Errors.Invalid('Missing OTP secret'));
     }
 
-    if ('string' === typeof token && otp.verify({ token, secret })) {
-        return cb(null);
-    }
-
-    //  maybe they punched in a backup code?
-    validateAndConsumeBackupCode(user, token, err => {
-        if (!err) {
-            return cb(null);
-        }
-
-        //  not a wrong code (the backup code could not be consumed, say)
-        if (ErrorReasons.Invalid2FA !== err.reasonCode) {
-            return refused(err);
-        }
-
+    //  counted as a failed login, which may lock the account
+    const countWrongCode = err => {
         user.processFailedLogin(user.userId, persistErr => {
             if (persistErr) {
                 log.warn(
@@ -239,6 +262,88 @@ function verifyFactor2_OTP(user, token, log, cb) {
             }
             return wrongCode(err);
         });
+    };
+
+    if ('string' === typeof token) {
+        //
+        //  A time-based code is good once: a code for a time step at or
+        //  before the last one accepted is refused, even within its 30
+        //  seconds (#1346). Refused as a wrong code: it may be a replay.
+        //
+        const step = totpTimeStepOf(otp, token, secret);
+        if (null !== step) {
+            let claimed;
+            try {
+                claimed = User.claimTotpTimeStep(user.userId, step);
+            } catch (e) {
+                return cb(e);
+            }
+            if (claimed) {
+                user.properties[UserProps.AuthFactor2OTPLastStep] = String(step);
+                return cb(null);
+            }
+
+            //
+            //  The last step accepted is later than any code can be for now:
+            //  the server's clock ran fast when it was accepted and has been
+            //  corrected since. Every right code is refused until real time
+            //  catches up, so it is not counted: counted, nine of them would
+            //  lock the account. Backup codes still work.
+            //
+            let lastStep = null;
+            try {
+                lastStep = User.loadTotpTimeStep(user.userId);
+            } catch (e) {
+                return cb(e);
+            }
+            if (null !== lastStep && lastStep > latestTotpTimeStep(otp)) {
+                log.warn(
+                    {
+                        username: user.username,
+                        lastStep,
+                        currentStep: latestTotpTimeStep(otp),
+                    },
+                    'OTP code refused, not counted: the last code accepted is ahead of the server clock (was the clock set back?)'
+                );
+                return refused(
+                    Errors.BadLogin(
+                        'OTP code refused: the server clock is behind the last code accepted',
+                        ErrorReasons.Invalid2FA
+                    )
+                );
+            }
+
+            log.info(
+                { username: user.username },
+                'OTP code refused: already used for this time step'
+            );
+            const usedErr = Errors.BadLogin(
+                'OTP code already used',
+                ErrorReasons.Invalid2FA
+            );
+            //  right, but used: the caller may say so (it has the password)
+            usedErr.otpCodeAlreadyUsed = true;
+            return countWrongCode(usedErr);
+        }
+
+        //  counter-based (HOTP): no time step to remember
+        if ('function' !== typeof otp.checkDelta && otp.verify({ token, secret })) {
+            return cb(null);
+        }
+    }
+
+    //  maybe they punched in a backup code?
+    validateAndConsumeBackupCode(user, token, err => {
+        if (!err) {
+            return cb(null);
+        }
+
+        //  not a wrong code (the backup code could not be consumed, say)
+        if (ErrorReasons.Invalid2FA !== err.reasonCode) {
+            return refused(err);
+        }
+
+        return countWrongCode(err);
     });
 }
 
