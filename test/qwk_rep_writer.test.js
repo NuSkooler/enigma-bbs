@@ -203,6 +203,28 @@ describe('QWK reply packet writer and @TZ export', () => {
             });
         });
 
+        it('writes the QWK-IDs in upper case, whatever case they were given in', done => {
+            write(
+                { bbsID: ' vert ', systemID: 'sealink' },
+                [[makeMessage()]],
+                (err, { packet }) => {
+                    assert.equal(err, null);
+                    assert.equal(paths.basename(packet.path), 'VERT.REP');
+                    const msg = fs.readFileSync(paths.join(packet.path, 'VERT.MSG'));
+                    assert.equal(
+                        msg.subarray(0, BlockSize).toString('ascii'),
+                        'VERT'.padEnd(BlockSize)
+                    );
+                    const headers = fs.readFileSync(
+                        paths.join(packet.path, 'headers.dat'),
+                        'utf8'
+                    );
+                    assert.match(headers, /ExportedFrom: SEALINK /);
+                    done();
+                }
+            );
+        });
+
         it('takes the next free name when VERT.REP is already there', done => {
             write({}, [[makeMessage()]], (err, first) => {
                 assert.equal(err, null);

@@ -39,6 +39,16 @@ describe('config JSON Schema projection', () => {
         assert.equal(out.maximum, 65535);
     });
 
+    it('carries a pattern meta declares', () => {
+        const out = convert({
+            type: 'string',
+            pattern: '^[A-Z]+$',
+            patternHint: 'capitals',
+        });
+        assert.equal(out.pattern, '^[A-Z]+$');
+        assert.equal(out.patternHint, undefined);
+    });
+
     it('narrows a number meta calls integer', () => {
         assert.equal(convert({ type: 'number', integer: true }).type, 'integer');
         assert.deepEqual(
@@ -258,6 +268,7 @@ const HANDLED = new Set([
     'enum',
     'minimum',
     'maximum',
+    'pattern',
     'properties',
     'patternProperties',
     'additionalProperties',
@@ -348,6 +359,14 @@ function check(schema, value, path, errors) {
         if (undefined !== schema.maximum && value > schema.maximum) {
             errors.push(`${path}: above maximum`);
         }
+    }
+
+    if (
+        'string' === typeof value &&
+        schema.pattern &&
+        !new RegExp(schema.pattern).test(value)
+    ) {
+        errors.push(`${path}: does not match ${schema.pattern}`);
     }
 
     if (Array.isArray(value)) {
@@ -489,6 +508,17 @@ describe('config JSON Schema fidelity', () => {
 
         assert.equal(errors.length, 1);
         assert.ok(errors[0].includes('general.boardname'));
+    });
+
+    it('rejects a QWK-ID no hub or reader would take', () => {
+        const errors = [];
+        check(artifact, { messageNetworks: { qwk: { bbsID: 'MY BBS' } } }, '', errors);
+        assert.equal(errors.length, 1);
+        assert.ok(errors[0].includes('messageNetworks.qwk.bbsID'));
+
+        const none = [];
+        check(artifact, { messageNetworks: { qwk: { bbsID: 'SEALINK' } } }, '', none);
+        assert.deepEqual(none, []);
     });
 
     it('tolerates an unlisted key inside a file area', () => {

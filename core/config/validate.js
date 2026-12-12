@@ -215,6 +215,20 @@ function checkRange(value, node, path, issues) {
     }
 }
 
+function checkPattern(value, node, path, issues) {
+    if ('string' !== typeof value || 'string' !== typeof node.pattern) {
+        return;
+    }
+
+    if (new RegExp(node.pattern).test(value)) {
+        return;
+    }
+
+    issues.push(
+        makeIssue(IssueCodes.InvalidFormat, path, { value, hint: node.patternHint })
+    );
+}
+
 function checkLeaf(value, node, path, issues, options) {
     if (undefined === value) {
         return;
@@ -267,6 +281,7 @@ function checkLeaf(value, node, path, issues, options) {
 
     checkEnum(value, node, path, issues);
     checkRange(value, node, path, issues);
+    checkPattern(value, node, path, issues);
 }
 
 //

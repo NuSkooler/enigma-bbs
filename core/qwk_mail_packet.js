@@ -1174,8 +1174,9 @@ class QWKPacketWriter extends EventEmitter {
             enableHeadersExtension,
             enableAtKludges,
             systemDomain,
-            bbsID,
-            systemID,
+            //  QWK-IDs are upper case, in the file names and in the packet
+            bbsID: QWKPacketWriter.normalizeQWKId(bbsID),
+            systemID: QWKPacketWriter.normalizeQWKId(systemID),
             user,
             archiveFormat,
             forceEncoding: forceEncoding ? forceEncoding.toLowerCase() : null,
@@ -1186,6 +1187,10 @@ class QWKPacketWriter extends EventEmitter {
         this.temptmp = temptmp.createTrackedSession(`qwkpacketwriter_${randomUUID()}`);
 
         this.areaTagConfMap = {};
+    }
+
+    static normalizeQWKId(id) {
+        return 'string' === typeof id ? id.trim().toUpperCase() : id;
     }
 
     static get DefaultOptions() {
