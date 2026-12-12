@@ -89,4 +89,49 @@ describe('FTP client', () => {
         await assert.rejects(client.download('VERT.QWK', paths.join(dir, 'z')));
         client.close();
     });
+
+    //
+    //  A host name with several addresses, none answering: Node gives an
+    //  AggregateError with an empty message (it went to the log as "").
+    //
+    it('says why, when every address of the host refuses the connection', async () => {
+        const net = require('net');
+        const closed = await new Promise(resolve => {
+            const s = net.createServer().listen(0, '127.0.0.1', () => {
+                const { port } = s.address();
+                s.close(() => resolve(port));
+            });
+        });
+        const realConnect = net.connect;
+        net.connect = options =>
+            realConnect(
+                Object.assign({}, options, {
+                    lookup: (host, opts, cb) =>
+                        opts && opts.all
+                            ? cb(null, [
+                                  { address: '127.0.0.1', family: 4 },
+                                  { address: '127.0.0.2', family: 4 },
+                              ])
+                            : cb(null, '127.0.0.1', 4),
+                })
+            );
+        try {
+            await assert.rejects(
+                new FTPClient({
+                    host: 'hub.example',
+                    port: closed,
+                    timeoutMs: 5000,
+                }).connect(),
+                err => {
+                    assert.match(err.message, /^FTP control connection failed: /);
+                    assert.match(err.message, /ECONNREFUSED 127\.0\.0\.1/);
+                    assert.match(err.message, /ECONNREFUSED 127\.0\.0\.2/);
+                    assert.equal(err.code, 'ECONNREFUSED');
+                    return true;
+                }
+            );
+        } finally {
+            net.connect = realConnect;
+        }
+    });
 });

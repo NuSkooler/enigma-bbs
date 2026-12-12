@@ -631,7 +631,10 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                 this.pollHub(hubId)
                     .then(summary => results.push(Object.assign({ hubId }, summary)))
                     .catch(err => {
-                        this.log.warn({ hubId, error: err.message }, 'QWK poll failed');
+                        this.log.warn(
+                            { hubId, error: err.message, code: err.code },
+                            'QWK poll failed'
+                        );
                         results.push({ hubId, error: err.message });
                     })
                     .then(() => next()),

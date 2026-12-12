@@ -34,6 +34,28 @@ class FTPError extends Error {
     }
 }
 
+//
+//  A connection error with a message that says something. When a host name
+//  has several addresses and the connection to each one fails, Node gives an
+//  AggregateError whose message is empty: the reasons are in its |errors|
+//  ("connect ECONNREFUSED 192.0.2.1:21", one per address).
+//
+function socketError(err, what) {
+    if (err && err.message) {
+        return err;
+    }
+    const reasons = ((err && err.errors) || [])
+        .map(e => e.message || e.code)
+        .filter(Boolean);
+    const detail = reasons.length
+        ? reasons.join('; ')
+        : (err && err.code) || 'unknown error';
+    const wrapped = new FTPError(`${what} failed: ${detail}`);
+    wrapped.code = err && err.code;
+    wrapped.cause = err;
+    return wrapped;
+}
+
 class FTPClient {
     constructor({
         host,
@@ -66,7 +88,9 @@ class FTPClient {
                 this._fail(err);
                 socket.destroy(err);
             });
-            socket.on('error', err => this._fail(err));
+            socket.on('error', err =>
+                this._fail(socketError(err, 'FTP control connection'))
+            );
             socket.on('close', () =>
                 this._fail(new FTPError('FTP control connection closed'))
             );
@@ -90,7 +114,9 @@ class FTPClient {
                     return reject(err);
                 }
             });
-            socket.once('error', err => reject(err));
+            socket.once('error', err =>
+                reject(socketError(err, 'FTP control connection'))
+            );
         });
     }
 
@@ -222,7 +248,7 @@ class FTPClient {
             const data = net.connect({ host: this.options.host, port });
             data.setTimeout(this.options.timeoutMs);
             data.once('connect', () => resolve(data));
-            data.once('error', reject);
+            data.once('error', err => reject(socketError(err, 'FTP data connection')));
             data.on('timeout', () =>
                 data.destroy(new FTPError('FTP data connection timed out'))
             );
