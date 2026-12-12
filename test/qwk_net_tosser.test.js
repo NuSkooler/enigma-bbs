@@ -1047,7 +1047,9 @@ describe('QWK network node tosser (qwk_net)', () => {
         });
 
         it('drops a poll that takes too long, and the next one still runs', async () => {
-            server.hooks.RETR = (arg, { send }) => send('150 Here it comes, one day');
+            server.hooks.set('RETR', (arg, { send }) =>
+                send('150 Here it comes, one day')
+            );
             hub().ftp.pollTimeoutSeconds = 0.5;
             try {
                 const started = Date.now();
@@ -1056,7 +1058,7 @@ describe('QWK network node tosser (qwk_net)', () => {
                 assert.ok(Date.now() - started < 5000);
                 assert.deepEqual(fs.readdirSync(inbound()), []);
             } finally {
-                delete server.hooks.RETR;
+                server.hooks.delete('RETR');
                 delete hub().ftp.pollTimeoutSeconds;
             }
             const { ran, results } = await pollNow();

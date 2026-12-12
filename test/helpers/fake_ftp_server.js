@@ -10,16 +10,16 @@ const net = require('net');
 //      const server = await startFakeFtpServer({ username, password, files });
 //      server.port; server.files (name -> Buffer); server.commands; server.close()
 //
-//  |server.hooks[VERB](arg, { send, control, data })| plays a broken or
-//  hostile server: it answers that command instead (|data| is the promise
-//  of the last PASV's data socket). Set it on |server.hooks| at any time.
+//  |server.hooks.set(VERB, (arg, { send, control, data }) => ...)| plays a
+//  broken or hostile server: it answers that command instead (|data| is the
+//  promise of the last PASV's data socket). Set or delete one at any time.
 //
 function startFakeFtpServer({ username = 'USER', password = 'secret', files = {} } = {}) {
     const state = {
         files: Object.assign({}, files),
         commands: [],
         sockets: new Set(),
-        hooks: Object.create(null),
+        hooks: new Map(),
     };
 
     const server = net.createServer(control => {
@@ -49,12 +49,9 @@ function startFakeFtpServer({ username = 'USER', password = 'secret', files = {}
             const [verb, ...rest] = line.split(' ');
             const arg = rest.join(' ');
             state.commands.push('PASS' === verb.toUpperCase() ? 'PASS ****' : line);
-            //  only a hook the test set: the verb comes off the wire
-            const name = verb.toUpperCase();
-            const hook = Object.prototype.hasOwnProperty.call(state.hooks, name)
-                ? state.hooks[name]
-                : null;
-            if ('function' === typeof hook) {
+            //  a Map, not an object: the verb comes off the wire
+            const hook = state.hooks.get(verb.toUpperCase());
+            if (hook) {
                 return hook(arg, { send, control, data });
             }
             switch (verb.toUpperCase()) {

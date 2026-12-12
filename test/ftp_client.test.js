@@ -259,7 +259,9 @@ describe('FTP client', () => {
         });
 
         it('gives a transfer a deadline', async () => {
-            server.hooks.RETR = (arg, { send }) => send('150 Here it comes, one day');
+            server.hooks.set('RETR', (arg, { send }) =>
+                send('150 Here it comes, one day')
+            );
             const client = await new FTPClient({
                 host: '127.0.0.1',
                 port: server.port,
@@ -275,12 +277,13 @@ describe('FTP client', () => {
         });
 
         it('fails cleanly when the data connection is reset before the RETR reply', async () => {
-            server.hooks.RETR = (arg, { send, data }) =>
+            server.hooks.set('RETR', (arg, { send, data }) =>
                 data.then(socket => {
                     socket.resetAndDestroy();
                     setTimeout(() => send('150 Opening'), 50);
                     setTimeout(() => send('426 Connection closed'), 100);
-                });
+                })
+            );
             const client = await connect();
             await rejectsWith(
                 client.download('VERT.QWK', paths.join(dir, 'reset.part')),
@@ -290,8 +293,9 @@ describe('FTP client', () => {
         });
 
         it('says so when PASV names no valid port', async () => {
-            server.hooks.PASV = (arg, { send }) =>
-                send('227 Entering Passive Mode (10,9,8,7,999,999)');
+            server.hooks.set('PASV', (arg, { send }) =>
+                send('227 Entering Passive Mode (10,9,8,7,999,999)')
+            );
             const client = await connect();
             await rejectsWith(
                 client.download('VERT.QWK', paths.join(dir, 'pasv.part')),
