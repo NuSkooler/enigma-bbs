@@ -101,6 +101,8 @@ describe('userLogin(): a login whose setup fails (#1182)', () => {
             AuthFactors,
             refreshLockProperties: (userId, props) => props,
             accountStatusError: () => null,
+            //  no database here: every time step is new
+            claimTotpTimeStep: () => true,
         },
         './config.js': STUBS['./config.js'],
     };
