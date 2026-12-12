@@ -309,6 +309,7 @@ exports.getModule = class User2FA_OTPConfigModule extends MenuModule {
             UserProps.AuthFactor2OTPSecret,
             UserProps.AuthFactor2OTPBackupCodes,
             UserProps.AuthFactor2OTPLastStep,
+            UserProps.AuthFactor2OTPCounter,
         ];
         return this.client.user.removeProperties(props, cb);
     }
