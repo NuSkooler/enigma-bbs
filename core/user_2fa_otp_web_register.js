@@ -12,7 +12,12 @@ const {
     getTokenInfo,
     WellKnownTokenTypes,
 } = require('./user_temp_token.js');
-const { prepareOTP, createBackupCodes, otpFromType } = require('./user_2fa_otp.js');
+const {
+    prepareOTP,
+    createBackupCodes,
+    otpFromType,
+    totpTimeStepOf,
+} = require('./user_2fa_otp.js');
 const { sendMail } = require('./email.js');
 const UserProps = require('./user_property.js');
 const Log = require('./logger.js').log;
@@ -242,7 +247,12 @@ module.exports = class User2FA_OTPWebRegister {
                 return badRequest();
             }
 
-            const valid = otp.verify({ token: formData.otp, secret: formData.secret });
+            //  a time-based code: its time step, stored with the secret below
+            const step = totpTimeStepOf(otp, formData.otp, formData.secret);
+            const valid =
+                null !== step ||
+                ('function' !== typeof otp.checkDelta &&
+                    otp.verify({ token: formData.otp, secret: formData.secret }));
             if (!valid) {
                 return User2FA_OTPWebRegister.accessDenied(webServer, resp);
             }
@@ -260,6 +270,16 @@ module.exports = class User2FA_OTPWebRegister {
                     [UserProps.AuthFactor2OTPBackupCodes]: JSON.stringify(backupCodes),
                 };
 
+                //
+                //  The code just confirmed is used: it cannot also log in
+                //  within its 30 seconds (#1346). Stored outright, not
+                //  claimed: the secret is new, so a step kept for the old
+                //  one (re-enrolling) means nothing any more.
+                //
+                if (null !== step) {
+                    props[UserProps.AuthFactor2OTPLastStep] = String(step);
+                }
+
                 tokenInfo.user.persistProperties(props, err => {
                     if (err) {
                         return webServer.instance.respondWithError(
@@ -268,6 +288,12 @@ module.exports = class User2FA_OTPWebRegister {
                             'Internal Server Error',
                             'Internal Server Error'
                         );
+                    }
+
+                    //  counter-based (HOTP): a step kept from an earlier
+                    //  time-based secret goes
+                    if (null === step) {
+                        tokenInfo.user.removeProperty(UserProps.AuthFactor2OTPLastStep);
                     }
 
                     //

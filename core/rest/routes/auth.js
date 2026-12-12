@@ -492,7 +492,9 @@ function _loginOtpHandler(req, resp, webServer, log) {
                         resp,
                         challenge,
                         entry.expiresAt,
-                        'Invalid one-time password'
+                        verifyErr.otpCodeAlreadyUsed
+                            ? 'That code was already used; wait for the next one'
+                            : 'Invalid one-time password'
                     );
                 }
 

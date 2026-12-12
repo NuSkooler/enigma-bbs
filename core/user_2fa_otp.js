@@ -19,6 +19,7 @@ exports.createQRCode = createQRCode;
 exports.otpFromType = otpFromType;
 exports.loginFactor2_OTP = loginFactor2_OTP;
 exports.verifyFactor2_OTP = verifyFactor2_OTP;
+exports.totpTimeStepOf = totpTimeStepOf;
 
 const OTPTypes = (exports.OTPTypes = {
     RFC6238_TOTP: 'rfc6238_TOTP', //  Time-Based, SHA-512
@@ -135,6 +136,17 @@ function totpTimeStepOf(otp, token, secret) {
         return null;
     }
     return Math.floor(nowSeconds / otp.optionsAll.step) + delta;
+}
+
+//
+//  The latest time step a code can be accepted for now: the current one,
+//  plus the steps ahead the verify window allows (a number, or [past,
+//  future]).
+//
+function latestTotpTimeStep(otp) {
+    const { step, window } = otp.optionsAll;
+    const ahead = Array.isArray(window) ? window[1] : window;
+    return Math.floor(Date.now() / 1000 / step) + (parseInt(ahead, 10) || 0);
 }
 
 function createQRCode(otp, options, secret) {
@@ -270,13 +282,48 @@ function verifyFactor2_OTP(user, token, log, cb) {
                 user.properties[UserProps.AuthFactor2OTPLastStep] = String(step);
                 return cb(null);
             }
+
+            //
+            //  The last step accepted is later than any code can be for now:
+            //  the server's clock ran fast when it was accepted and has been
+            //  corrected since. Every right code is refused until real time
+            //  catches up, so it is not counted: counted, nine of them would
+            //  lock the account. Backup codes still work.
+            //
+            let lastStep = null;
+            try {
+                lastStep = User.loadTotpTimeStep(user.userId);
+            } catch (e) {
+                return cb(e);
+            }
+            if (null !== lastStep && lastStep > latestTotpTimeStep(otp)) {
+                log.warn(
+                    {
+                        username: user.username,
+                        lastStep,
+                        currentStep: latestTotpTimeStep(otp),
+                    },
+                    'OTP code refused, not counted: the last code accepted is ahead of the server clock (was the clock set back?)'
+                );
+                return refused(
+                    Errors.BadLogin(
+                        'OTP code refused: the server clock is behind the last code accepted',
+                        ErrorReasons.Invalid2FA
+                    )
+                );
+            }
+
             log.info(
                 { username: user.username },
                 'OTP code refused: already used for this time step'
             );
-            return countWrongCode(
-                Errors.BadLogin('OTP code already used', ErrorReasons.Invalid2FA)
+            const usedErr = Errors.BadLogin(
+                'OTP code already used',
+                ErrorReasons.Invalid2FA
             );
+            //  right, but used: the caller may say so (it has the password)
+            usedErr.otpCodeAlreadyUsed = true;
+            return countWrongCode(usedErr);
         }
 
         //  counter-based (HOTP): no time step to remember

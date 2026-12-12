@@ -61,6 +61,7 @@ let testUserId;
 function makeRoutes(webServerOverrides = {}) {
     const routes = [];
     const errors = [];
+    const warnings = [];
     require('../core/rest/routes/auth').register(
         {
             addRoute(route) {
@@ -76,6 +77,9 @@ function makeRoutes(webServerOverrides = {}) {
         },
         {
             info() {},
+            warn(...args) {
+                warnings.push(args);
+            },
             error(...args) {
                 errors.push(args);
             },
@@ -85,6 +89,7 @@ function makeRoutes(webServerOverrides = {}) {
     return {
         jar,
         errors,
+        warnings,
         tokens: {
             get size() {
                 return userDb
@@ -553,7 +558,11 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
             const replay = await second.request('login/otp', { challenge, otp: code });
             assert.equal(replay.status, 401);
             assert.equal(json(replay).otpRequired, true, 'a wrong code, with tries left');
-            assert.equal(json(replay).detail, 'Invalid one-time password');
+            //  the caller has the password: it is told the code was used
+            assert.equal(
+                json(replay).detail,
+                'That code was already used; wait for the next one'
+            );
             assert.equal(json(replay).accessToken, undefined);
             assert.equal(prop('failed_login_attempts'), '1');
         });
@@ -592,6 +601,213 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
             //  compared as numbers: as text, "999" would come after "1000"
             assert.equal(User.claimTotpTimeStep(otpUserId, 1000), true);
             assert.equal(User.claimTotpTimeStep(otpUserId, 999), false);
+            assert.equal(User.loadTotpTimeStep(otpUserId), 1000);
+        });
+
+        it('User.claimTotpTimeStep(): a stored NULL is no step, not a lock on every code', () => {
+            userDb
+                .prepare(
+                    "INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, 'auth_factor2_otp_last_step', NULL)"
+                )
+                .run(otpUserId);
+            assert.equal(User.loadTotpTimeStep(otpUserId), null);
+            assert.equal(User.claimTotpTimeStep(otpUserId, 5), true);
+            assert.equal(prop('auth_factor2_otp_last_step'), '5');
+        });
+
+        it('says a wrong code is wrong, not used', async () => {
+            const ctx = makeRoutes();
+            const { challenge } = json(await loginStep1(ctx));
+            const resp = await ctx.request('login/otp', { challenge, otp: '000000' });
+            assert.equal(resp.status, 401);
+            assert.equal(json(resp).detail, 'Invalid one-time password');
+        });
+
+        //
+        //  The clock ran fast when a code was accepted, and was set back
+        //  since: every right code is for a step before the one stored.
+        //  Refused, but not counted, or nine of them lock the account.
+        //
+        it('refuses a right code while the last step is ahead of the clock, without counting it', async () => {
+            const ahead = Math.floor(Date.now() / 30000) + 120; //  an hour ahead
+            userDb
+                .prepare(
+                    "INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, 'auth_factor2_otp_last_step', ?)"
+                )
+                .run(otpUserId, String(ahead));
+            const failedBefore = prop('failed_login_attempts');
+
+            const ctx = makeRoutes();
+            let { challenge } = json(await loginStep1(ctx));
+            for (let i = 0; i < 10; i++) {
+                const resp = await ctx.request('login/otp', {
+                    challenge,
+                    otp: otp.generate(secret),
+                });
+                assert.equal(resp.status, 401);
+                assert.equal(json(resp).accessToken, undefined);
+                if (!json(resp).otpRequired) {
+                    //  the challenge's own tries are used up: a new one
+                    ({ challenge } = json(await loginStep1(ctx)));
+                } else {
+                    challenge = json(resp).challenge;
+                }
+            }
+            assert.equal(prop('failed_login_attempts'), failedBefore, 'not counted');
+            assert.equal(prop('account_status'), '2', 'not locked');
+            assert.equal(prop('auth_factor2_otp_last_step'), String(ahead));
+            assert.ok(
+                ctx.warnings.some(([, msg]) => /ahead of the server clock/.test(msg)),
+                'the sysop is told why'
+            );
+
+            //  a backup code still logs in
+            ({ challenge } = json(await loginStep1(ctx)));
+            const ok = await ctx.request('login/otp', { challenge, otp: BACKUP });
+            assert.equal(ok.status, 200);
+        });
+
+        it('counts a used code as before when the last step is not ahead of the clock', async () => {
+            const now = Math.floor(Date.now() / 30000);
+            userDb
+                .prepare(
+                    "INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, 'auth_factor2_otp_last_step', ?)"
+                )
+                .run(otpUserId, String(now));
+            const ctx = makeRoutes();
+            const { challenge } = json(await loginStep1(ctx));
+            const resp = await ctx.request('login/otp', {
+                challenge,
+                otp: otp.generate(secret),
+            });
+            assert.equal(resp.status, 401);
+            assert.equal(prop('failed_login_attempts'), '1');
+        });
+
+        //
+        //  The 2FA registration page: the code that confirms the new secret
+        //  is used, and a step kept for an old secret goes (#1346)
+        //
+        describe('2FA registration page', () => {
+            let registerModule;
+            let listening;
+            let originalGetServer;
+
+            beforeEach(() => {
+                listening = require('../core/listening_server.js');
+                originalGetServer = listening.getServer;
+                listening.getServer = () => ({
+                    instance: {
+                        checkRateLimit: () => true,
+                        accessDenied: resp => {
+                            resp.statusCode = 401;
+                            resp.end('');
+                        },
+                        respondWithError: (resp, code) => {
+                            resp.statusCode = code;
+                            resp.end('');
+                        },
+                    },
+                });
+                for (const path of [
+                    '../core/user_temp_token.js',
+                    '../core/user_2fa_otp_web_register.js',
+                ]) {
+                    delete require.cache[require.resolve(path)];
+                }
+                registerModule = require('../core/user_2fa_otp_web_register.js');
+            });
+
+            afterEach(() => {
+                listening.getServer = originalGetServer;
+                delete require.cache[
+                    require.resolve('../core/user_2fa_otp_web_register.js')
+                ];
+            });
+
+            const post = (fields, token) =>
+                new Promise(resolve => {
+                    userDb
+                        .prepare(
+                            "INSERT OR REPLACE INTO user_temporary_token (user_id, token, token_type, timestamp) VALUES (?, ?, 'auth_factor2_otp_register', datetime('now'))"
+                        )
+                        .run(otpUserId, token);
+                    const { Readable } = require('stream');
+                    const req = Readable.from([
+                        Buffer.from(
+                            require('querystring').stringify({ token, ...fields })
+                        ),
+                    ]);
+                    req.headers = {};
+                    req.socket = { remoteAddress: '127.0.0.1' };
+                    const resp = {
+                        statusCode: 200,
+                        writeHead(code) {
+                            this.statusCode = code;
+                        },
+                        setHeader() {},
+                        end(body) {
+                            resolve({
+                                status: this.statusCode,
+                                body: String(body || ''),
+                            });
+                        },
+                    };
+                    registerModule.routeRegisterPost(req, resp);
+                });
+
+            it("stores the confirming code's step: it cannot also log in", async () => {
+                const newSecret = otp.generateSecret();
+                const code = otp.generate(newSecret);
+                const stepBefore = Math.floor(Date.now() / 30000);
+                const reg = await post(
+                    { otpType: 'googleAuth', otp: code, secret: newSecret },
+                    'f00d'
+                );
+                assert.equal(reg.status, 200);
+                assert.equal(prop('auth_factor2_otp_secret'), newSecret);
+                const stored = Number(prop('auth_factor2_otp_last_step'));
+                assert.ok(
+                    stored >= stepBefore && stored <= Math.floor(Date.now() / 30000)
+                );
+
+                const ctx = makeRoutes();
+                const { challenge } = json(await loginStep1(ctx));
+                const replay = await ctx.request('login/otp', { challenge, otp: code });
+                assert.equal(replay.status, 401);
+                assert.equal(json(replay).accessToken, undefined);
+            });
+
+            it('replaces a step kept for the old secret, even a later one', async () => {
+                const ahead = Math.floor(Date.now() / 30000) + 120;
+                userDb
+                    .prepare(
+                        "INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, 'auth_factor2_otp_last_step', ?)"
+                    )
+                    .run(otpUserId, String(ahead));
+                const newSecret = otp.generateSecret();
+                const reg = await post(
+                    {
+                        otpType: 'googleAuth',
+                        otp: otp.generate(newSecret),
+                        secret: newSecret,
+                    },
+                    'beef'
+                );
+                assert.equal(reg.status, 200);
+                assert.ok(Number(prop('auth_factor2_otp_last_step')) < ahead);
+            });
+
+            it('refuses a wrong confirming code and stores nothing', async () => {
+                const newSecret = otp.generateSecret();
+                const reg = await post(
+                    { otpType: 'googleAuth', otp: '000000', secret: newSecret },
+                    'cafe'
+                );
+                assert.notEqual(reg.status, 200);
+                assert.equal(prop('auth_factor2_otp_secret'), secret);
+                assert.equal(prop('auth_factor2_otp_last_step'), undefined);
+            });
         });
 
         it('takes a backup code once, and uses it up', async () => {

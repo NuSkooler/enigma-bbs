@@ -631,7 +631,13 @@ function twoFactorAuthOTP(user) {
                     ),
                 };
                 user.persistProperties(props, err => {
-                    return callback(err, otpInfo);
+                    if (err) {
+                        return callback(err, otpInfo);
+                    }
+                    //  a new secret: the last step accepted was for the old one
+                    return user.removeProperty(UserProps.AuthFactor2OTPLastStep, err => {
+                        return callback(err, otpInfo);
+                    });
                 });
             },
         ],
