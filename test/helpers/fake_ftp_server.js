@@ -49,10 +49,13 @@ function startFakeFtpServer({ username = 'USER', password = 'secret', files = {}
             const [verb, ...rest] = line.split(' ');
             const arg = rest.join(' ');
             state.commands.push('PASS' === verb.toUpperCase() ? 'PASS ****' : line);
-            //  a Map, not an object: the verb comes off the wire
-            const hook = state.hooks.get(verb.toUpperCase());
-            if (hook) {
-                return hook(arg, { send, control, data });
+            //  the verb comes off the wire: match it against the hooks the
+            //  test set, never look a hook up by it
+            const wanted = verb.toUpperCase();
+            for (const [name, hook] of state.hooks) {
+                if (name === wanted) {
+                    return hook(arg, { send, control, data });
+                }
             }
             switch (verb.toUpperCase()) {
                 case 'USER':
