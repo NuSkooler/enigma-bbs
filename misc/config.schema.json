@@ -2890,7 +2890,20 @@
                     "properties": {
                         "areas": {
                             "type": "object",
-                            "additionalProperties": true
+                            "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                    "conference": {
+                                        "description": "QWK conference number of this area.",
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "hub": {
+                                        "description": "QWK network: the hub (its QWK-ID, a key of scannerTossers.qwk_net.hubs) this area is exchanged with. Needed with more than one hub.",
+                                        "type": "string"
+                                    }
+                                }
+                            }
                         },
                         "bbsID": {
                             "type": "string"

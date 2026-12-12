@@ -887,6 +887,84 @@ describe('QWK network node tosser (qwk_net)', () => {
     //  toss. Packets travel as files here, so the stub archiver packs the
     //  files of a packet into one (JSON, name -> base64) for this part.
     //
+    describe('nothing stops the export queue', () => {
+        const qwk = () => configModule.get().messageNetworks.qwk;
+        const hubs = () => configModule.get().scannerTossers.qwk_net.hubs;
+
+        it('one export that throws fails alone; the next ones run', async () => {
+            const real = tosser._exportHub;
+            tosser._exportHub = () => {
+                throw new TypeError('hub.toUpperCase is not a function');
+            };
+            let first;
+            try {
+                first = await exportNow();
+            } finally {
+                tosser._exportHub = real;
+            }
+            assert.equal(first.ran, true);
+            assert.match(first.results[0].error, /toUpperCase/);
+            const next = await exportNow();
+            assert.equal(next.ran, true);
+            assert.ok(!next.results[0].error);
+        });
+
+        it('an export that never calls back is given up on, and the queue goes on', async () => {
+            const real = tosser._exportHub;
+            tosser.exportTimeoutMs = 200;
+            tosser._exportHub = () => null; //  a writer that never says ready
+            let first;
+            try {
+                first = await exportNow();
+            } finally {
+                tosser._exportHub = real;
+                tosser.exportTimeoutMs = 10 * 60 * 1000;
+            }
+            assert.match(first.results[0].error, /not done within/);
+            const next = await exportNow();
+            assert.ok(!next.results[0].error);
+        });
+
+        it('takes a hub written as a number in an area, rather than throw', () => {
+            qwk().areas.dove_gen.hub = 1337;
+            try {
+                assert.deepEqual(
+                    [...tosser.areaConferences('VERT').keys()],
+                    ['dove_ads']
+                );
+            } finally {
+                delete qwk().areas.dove_gen.hub;
+            }
+            qwk().areas.dove_gen.hub = 'vert';
+            try {
+                assert.deepEqual([...tosser.areaConferences('VERT').keys()].sort(), [
+                    'dove_ads',
+                    'dove_gen',
+                ]);
+            } finally {
+                delete qwk().areas.dove_gen.hub;
+            }
+        });
+
+        it('leaves out a hub whose key is not a QWK-ID: it never names a path', () => {
+            hubs()['../ETC'] = { qwkId: 'SEALINK' };
+            hubs()['1337'] = { qwkId: 'SEALINK' };
+            hubs()['TOOLONGID'] = { qwkId: 'SEALINK' };
+            try {
+                assert.deepEqual(tosser.hubIds(), ['VERT']);
+                assert.deepEqual(tosser.invalidHubIds().sort(), [
+                    '../ETC',
+                    '1337',
+                    'TOOLONGID',
+                ]);
+            } finally {
+                delete hubs()['../ETC'];
+                delete hubs()['1337'];
+                delete hubs()['TOOLONGID'];
+            }
+        });
+    });
+
     describe('FTP poll', () => {
         let server;
         let dirArchiver;
@@ -1064,6 +1142,53 @@ describe('QWK network node tosser (qwk_net)', () => {
             const { ran, results } = await pollNow();
             assert.equal(ran, true);
             assert.equal(results[0].error, undefined);
+        });
+
+        it('fetches nothing while every inbound name is taken: the hub keeps its packet', async () => {
+            server.files['VERT.QWK'] = hubPacket(hubMessages);
+            const names = [
+                'VERT.QWK',
+                ...Array.from({ length: 9 }, (_, i) => `VERT.QW${i + 1}`),
+                ...Array.from({ length: 90 }, (_, i) => `VERT.Q${i + 10}`),
+            ];
+            names.forEach(n => fs.writeFileSync(paths.join(inbound(), n), 'waiting'));
+            const commandsBefore = server.commands.length;
+            try {
+                await assert.rejects(
+                    tosser.pollHub('VERT'),
+                    /100 packets from VERT are waiting/
+                );
+                assert.ok(
+                    !server.commands.slice(commandsBefore).some(c => /^RETR/.test(c))
+                );
+                assert.ok(server.files['VERT.QWK']);
+            } finally {
+                names.forEach(n => fs.rmSync(paths.join(inbound(), n), { force: true }));
+                delete server.files['VERT.QWK'];
+            }
+        });
+
+        it('a shutdown ends a poll under way, and nothing starts until the next startup', async () => {
+            server.hooks.set('RETR', (arg, { send }) =>
+                send('150 Here it comes, one day')
+            );
+            try {
+                const started = Date.now();
+                const polling = tosser.pollHub('VERT');
+                await new Promise(r => setTimeout(r, 300));
+                await new Promise(r => tosser.shutdown(r));
+                await assert.rejects(polling, /shutting down/);
+                assert.ok(Date.now() - started < 5000);
+                assert.equal((await pollNow()).ran, false);
+                assert.equal((await exportNow()).ran, false);
+                assert.equal((await importNow()).ran, false);
+            } finally {
+                server.hooks.delete('RETR');
+                await new Promise((resolve, reject) =>
+                    tosser.startup(err => (err ? reject(err) : resolve()))
+                );
+            }
+            assert.equal((await pollNow()).ran, true);
         });
 
         it('refuses a packet larger than the cap, leaving no part behind', async () => {

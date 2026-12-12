@@ -474,7 +474,30 @@ module.exports = {
     'messageNetworks.ftn.netMail.aliases': { openMap: true },
     'messageNetworks.ftn.areaFixStatusPhrases': { type: 'object' },
     'messageNetworks.qwk': { type: 'object', closedKeys: true },
-    'messageNetworks.qwk.areas': { openMap: true },
+    //
+    //  areaTag -> its conference, and for a QWK network node the hub it is
+    //  exchanged with. Open, as the Blue Wave areas are not: a key a sysop
+    //  keeps here for a mod of their own is not an error.
+    //
+    'messageNetworks.qwk.areas': {
+        openMap: true,
+        value: {
+            type: 'object',
+            children: {
+                conference: {
+                    type: 'number',
+                    integer: true,
+                    min: 0,
+                    description: 'QWK conference number of this area.',
+                },
+                hub: {
+                    type: 'string',
+                    description:
+                        'QWK network: the hub (its QWK-ID, a key of scannerTossers.qwk_net.hubs) this area is exchanged with. Needed with more than one hub.',
+                },
+            },
+        },
+    },
     'messageNetworks.qwk.bbsID': { type: 'string' },
 
     'messageNetworks.bluewave': { type: 'object', closedKeys: true },
