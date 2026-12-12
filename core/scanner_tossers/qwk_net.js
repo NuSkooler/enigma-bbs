@@ -38,7 +38,9 @@
 //
 //  With |ftp| set, a poll exports, sends VERT.REP if there is one, fetches
 //  VERT.QWK if the hub has one, and tosses it: what Mystic's QWKPOLL did.
-//  Plain FTP: the password and the packets travel unencrypted. A poll has
+//  With |ftp.tls|, explicit FTPS: everything encrypted, the certificate
+//  checked against |ftp.tlsServerName| (default the host). Without it, plain
+//  FTP: the password and the packets travel unencrypted. A poll has
 //  a deadline (|ftp.pollTimeoutSeconds|, 30 minutes) and a packet a size
 //  cap (|ftp.maxPacketMegabytes|, 50).
 //          },
@@ -760,6 +762,9 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
             timeoutMs: (ftp.timeoutSeconds || 60) * 1000,
             maxDownloadBytes:
                 (ftp.maxPacketMegabytes || DefaultMaxPacketMegabytes) * 1024 * 1024,
+            tls: true === ftp.tls,
+            tlsServerName: ftp.tlsServerName || null,
+            tlsAllowInvalidCertificate: true === ftp.tlsAllowInvalidCertificate,
         });
         //  a server that keeps the poll going (slowly) cannot keep the next
         //  ones from running: past the deadline the connection is dropped

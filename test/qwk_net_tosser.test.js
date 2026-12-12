@@ -1191,6 +1191,55 @@ describe('QWK network node tosser (qwk_net)', () => {
             assert.equal((await pollNow()).ran, true);
         });
 
+        it('polls over FTPS when the hub has tls', async () => {
+            const { key, cert } = require('./helpers/ftps_test_cert.js');
+            const tlsServer = await startFakeFtpServer({
+                username: 'SEALINK',
+                password: 'secret',
+                tls: {
+                    key,
+                    cert,
+                    require: true,
+                },
+            });
+            const plainFtp = hub().ftp;
+            //  the test certificate is self-signed
+            hub().ftp = Object.assign({}, plainFtp, {
+                port: tlsServer.port,
+                tls: true,
+                tlsAllowInvalidCertificate: true,
+            });
+            try {
+                await persist({
+                    areaTag: 'dove_ads',
+                    subject: 'Encrypted',
+                    message: 'x',
+                });
+                tlsServer.files['VERT.QWK'] = hubPacket([
+                    {
+                        num: 701,
+                        conf: 2001,
+                        subject: 'Came encrypted',
+                        kludges: ['@MSGID: <6757A1B2.701.dove-gen@vert.synchro.net>'],
+                        text: 'Over TLS.',
+                    },
+                ]);
+                const { results } = await pollNow();
+                assert.ok(!results[0].error, results[0].error);
+                assert.ok(results[0].sent > 0);
+                assert.ok(results[0].received > 0);
+                assert.equal(tlsServer.commands[0], 'AUTH TLS');
+                assert.deepEqual(tlsServer.dataEncrypted, [true, true]);
+                assert.equal(
+                    rows("SELECT 1 FROM message WHERE subject = 'Came encrypted'").length,
+                    1
+                );
+            } finally {
+                hub().ftp = plainFtp;
+                await tlsServer.close();
+            }
+        });
+
         it('refuses a packet larger than the cap, leaving no part behind', async () => {
             server.files['VERT.QWK'] = Buffer.alloc(300 * 1024, 7);
             hub().ftp.maxPacketMegabytes = 0.1;

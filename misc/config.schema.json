@@ -2351,7 +2351,7 @@
                                         "type": "boolean"
                                     },
                                     "ftp": {
-                                        "description": "Exchange packets with the hub over FTP (passive, binary). Plain FTP: the password and the packets travel unencrypted.",
+                                        "description": "Exchange packets with the hub over FTP (passive, binary). Without tls, plain FTP: the password and the packets travel unencrypted.",
                                         "type": "object",
                                         "properties": {
                                             "host": {
@@ -2382,6 +2382,18 @@
                                                 "description": "Largest hub packet fetched; a larger one is aborted. Default 50.",
                                                 "type": "number",
                                                 "minimum": 1
+                                            },
+                                            "tls": {
+                                                "description": "Explicit FTPS (AUTH TLS): the password, the commands and the packets encrypted. Default false.",
+                                                "type": "boolean"
+                                            },
+                                            "tlsServerName": {
+                                                "description": "The name the hub's certificate must carry, when not the host's.",
+                                                "type": "string"
+                                            },
+                                            "tlsAllowInvalidCertificate": {
+                                                "description": "Accept a certificate that cannot be verified (self-signed, expired, another name): encrypted, but anyone on the path can pose as the hub. Default false.",
+                                                "type": "boolean"
                                             }
                                         },
                                         "patternProperties": {

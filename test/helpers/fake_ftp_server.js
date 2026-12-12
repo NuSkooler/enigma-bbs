@@ -1,6 +1,7 @@
 'use strict';
 
 const net = require('net');
+const tls = require('tls');
 
 //
 //  Just enough of an FTP server for the client's tests: one user, files in
@@ -14,12 +15,22 @@ const net = require('net');
 //  broken or hostile server: it answers that command instead (|data| is the
 //  promise of the last PASV's data socket). Set or delete one at any time.
 //
-function startFakeFtpServer({ username = 'USER', password = 'secret', files = {} } = {}) {
+//  |tls: { key, cert, require }| adds explicit FTPS: AUTH TLS, PBSZ, PROT.
+//  With |require|, USER before AUTH TLS is refused. |server.dataEncrypted|
+//  says, per data connection, whether it was.
+//
+function startFakeFtpServer({
+    username = 'USER',
+    password = 'secret',
+    files = {},
+    tls: tlsOptions = null,
+} = {}) {
     const state = {
         files: Object.assign({}, files),
         commands: [],
         sockets: new Set(),
         hooks: new Map(),
+        dataEncrypted: [],
     };
 
     const server = net.createServer(control => {
@@ -30,12 +41,15 @@ function startFakeFtpServer({ username = 'USER', password = 'secret', files = {}
         let loggedIn = false;
         let data = null; //  Promise of the data socket of the last PASV
         let buffer = '';
-        const send = line => control.write(`${line}\r\n`);
+        let out = control; //  the TLS socket after AUTH TLS
+        let secured = false;
+        let protect = false; //  PROT P
+        const send = line => out.write(`${line}\r\n`);
 
         send('220-Fake FTP for tests');
         send('220 Ready');
 
-        control.on('data', chunk => {
+        const onData = chunk => {
             buffer += chunk.toString('latin1');
             let nl;
             while (-1 !== (nl = buffer.indexOf('\n'))) {
@@ -43,7 +57,8 @@ function startFakeFtpServer({ username = 'USER', password = 'secret', files = {}
                 buffer = buffer.slice(nl + 1);
                 handle(line);
             }
-        });
+        };
+        control.on('data', onData);
 
         const handle = line => {
             const [verb, ...rest] = line.split(' ');
@@ -58,7 +73,34 @@ function startFakeFtpServer({ username = 'USER', password = 'secret', files = {}
                 }
             }
             switch (verb.toUpperCase()) {
+                case 'AUTH': {
+                    if (!tlsOptions || 'TLS' !== arg.toUpperCase()) {
+                        return send('502 Not implemented');
+                    }
+                    send('234 Ready to start TLS');
+                    control.removeListener('data', onData);
+                    const secure = new tls.TLSSocket(control, {
+                        isServer: true,
+                        secureContext: tls.createSecureContext({
+                            key: tlsOptions.key,
+                            cert: tlsOptions.cert,
+                        }),
+                    });
+                    secure.on('error', () => null);
+                    secure.on('data', onData);
+                    secure.once('secure', () => (secured = true));
+                    out = secure;
+                    return;
+                }
+                case 'PBSZ':
+                    return send('200 PBSZ=0');
+                case 'PROT':
+                    protect = 'P' === arg.toUpperCase();
+                    return send(`200 Protection level ${arg}`);
                 case 'USER':
+                    if (tlsOptions && tlsOptions.require && !secured) {
+                        return send('530 TLS required');
+                    }
                     user = arg;
                     return send('331 Password needed');
                 case 'PASS':
@@ -72,16 +114,24 @@ function startFakeFtpServer({ username = 'USER', password = 'secret', files = {}
                     return send('200 Binary');
                 case 'PASV': {
                     if (!loggedIn) return send('530 Not logged in');
-                    const dataServer = net.createServer();
+                    const encrypted = protect && tlsOptions;
+                    const dataServer = encrypted
+                        ? tls.createServer({ key: tlsOptions.key, cert: tlsOptions.cert })
+                        : net.createServer();
+                    dataServer.on('tlsClientError', () => null);
                     data = new Promise(resolve =>
-                        dataServer.once('connection', socket => {
-                            state.sockets.add(socket);
-                            socket.on('close', () => state.sockets.delete(socket));
-                            //  a client that drops a transfer resets it
-                            socket.on('error', () => null);
-                            dataServer.close();
-                            resolve(socket);
-                        })
+                        dataServer.once(
+                            encrypted ? 'secureConnection' : 'connection',
+                            socket => {
+                                state.dataEncrypted.push(Boolean(socket.encrypted));
+                                state.sockets.add(socket);
+                                socket.on('close', () => state.sockets.delete(socket));
+                                //  a client that drops a transfer resets it
+                                socket.on('error', () => null);
+                                dataServer.close();
+                                resolve(socket);
+                            }
+                        )
                     );
                     dataServer.listen(0, '127.0.0.1', () => {
                         const p = dataServer.address().port;
@@ -111,7 +161,7 @@ function startFakeFtpServer({ username = 'USER', password = 'secret', files = {}
                     });
                 case 'QUIT':
                     send('221 Bye');
-                    return control.end();
+                    return out.end();
                 default:
                     return send('502 Not implemented');
             }

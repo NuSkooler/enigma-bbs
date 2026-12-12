@@ -5,7 +5,12 @@
 //  A small FTP client (RFC 959): log in, then fetch or send whole files in
 //  binary, over passive mode data connections. Enough for exchanging mail
 //  packets with a hub (QWK networks: core/scanner_tossers/qwk_net.js), and
-//  nothing more: no directory listings, no active mode, no TLS yet.
+//  nothing more: no directory listings, no active mode.
+//
+//  With |tls|, explicit FTPS (RFC 4217): AUTH TLS before logging in, then
+//  PBSZ 0 and PROT P, so that the password, the commands and every data
+//  connection are encrypted. The server's certificate must be valid for
+//  |tlsServerName| (default: |host|), unless |tlsAllowInvalidCertificate|.
 //
 //      const client = new FTPClient({ host, port, username, password });
 //      await client.connect();
@@ -31,10 +36,12 @@
 //  that command's answer; one saying the server is closing (421) ends the
 //  session. What a server says only reaches an error message cut short.
 //
-//  Plain FTP is not encrypted: the password and the files travel in clear.
+//  Plain FTP, without |tls|, is not encrypted: the password and the files
+//  travel in clear.
 //
 
 const net = require('net');
+const tls = require('tls');
 const fs = require('fs');
 
 const DefaultTimeoutMs = 60 * 1000;
@@ -91,6 +98,10 @@ class FTPClient {
         commandTimeoutMs = timeoutMs, //  a command's whole reply
         transferTimeoutMs = DefaultTransferTimeoutMs, //  a whole transfer
         maxDownloadBytes = 0, //  0: no cap
+        tls = false, //  explicit FTPS
+        tlsServerName = null, //  the name the certificate must carry
+        tlsAllowInvalidCertificate = false,
+        tlsCA = null, //  trusted certificates beyond the system's (tests)
     } = {}) {
         this.options = {
             host,
@@ -101,6 +112,10 @@ class FTPClient {
             commandTimeoutMs,
             transferTimeoutMs,
             maxDownloadBytes,
+            tls,
+            tlsServerName,
+            tlsAllowInvalidCertificate,
+            tlsCA,
         };
         this.buffer = '';
         this.pending = null; //  { resolve, reject }
@@ -117,27 +132,16 @@ class FTPClient {
                 host: this.options.host,
                 port: this.options.port,
             });
-            this.socket = socket;
-            socket.setEncoding('latin1');
-            socket.setTimeout(this.options.timeoutMs);
-            socket.on('data', data => this._onData(data));
-            socket.on('timeout', () => {
-                const err = new FTPError('FTP control connection timed out');
-                this._fail(err);
-                socket.destroy(err);
-            });
-            socket.on('error', err =>
-                this._fail(socketError(err, 'FTP control connection'))
-            );
-            socket.on('close', () =>
-                this._fail(new FTPError('FTP control connection closed'))
-            );
+            this._attachControl(socket);
 
             socket.once('connect', async () => {
                 //  the data connections go to this very address
                 this.remoteAddress = socket.remoteAddress;
                 try {
                     await this._expect(this._reply(), [220]);
+                    if (this.options.tls) {
+                        await this._startTls();
+                    }
                     const user = await this.command(`USER ${this.options.username}`);
                     if (331 === user.code || 332 === user.code) {
                         await this._expect(
@@ -149,6 +153,11 @@ class FTPClient {
                             `Login refused: ${user.code} ${quoted(user.text)}`,
                             user.code
                         );
+                    }
+                    if (this.options.tls) {
+                        //  data connections encrypted too (RFC 4217 section 9)
+                        await this._expect(this.command('PBSZ 0'), [200]);
+                        await this._expect(this.command('PROT P'), [200]);
                     }
                     await this._expect(this.command('TYPE I'), [200]);
                     return resolve(this);
@@ -166,6 +175,77 @@ class FTPClient {
                 reject(this.failure || new FTPError('FTP control connection closed'))
             );
         });
+    }
+
+    //  |socket| as the control connection; replaces the one before
+    _attachControl(socket) {
+        if (this._detachControl) {
+            this._detachControl();
+        }
+        const handlers = {
+            data: data => this._onData(data),
+            timeout: () => {
+                const err = new FTPError('FTP control connection timed out');
+                this._fail(err);
+                socket.destroy(err);
+            },
+            error: err => this._fail(socketError(err, 'FTP control connection')),
+            close: () => this._fail(new FTPError('FTP control connection closed')),
+        };
+        this.socket = socket;
+        socket.setEncoding('latin1');
+        socket.setTimeout(this.options.timeoutMs);
+        Object.entries(handlers).forEach(([event, fn]) => socket.on(event, fn));
+        this._detachControl = () => {
+            Object.entries(handlers).forEach(([event, fn]) =>
+                socket.removeListener(event, fn)
+            );
+            this._detachControl = null;
+        };
+    }
+
+    //  options for tls.connect() over |socket|, checking the certificate
+    _tlsOptions(socket) {
+        const name = this.options.tlsServerName || this.options.host;
+        const options = {
+            socket,
+            host: name, //  what the certificate is checked against
+            rejectUnauthorized: !this.options.tlsAllowInvalidCertificate,
+        };
+        if (!net.isIP(name)) {
+            options.servername = name; //  SNI
+        }
+        if (this.options.tlsCA) {
+            options.ca = this.options.tlsCA;
+        }
+        return options;
+    }
+
+    //  AUTH TLS, then the control connection goes on encrypted
+    async _startTls() {
+        await this._expect(this.command('AUTH TLS'), [234]);
+        const plain = this.socket;
+        this._detachControl();
+        plain.setTimeout(0);
+        const secure = await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                secure.destroy();
+                reject(new FTPError('FTP TLS handshake timed out'));
+            }, this.options.commandTimeoutMs);
+            const secure = tls.connect(this._tlsOptions(plain), () => {
+                clearTimeout(timer);
+                secure.removeListener('error', onError);
+                resolve(secure);
+            });
+            const onError = err => {
+                clearTimeout(timer);
+                const wrapped = new FTPError(`FTP TLS handshake failed: ${err.message}`);
+                wrapped.code = err.code;
+                reject(wrapped);
+            };
+            secure.once('error', onError);
+        });
+        this._attachControl(secure);
     }
 
     //
@@ -385,7 +465,29 @@ class FTPClient {
             this.dataSockets.add(data);
             data.once('close', () => this.dataSockets.delete(data));
             data.setTimeout(this.options.timeoutMs);
-            data.once('connect', () => resolve(data));
+            data.once('connect', () => {
+                if (!this.options.tls) {
+                    return resolve(data);
+                }
+                //  PROT P: encrypted too, resuming the control connection's
+                //  session, which servers may require. Not waiting for the
+                //  handshake: a server may only start it once RETR/STOR is in.
+                data.setTimeout(0);
+                const secure = tls.connect(
+                    Object.assign(this._tlsOptions(data), {
+                        session: this.socket.getSession && this.socket.getSession(),
+                    })
+                );
+                this.dataSockets.add(secure);
+                secure.once('close', () => this.dataSockets.delete(secure));
+                secure.setTimeout(this.options.timeoutMs);
+                secure.on('timeout', () =>
+                    secure.destroy(new FTPError('FTP data connection timed out'))
+                );
+                //  reported by the transfer, which listens from now on
+                secure.on('error', () => null);
+                return resolve(secure);
+            });
             data.once('error', err => reject(socketError(err, 'FTP data connection')));
             data.on('timeout', () =>
                 data.destroy(new FTPError('FTP data connection timed out'))
