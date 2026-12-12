@@ -983,6 +983,15 @@ class QWKPacketReader extends EventEmitter {
                                         //  possibly override message ID kludge
                                         qwkKludge['@MSGID'] =
                                             ext['Message-ID'] || qwkKludge['@MSGID'];
+                                        if (!qwkKludge['@MSGID']) {
+                                            delete qwkKludge['@MSGID'];
+                                        }
+
+                                        //  what it answers, likewise (Synchronet writes
+                                        //  In-Reply-To here rather than @REPLY)
+                                        if (ext['In-Reply-To'] && !qwkKludge['@REPLY']) {
+                                            qwkKludge['@REPLY'] = ext['In-Reply-To'];
+                                        }
 
                                         //  WhenWritten contains a ISO-8601-ish timestamp and a Synchronet/SMB style TZ offset:
                                         //  20180101174837-0600  4168
