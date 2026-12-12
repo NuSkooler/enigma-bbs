@@ -1191,6 +1191,28 @@ describe('QWK network node tosser (qwk_net)', () => {
             assert.equal((await pollNow()).ran, true);
         });
 
+        it('refuses to poll when tls is set but is not true or false', async () => {
+            const commandsBefore = server.commands.length;
+            for (const [key, value] of [
+                ['tls', 'true'],
+                ['tls', 'yes'],
+                ['tlsAllowInvalidCertificate', 'false'],
+            ]) {
+                hub().ftp[key] = value;
+                try {
+                    const { results } = await pollNow();
+                    assert.match(
+                        results[0].error,
+                        new RegExp(`ftp.${key} for VERT must be true or false`)
+                    );
+                } finally {
+                    delete hub().ftp[key];
+                }
+            }
+            //  nothing went to the hub, the password least of all
+            assert.equal(server.commands.length, commandsBefore);
+        });
+
         it('polls over FTPS when the hub has tls', async () => {
             const { key, cert } = require('./helpers/ftps_test_cert.js');
             const tlsServer = await startFakeFtpServer({

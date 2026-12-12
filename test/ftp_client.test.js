@@ -493,6 +493,55 @@ describe('FTP client', () => {
             assert.deepEqual(tlsServer.dataEncrypted, [true]);
         });
 
+        it('drops a server that sends more after the 234, before the handshake (STARTTLS injection)', async () => {
+            //  in one write: as one on the path would append it to the 234
+            tlsServer.hooks.set('AUTH', (arg, { control }) =>
+                control.write('234 Go ahead\r\n331 Password please\r\n230 Logged in\r\n')
+            );
+            await assert.rejects(client().connect(), err => {
+                assert.match(err.message, /sent more after 234 to AUTH TLS/);
+                return true;
+            });
+            assert.deepEqual(tlsServer.commands, ['AUTH TLS']);
+        });
+
+        it('ends a TLS handshake that never finishes as soon as it is aborted', async () => {
+            //  a 234, then silence: the handshake waits on the server
+            const net = require('net');
+            const sockets = new Set();
+            const silent = net.createServer(socket => {
+                sockets.add(socket);
+                socket.on('error', () => null);
+                socket.write('220 hi\r\n');
+                socket.once('data', () => socket.write('234 Go ahead\r\n'));
+            });
+            await new Promise(r => silent.listen(0, '127.0.0.1', r));
+            try {
+                const c = client({
+                    port: silent.address().port,
+                    commandTimeoutMs: 20000,
+                });
+                const started = Date.now();
+                const connecting = c.connect();
+                setTimeout(
+                    () => c.abort(new Error('QWK poll not done within 1 seconds')),
+                    300
+                );
+                await assert.rejects(connecting, /QWK poll not done within 1 seconds/);
+                assert.ok(Date.now() - started < 3000);
+            } finally {
+                sockets.forEach(s => s.destroy());
+                await new Promise(r => silent.close(r));
+            }
+        });
+
+        it('only a real true allows any certificate: "true" in quotes does not', async () => {
+            await assert.rejects(
+                client({ tlsCA: null, tlsAllowInvalidCertificate: 'true' }).connect(),
+                /FTP TLS handshake failed: self-signed certificate/
+            );
+        });
+
         it('never falls back to plain FTP when the server has no AUTH TLS', async () => {
             const plain = await startFakeFtpServer({
                 username: 'MYBBS',

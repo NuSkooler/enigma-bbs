@@ -210,7 +210,8 @@ class FTPClient {
         const options = {
             socket,
             host: name, //  what the certificate is checked against
-            rejectUnauthorized: !this.options.tlsAllowInvalidCertificate,
+            //  only a real true turns the check off
+            rejectUnauthorized: true !== this.options.tlsAllowInvalidCertificate,
         };
         if (!net.isIP(name)) {
             options.servername = name; //  SNI
@@ -221,27 +222,50 @@ class FTPClient {
         return options;
     }
 
-    //  AUTH TLS, then the control connection goes on encrypted
+    //
+    //  AUTH TLS, then the control connection goes on encrypted. Anything the
+    //  server sent after the 234, before the handshake, fails the
+    //  connection: read as it is, it would be taken for the answers to the
+    //  encrypted commands (USER, PASS ...), which anyone on the path could
+    //  have added (STARTTLS command injection, CVE-2011-0411 and kin).
+    //
     async _startTls() {
         await this._expect(this.command('AUTH TLS'), [234]);
+        if ('' !== this.buffer || this.replies.length > 0 || this.multiline) {
+            throw new FTPError(
+                'The FTP server sent more after 234 to AUTH TLS, before the TLS handshake; connection dropped'
+            );
+        }
         const plain = this.socket;
         this._detachControl();
         plain.setTimeout(0);
         const secure = await new Promise((resolve, reject) => {
-            const timer = setTimeout(() => {
-                secure.destroy();
-                reject(new FTPError('FTP TLS handshake timed out'));
-            }, this.options.commandTimeoutMs);
-            const secure = tls.connect(this._tlsOptions(plain), () => {
+            let secure = null;
+            const settle = (err, value) => {
                 clearTimeout(timer);
+                this._abortHandshake = null;
+                if (err) {
+                    if (secure) {
+                        secure.destroy();
+                    }
+                    return reject(err);
+                }
+                return resolve(value);
+            };
+            const timer = setTimeout(
+                () => settle(new FTPError('FTP TLS handshake timed out')),
+                this.options.commandTimeoutMs
+            );
+            //  abort() (a poll deadline, say) ends the handshake at once
+            this._abortHandshake = err => settle(err);
+            secure = tls.connect(this._tlsOptions(plain), () => {
                 secure.removeListener('error', onError);
-                resolve(secure);
+                settle(null, secure);
             });
             const onError = err => {
-                clearTimeout(timer);
                 const wrapped = new FTPError(`FTP TLS handshake failed: ${err.message}`);
                 wrapped.code = err.code;
-                reject(wrapped);
+                settle(wrapped);
             };
             secure.once('error', onError);
         });
@@ -292,6 +316,9 @@ class FTPClient {
     //  drops the connection: what is waiting, and any transfer, rejects with |err|
     abort(err) {
         this.failure = this.failure || err; //  for the next command, if none waits
+        if (this._abortHandshake) {
+            this._abortHandshake(err);
+        }
         this._fail(err);
         this.dataSockets.forEach(s => s.destroy(err));
         this.close();
