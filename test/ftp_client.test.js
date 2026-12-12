@@ -134,4 +134,170 @@ describe('FTP client', () => {
             net.connect = realConnect;
         }
     });
+    describe('a broken or hostile server', () => {
+        const net = require('net');
+
+        //  a control connection that answers with |onLine(socket)| on login
+        const rawServer = greet =>
+            new Promise(resolve => {
+                const sockets = new Set();
+                const srv = net.createServer(socket => {
+                    sockets.add(socket);
+                    socket.on('error', () => null);
+                    greet(socket);
+                });
+                srv.listen(0, '127.0.0.1', () =>
+                    resolve({
+                        port: srv.address().port,
+                        close: () =>
+                            new Promise(done => {
+                                sockets.forEach(s => s.destroy());
+                                srv.close(() => done());
+                            }),
+                    })
+                );
+            });
+        let unhandled;
+        const onUnhandled = err => unhandled.push(err);
+        beforeEach(() => {
+            unhandled = [];
+            process.on('unhandledRejection', onUnhandled);
+        });
+        afterEach(() => process.removeListener('unhandledRejection', onUnhandled));
+
+        const rejectsWith = async (promise, re) => {
+            await assert.rejects(promise, err => {
+                assert.match(err.message, re);
+                return true;
+            });
+            //  a turn for any stray rejection to show up
+            await new Promise(r => setTimeout(r, 50));
+            assert.deepEqual(unhandled, []);
+        };
+
+        it('drops a server that never ends a line', async () => {
+            const raw = await rawServer(s => s.write('220' + 'x'.repeat(20000)));
+            try {
+                await rejectsWith(
+                    new FTPClient({ host: '127.0.0.1', port: raw.port }).connect(),
+                    /longer than 8192/
+                );
+            } finally {
+                await raw.close();
+            }
+        });
+
+        it('drops a multi-line reply that never ends', async () => {
+            const raw = await rawServer(s => {
+                const t = setInterval(() => {
+                    if (s.destroyed) return clearInterval(t);
+                    s.write('220-more\r\n'.repeat(200));
+                }, 5);
+            });
+            try {
+                await rejectsWith(
+                    new FTPClient({ host: '127.0.0.1', port: raw.port }).connect(),
+                    /more than 1000 lines/
+                );
+            } finally {
+                await raw.close();
+            }
+        });
+
+        it('drops a pile of replies nobody asked for', async () => {
+            const raw = await rawServer(s =>
+                s.write('220 hi\r\n' + '200 ok\r\n'.repeat(50))
+            );
+            try {
+                await rejectsWith(
+                    new FTPClient({ host: '127.0.0.1', port: raw.port }).connect(),
+                    /replies no command asked for/
+                );
+            } finally {
+                await raw.close();
+            }
+        });
+
+        it('gives a command a deadline, even if the server sends a byte now and then', async () => {
+            const raw = await rawServer(s => {
+                const t = setInterval(() => {
+                    if (s.destroyed) return clearInterval(t);
+                    s.write('2');
+                }, 50);
+            });
+            try {
+                const started = Date.now();
+                await rejectsWith(
+                    new FTPClient({
+                        host: '127.0.0.1',
+                        port: raw.port,
+                        timeoutMs: 5000,
+                        commandTimeoutMs: 300,
+                    }).connect(),
+                    /No reply from the FTP server within/
+                );
+                assert.ok(Date.now() - started < 3000);
+            } finally {
+                await raw.close();
+            }
+        });
+
+        it('aborts a download larger than the cap', async () => {
+            server.files['BIG.QWK'] = Buffer.alloc(200000, 1);
+            const client = await new FTPClient({
+                host: '127.0.0.1',
+                port: server.port,
+                username: 'MYBBS',
+                password: 'secret',
+                maxDownloadBytes: 1000,
+            }).connect();
+            await rejectsWith(
+                client.download('BIG.QWK', paths.join(dir, 'big.part')),
+                /larger than 1000 bytes/
+            );
+            client.close();
+        });
+
+        it('gives a transfer a deadline', async () => {
+            server.hooks.RETR = (arg, { send }) => send('150 Here it comes, one day');
+            const client = await new FTPClient({
+                host: '127.0.0.1',
+                port: server.port,
+                username: 'MYBBS',
+                password: 'secret',
+                transferTimeoutMs: 300,
+            }).connect();
+            await rejectsWith(
+                client.download('VERT.QWK', paths.join(dir, 'slow.part')),
+                /not done within/
+            );
+            client.close();
+        });
+
+        it('fails cleanly when the data connection is reset before the RETR reply', async () => {
+            server.hooks.RETR = (arg, { send, data }) =>
+                data.then(socket => {
+                    socket.resetAndDestroy();
+                    setTimeout(() => send('150 Opening'), 50);
+                    setTimeout(() => send('426 Connection closed'), 100);
+                });
+            const client = await connect();
+            await rejectsWith(
+                client.download('VERT.QWK', paths.join(dir, 'reset.part')),
+                /ECONNRESET|data connection|426/
+            );
+            client.close();
+        });
+
+        it('says so when PASV names no valid port', async () => {
+            server.hooks.PASV = (arg, { send }) =>
+                send('227 Entering Passive Mode (10,9,8,7,999,999)');
+            const client = await connect();
+            await rejectsWith(
+                client.download('VERT.QWK', paths.join(dir, 'pasv.part')),
+                /PASV reply names no valid port/
+            );
+            await client.quit();
+        });
+    });
 });

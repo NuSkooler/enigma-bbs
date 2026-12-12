@@ -16,15 +16,29 @@
 //  A reply the server gives as an error rejects with an Error carrying
 //  |ftpCode|: 550 for a file that is not there, for instance.
 //
-//  The data connection goes to the host of the control connection, whatever
-//  address the PASV reply names: a server behind NAT often names a private
-//  one, and following it blindly would let a server point us anywhere.
+//  The data connection goes to the address the control connection reached,
+//  whatever address the PASV reply names: a server behind NAT often names a
+//  private one, and following it blindly would let a server point us
+//  anywhere. Reusing the address, rather than the host name, keeps it on
+//  the same server when the name has several (round-robin DNS).
+//
+//  A broken or hostile server cannot wear the board down: lines, multi-line
+//  replies and unclaimed replies are capped, every command has a deadline
+//  for its whole reply (not just for silence), and every transfer has a
+//  deadline and, for a download, a size cap. Past any of them the
+//  connection is dropped and the call rejects.
+//
+//  Plain FTP is not encrypted: the password and the files travel in clear.
 //
 
 const net = require('net');
 const fs = require('fs');
 
 const DefaultTimeoutMs = 60 * 1000;
+const DefaultTransferTimeoutMs = 15 * 60 * 1000;
+const MaxLineLength = 8 * 1024; //  RFC 959 replies are short lines
+const MaxReplyLines = 1000; //  a long multi-line welcome banner fits
+const MaxQueuedReplies = 16; //  replies no command was waiting for
 
 class FTPError extends Error {
     constructor(message, ftpCode) {
@@ -62,13 +76,26 @@ class FTPClient {
         port = 21,
         username = 'anonymous',
         password = '',
-        timeoutMs = DefaultTimeoutMs,
+        timeoutMs = DefaultTimeoutMs, //  silence on a connection
+        commandTimeoutMs = timeoutMs, //  a command's whole reply
+        transferTimeoutMs = DefaultTransferTimeoutMs, //  a whole transfer
+        maxDownloadBytes = 0, //  0: no cap
     } = {}) {
-        this.options = { host, port, username, password, timeoutMs };
+        this.options = {
+            host,
+            port,
+            username,
+            password,
+            timeoutMs,
+            commandTimeoutMs,
+            transferTimeoutMs,
+            maxDownloadBytes,
+        };
         this.buffer = '';
-        this.pending = null; //  { resolve, reject, lines }
+        this.pending = null; //  { resolve, reject }
         this.replies = []; //  replies that came with no one waiting
         this.socket = null;
+        this.dataSockets = new Set();
     }
 
     //  ── control connection ─────────────────────────────────────────────
@@ -96,6 +123,8 @@ class FTPClient {
             );
 
             socket.once('connect', async () => {
+                //  the data connections go to this very address
+                this.remoteAddress = socket.remoteAddress;
                 try {
                     await this._expect(this._reply(), [220]);
                     const user = await this.command(`USER ${this.options.username}`);
@@ -123,7 +152,7 @@ class FTPClient {
     //  sends |line| and resolves with the reply { code, text }
     command(line) {
         if (!this.socket || this.socket.destroyed) {
-            return Promise.reject(new FTPError('Not connected'));
+            return Promise.reject(this.failure || new FTPError('Not connected'));
         }
         const reply = this._reply();
         this.socket.write(`${line}\r\n`, 'latin1');
@@ -140,17 +169,49 @@ class FTPClient {
     }
 
     close() {
+        this.dataSockets.forEach(s => s.destroy());
         if (this.socket && !this.socket.destroyed) {
             this.socket.destroy();
         }
     }
 
-    _reply() {
+    //  drops the connection: what is waiting, and any transfer, rejects with |err|
+    abort(err) {
+        this.failure = this.failure || err; //  for the next command, if none waits
+        this._fail(err);
+        this.dataSockets.forEach(s => s.destroy(err));
+        this.close();
+    }
+
+    //
+    //  The next reply. Past |timeoutMs| without a whole one, the connection
+    //  is dropped: a server that sends a byte now and then never lets the
+    //  idle timeout fire, and after a missing reply the next would be
+    //  taken for the wrong command anyway.
+    //
+    _reply(timeoutMs = this.options.commandTimeoutMs) {
         if (this.replies.length > 0) {
             return Promise.resolve(this.replies.shift());
         }
         return new Promise((resolve, reject) => {
-            this.pending = { resolve, reject };
+            const timer = timeoutMs
+                ? setTimeout(
+                      () =>
+                          this.abort(
+                              new FTPError(
+                                  `No reply from the FTP server within ${Math.round(
+                                      timeoutMs / 1000
+                                  )} seconds`
+                              )
+                          ),
+                      timeoutMs
+                  )
+                : null;
+            const done = fn => value => {
+                clearTimeout(timer);
+                return fn(value);
+            };
+            this.pending = { resolve: done(resolve), reject: done(reject) };
         });
     }
 
@@ -183,12 +244,30 @@ class FTPClient {
         while (-1 !== (nl = this.buffer.indexOf('\n'))) {
             const line = this.buffer.slice(0, nl).replace(/\r$/, '');
             this.buffer = this.buffer.slice(nl + 1);
+            if (line.length > MaxLineLength) {
+                return this._protocolError(`a reply line longer than ${MaxLineLength}`);
+            }
             this._onLine(line);
+            if (!this.socket || this.socket.destroyed) {
+                return;
+            }
         }
+        if (this.buffer.length > MaxLineLength) {
+            return this._protocolError(`a reply line longer than ${MaxLineLength}`);
+        }
+    }
+
+    _protocolError(what) {
+        this.buffer = '';
+        this.multiline = null;
+        this.abort(new FTPError(`The FTP server sent ${what}; connection dropped`));
     }
 
     _onLine(line) {
         if (this.multiline) {
+            if (this.multiline.lines.length >= MaxReplyLines) {
+                return this._protocolError(`a reply of more than ${MaxReplyLines} lines`);
+            }
             this.multiline.lines.push(line);
             if (line.startsWith(`${this.multiline.code} `)) {
                 const { code, lines } = this.multiline;
@@ -216,6 +295,11 @@ class FTPClient {
             this.pending = null;
             return pending.resolve(reply);
         }
+        if (this.replies.length >= MaxQueuedReplies) {
+            return this._protocolError(
+                `more than ${MaxQueuedReplies} replies no command asked for`
+            );
+        }
         this.replies.push(reply);
     }
 
@@ -240,12 +324,25 @@ class FTPClient {
         if (!m) {
             throw new FTPError(`Cannot read PASV reply: ${reply.text}`, reply.code);
         }
-        return parseInt(m[5], 10) * 256 + parseInt(m[6], 10);
+        const [hi, lo] = [parseInt(m[5], 10), parseInt(m[6], 10)];
+        const port = hi * 256 + lo;
+        if (hi > 255 || lo > 255 || port < 1) {
+            throw new FTPError(
+                `PASV reply names no valid port: ${reply.text}`,
+                reply.code
+            );
+        }
+        return port;
     }
 
     _openData(port) {
         return new Promise((resolve, reject) => {
-            const data = net.connect({ host: this.options.host, port });
+            const data = net.connect({
+                host: this.remoteAddress || this.options.host,
+                port,
+            });
+            this.dataSockets.add(data);
+            data.once('close', () => this.dataSockets.delete(data));
             data.setTimeout(this.options.timeoutMs);
             data.once('connect', () => resolve(data));
             data.once('error', err => reject(socketError(err, 'FTP data connection')));
@@ -256,53 +353,146 @@ class FTPClient {
     }
 
     //
+    //  Runs one transfer over |data|, started with |startLine| (RETR/STOR).
+    //  Once the server has said 150, |pipe(fail)| connects the streams and
+    //  resolves once the data is all through; |cleanup| destroys the local
+    //  file stream.
+    //  resolves with the server's final reply. Past the transfer deadline,
+    //  or on any failure, both streams are destroyed and the connection is
+    //  dropped: the server's state is unknown by then.
+    //
+    async _transfer(data, startLine, pipe, cleanup) {
+        let settled = false;
+        let resolveFlow;
+        let rejectFlow;
+        const flowed = new Promise((resolve, reject) => {
+            resolveFlow = resolve;
+            rejectFlow = reject;
+        });
+        flowed.catch(() => null); //  awaited below; never unhandled
+        const fail = err => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            data.destroy();
+            cleanup();
+            rejectFlow(err);
+        };
+        //  an error before the streams are connected is kept for then
+        let dataError = null;
+        data.on('error', err => (dataError = dataError || err));
+
+        let start;
+        try {
+            start = await this.command(startLine);
+        } catch (err) {
+            fail(err);
+            throw err;
+        }
+        if (125 !== start.code && 150 !== start.code) {
+            const err = new FTPError(
+                `${startLine}: ${start.code} ${start.text}`,
+                start.code
+            );
+            fail(err);
+            throw err;
+        }
+
+        //  reset or closed while the command was on its way
+        if (data.destroyed && !data.readableEnded) {
+            fail(
+                dataError
+                    ? socketError(dataError, 'FTP data connection')
+                    : new FTPError('FTP data connection closed before the transfer')
+            );
+        } else {
+            pipe(fail).then(() => {
+                if (!settled) {
+                    settled = true;
+                    resolveFlow();
+                }
+            }, fail);
+        }
+
+        const { transferTimeoutMs } = this.options;
+        const timer = setTimeout(
+            () =>
+                fail(
+                    new FTPError(
+                        `${startLine}: not done within ${Math.round(
+                            transferTimeoutMs / 1000
+                        )} seconds; transfer aborted`
+                    )
+                ),
+            transferTimeoutMs
+        );
+        //  the control connection is quiet while the data flows: its idle
+        //  timeout waits until the data is through, the transfer has its own
+        const done = this._reply(transferTimeoutMs);
+        done.catch(() => null);
+        this._pauseControlTimeout();
+        try {
+            await flowed;
+        } catch (err) {
+            this.close();
+            throw err;
+        } finally {
+            clearTimeout(timer);
+            this._resumeControlTimeout();
+        }
+        const end = await done;
+        if (226 !== end.code && 250 !== end.code) {
+            throw new FTPError(`${startLine}: ${end.code} ${end.text}`, end.code);
+        }
+        return end;
+    }
+
+    //
     //  Fetches |remoteName| into |localPath|: resolves with the bytes
     //  written once the server has confirmed the transfer (226/250). The
     //  local file may be incomplete if it rejects: write to a temporary name.
+    //  More than |maxDownloadBytes| aborts the transfer.
     //
     async download(remoteName, localPath) {
         const port = await this._passive();
         const data = await this._openData(port);
         const file = fs.createWriteStream(localPath);
+        const { maxDownloadBytes } = this.options;
         let bytes = 0;
-        data.on('data', chunk => (bytes += chunk.length));
-        const received = new Promise((resolve, reject) => {
-            data.pipe(file);
-            file.once('finish', resolve);
-            file.once('error', reject);
-            data.once('error', reject);
-        });
-
-        let start;
-        try {
-            start = await this.command(`RETR ${remoteName}`);
-        } catch (err) {
-            data.destroy();
-            file.destroy();
-            throw err;
-        }
-        if (125 !== start.code && 150 !== start.code) {
-            data.destroy();
-            file.destroy();
-            throw new FTPError(
-                `RETR ${remoteName}: ${start.code} ${start.text}`,
-                start.code
-            );
-        }
-        //  the control connection is quiet while the data flows: its idle
-        //  timeout waits until the data is in, the data connection has its own
-        const done = this._reply();
-        done.catch(() => null);
-        this._pauseControlTimeout();
-        try {
-            await received;
-        } finally {
-            this._resumeControlTimeout();
-        }
-        const end = await done;
-        if (226 !== end.code && 250 !== end.code) {
-            throw new FTPError(`RETR ${remoteName}: ${end.code} ${end.text}`, end.code);
-        }
+        await this._transfer(
+            data,
+            `RETR ${remoteName}`,
+            fail =>
+                new Promise((resolve, reject) => {
+                    data.on('data', chunk => {
+                        bytes += chunk.length;
+                        if (maxDownloadBytes && bytes > maxDownloadBytes) {
+                            fail(
+                                new FTPError(
+                                    `RETR ${remoteName}: larger than ${maxDownloadBytes} bytes; transfer aborted`
+                                )
+                            );
+                        }
+                    });
+                    data.once('error', err =>
+                        reject(socketError(err, 'FTP data connection'))
+                    );
+                    data.once('close', () => {
+                        if (!data.readableEnded) {
+                            reject(
+                                new FTPError(
+                                    'FTP data connection closed before the end of the file'
+                                )
+                            );
+                        }
+                    });
+                    file.once('error', reject);
+                    file.once('finish', resolve);
+                    data.pipe(file);
+                }),
+            () => file.destroy()
+        );
         return bytes;
     }
 
@@ -311,42 +501,31 @@ class FTPClient {
         const size = fs.statSync(localPath).size;
         const port = await this._passive();
         const data = await this._openData(port);
-
-        let start;
-        try {
-            start = await this.command(`STOR ${remoteName}`);
-        } catch (err) {
-            data.destroy();
-            throw err;
-        }
-        if (125 !== start.code && 150 !== start.code) {
-            data.destroy();
-            throw new FTPError(
-                `STOR ${remoteName}: ${start.code} ${start.text}`,
-                start.code
-            );
-        }
-        const reply = this._reply();
-        reply.catch(() => null);
-        this._pauseControlTimeout();
-        try {
-            await new Promise((resolve, reject) => {
-                const file = fs.createReadStream(localPath);
-                file.once('error', reject);
-                data.once('error', reject);
-                data.once('finish', resolve);
-                file.pipe(data);
-            });
-        } finally {
-            this._resumeControlTimeout();
-        }
-        const done = await reply;
-        if (226 !== done.code && 250 !== done.code) {
-            throw new FTPError(
-                `STOR ${remoteName}: ${done.code} ${done.text}`,
-                done.code
-            );
-        }
+        let file = null;
+        await this._transfer(
+            data,
+            `STOR ${remoteName}`,
+            () =>
+                new Promise((resolve, reject) => {
+                    file = fs.createReadStream(localPath);
+                    file.once('error', reject);
+                    data.once('error', err =>
+                        reject(socketError(err, 'FTP data connection'))
+                    );
+                    data.once('close', () => {
+                        if (!data.writableFinished) {
+                            reject(
+                                new FTPError(
+                                    'FTP data connection closed before the file was sent'
+                                )
+                            );
+                        }
+                    });
+                    data.once('finish', resolve);
+                    file.pipe(data);
+                }),
+            () => file && file.destroy()
+        );
         return size;
     }
 }

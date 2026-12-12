@@ -10,12 +10,22 @@ const net = require('net');
 //      const server = await startFakeFtpServer({ username, password, files });
 //      server.port; server.files (name -> Buffer); server.commands; server.close()
 //
+//  |server.hooks[VERB](arg, { send, control, data })| plays a broken or
+//  hostile server: it answers that command instead (|data| is the promise
+//  of the last PASV's data socket). Set it on |server.hooks| at any time.
+//
 function startFakeFtpServer({ username = 'USER', password = 'secret', files = {} } = {}) {
-    const state = { files: Object.assign({}, files), commands: [], sockets: new Set() };
+    const state = {
+        files: Object.assign({}, files),
+        commands: [],
+        sockets: new Set(),
+        hooks: {},
+    };
 
     const server = net.createServer(control => {
         state.sockets.add(control);
         control.on('close', () => state.sockets.delete(control));
+        control.on('error', () => null);
         let user = null;
         let loggedIn = false;
         let data = null; //  Promise of the data socket of the last PASV
@@ -39,6 +49,10 @@ function startFakeFtpServer({ username = 'USER', password = 'secret', files = {}
             const [verb, ...rest] = line.split(' ');
             const arg = rest.join(' ');
             state.commands.push('PASS' === verb.toUpperCase() ? 'PASS ****' : line);
+            const hook = state.hooks[verb.toUpperCase()];
+            if (hook) {
+                return hook(arg, { send, control, data });
+            }
             switch (verb.toUpperCase()) {
                 case 'USER':
                     user = arg;
@@ -57,6 +71,10 @@ function startFakeFtpServer({ username = 'USER', password = 'secret', files = {}
                     const dataServer = net.createServer();
                     data = new Promise(resolve =>
                         dataServer.once('connection', socket => {
+                            state.sockets.add(socket);
+                            socket.on('close', () => state.sockets.delete(socket));
+                            //  a client that drops a transfer resets it
+                            socket.on('error', () => null);
                             dataServer.close();
                             resolve(socket);
                         })
