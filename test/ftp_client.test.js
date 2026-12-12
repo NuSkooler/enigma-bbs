@@ -406,4 +406,116 @@ describe('FTP client', () => {
             await client.quit();
         });
     });
+    //  Explicit FTPS, with a self-signed test certificate (see the helper)
+    describe('FTPS (AUTH TLS)', () => {
+        const { key, cert } = require('./helpers/ftps_test_cert.js');
+        let tlsServer;
+
+        beforeEach(async () => {
+            tlsServer = await startFakeFtpServer({
+                username: 'MYBBS',
+                password: 'secret',
+                files: { 'VERT.QWK': Buffer.alloc(100000, 0x42) },
+                tls: { key, cert, require: true },
+            });
+        });
+        afterEach(() => tlsServer.close());
+
+        const client = (options = {}) =>
+            new FTPClient(
+                Object.assign(
+                    {
+                        host: '127.0.0.1',
+                        port: tlsServer.port,
+                        username: 'MYBBS',
+                        password: 'secret',
+                        timeoutMs: 5000,
+                        tls: true,
+                        tlsCA: cert,
+                    },
+                    options
+                )
+            );
+
+        it('logs in encrypted, and encrypts every data connection', async () => {
+            const c = await client().connect();
+            const local = paths.join(dir, 'VERT.QWK.part');
+            assert.equal(await c.download('VERT.QWK', local), 100000);
+            assert.deepEqual(fs.readFileSync(local), tlsServer.files['VERT.QWK']);
+
+            const rep = paths.join(dir, 'VERT.REP');
+            fs.writeFileSync(rep, Buffer.alloc(70000, 0xe3));
+            assert.equal(await c.upload(rep, 'VERT.REP'), 70000);
+            await c.quit();
+            assert.deepEqual(tlsServer.files['VERT.REP'], fs.readFileSync(rep));
+
+            assert.deepEqual(tlsServer.commands.slice(0, 6), [
+                'AUTH TLS',
+                'USER MYBBS',
+                'PASS ****',
+                'PBSZ 0',
+                'PROT P',
+                'TYPE I',
+            ]);
+            assert.deepEqual(tlsServer.dataEncrypted, [true, true]);
+        });
+
+        it('checks the certificate against tlsServerName, before sending the password', async () => {
+            await assert.rejects(
+                client({ tlsServerName: 'dove.example' }).connect(),
+                err => {
+                    assert.match(err.message, /^FTP TLS handshake failed: /);
+                    assert.equal(err.code, 'ERR_TLS_CERT_ALTNAME_INVALID');
+                    return true;
+                }
+            );
+            assert.deepEqual(tlsServer.commands, ['AUTH TLS']);
+        });
+
+        it('takes a name the certificate carries, other than the host', async () => {
+            const c = await client({ tlsServerName: 'ftps.test' }).connect();
+            await c.quit();
+        });
+
+        it('refuses a certificate it does not trust, unless told to allow it', async () => {
+            await assert.rejects(client({ tlsCA: null }).connect(), err => {
+                assert.match(err.message, /^FTP TLS handshake failed: /);
+                return true;
+            });
+            assert.ok(!tlsServer.commands.some(c => c.startsWith('USER')));
+
+            const c = await client({
+                tlsCA: null,
+                tlsAllowInvalidCertificate: true,
+            }).connect();
+            await c.download('VERT.QWK', paths.join(dir, 'any.part'));
+            await c.quit();
+            assert.deepEqual(tlsServer.dataEncrypted, [true]);
+        });
+
+        it('never falls back to plain FTP when the server has no AUTH TLS', async () => {
+            const plain = await startFakeFtpServer({
+                username: 'MYBBS',
+                password: 'secret',
+            });
+            try {
+                await assert.rejects(
+                    client({ port: plain.port }).connect(),
+                    err => 502 === err.ftpCode
+                );
+                assert.deepEqual(plain.commands, ['AUTH TLS']);
+            } finally {
+                await plain.close();
+            }
+        });
+
+        it('keeps the size cap over TLS', async () => {
+            const c = await client({ maxDownloadBytes: 1000 }).connect();
+            await assert.rejects(
+                c.download('VERT.QWK', paths.join(dir, 'big.part')),
+                /larger than 1000 bytes/
+            );
+            c.close();
+        });
+    });
 });

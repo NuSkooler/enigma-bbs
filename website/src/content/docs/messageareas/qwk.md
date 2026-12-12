@@ -102,6 +102,8 @@ scannerTossers: {
                     password: "@file:secrets/vert-qwk-password"   // or "@environment:VERT_QWK_PASSWORD"
                     // username: defaults to qwkId; port: 21; timeoutSeconds: 60
                     // pollTimeoutSeconds: 1800; maxPacketMegabytes: 50
+                    tls: true                 // FTPS: see below
+                    tlsServerName: vert.synchro.net   // the name on the hub's certificate
                 }
             }
         }
@@ -110,10 +112,12 @@ scannerTossers: {
 ```
 
 :::caution
-Plain FTP is not encrypted: the password and every packet travel in clear text, and anyone on the path can read them, or swap in a packet of their own. Use it only where the hub offers nothing better.
+Plain FTP is not encrypted: the password and every packet travel in clear text, and anyone on the path can read them, or swap in a packet of their own. Use `tls: true` wherever the hub offers it, as Synchronet's FTP server does.
 :::
 
-The client is plain FTP in passive mode, binary. It always opens the data connection to the address its control connection reached, whatever address the server's `PASV` reply names. A server that misbehaves cannot hold the board up: replies are capped in size, a reply no command asked for is dropped, each command and each transfer has a deadline, a transfer ends if the control connection drops, a whole poll has `pollTimeoutSeconds`, and a packet larger than `maxPacketMegabytes` is aborted and removed. Keep the password out of `config.hjson` with an `@file:` spec, whose path is relative to the config directory, or an `@environment:` spec.
+With `tls: true` the client speaks explicit FTPS (RFC 4217): `AUTH TLS` before logging in, then `PBSZ 0` and `PROT P`, so the password, the commands and every packet are encrypted. It never falls back to plain FTP: a hub without `AUTH TLS` fails the poll. The hub's certificate must be valid and carry the host name, or `tlsServerName` when the host is an alias the certificate does not list; Vertrauen's, for instance, names `vert.synchro.net` but not `dove.synchro.net`. `tlsAllowInvalidCertificate: true` accepts any certificate (self-signed, say): still encrypted, but no longer proof that it is the hub on the other end.
+
+The client works in passive mode, binary. It always opens the data connection to the address its control connection reached, whatever address the server's `PASV` reply names. A server that misbehaves cannot hold the board up: replies are capped in size, a reply no command asked for is dropped, each command and each transfer has a deadline, a transfer ends if the control connection drops, a whole poll has `pollTimeoutSeconds`, and a packet larger than `maxPacketMegabytes` is aborted and removed. Keep the password out of `config.hjson` with an `@file:` spec, whose path is relative to the config directory, or an `@environment:` spec.
 
 ### Areas and Scan Pointers
 A QWK packet carries the same areas as a Blue Wave packet, from one list per caller, and each area starts from the caller's ordinary new scan pointer. A message read online, or downloaded in a packet of either format, is not packed again, and the pointers move only once the packet has actually been downloaded. Setting a new scan date moves where the next packet starts too. A caller's earlier per-format area lists are moved over once, the first time they export after upgrading. If the packet cannot take a message, that area stops there and the rest of its new mail comes in the next packet. See [Areas and Scan Pointers](./bluewave.md#areas-and-scan-pointers).
