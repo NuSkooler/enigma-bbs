@@ -3,6 +3,7 @@
 
 //  ENiGMA½
 const MessageScanTossModule = require('../msg_scan_toss_module.js').MessageScanTossModule;
+const { parseScanTossSchedule, watchScheduleFile } = require('../scan_toss_schedule.js');
 const configModule = require('../config.js');
 //  Look up configModule.get on each call rather than capturing it at load
 //  time. It is rebound when the Config bootstrapper runs, and swapped by
@@ -99,7 +100,6 @@ const async = require('async');
 const fs = require('graceful-fs');
 const later = require('@breejs/later');
 const temptmp = require('temptmp').createTrackedSession('ftn_bso');
-const sane = require('sane');
 const fse = require('fs-extra');
 const iconv = require('iconv-lite');
 const { randomUUID } = require('crypto');
@@ -122,8 +122,6 @@ exports.moduleInfo = {
 */
 
 exports.getModule = FTNMessageScanTossModule;
-
-const SCHEDULE_REGEXP = /(?:^|or )?(@watch:|@immediate)([^\0]+)?$/;
 
 //  scannerTossers.ftn_bso.maxMessageLength when it is not set
 const DEFAULT_MAX_MESSAGE_LENGTH = 1024 * 1024;
@@ -932,34 +930,7 @@ function FTNMessageScanTossModule() {
     };
 
     this.parseScheduleString = function (schedStr) {
-        if (!schedStr) {
-            return; //  nothing to parse!
-        }
-
-        let schedule = {};
-
-        const m = SCHEDULE_REGEXP.exec(schedStr);
-        if (m) {
-            schedStr = schedStr.substr(0, m.index).trim();
-
-            if ('@watch:' === m[1]) {
-                schedule.watchFile = m[2];
-            } else if ('@immediate' === m[1]) {
-                schedule.immediate = true;
-            }
-        }
-
-        if (schedStr.length > 0) {
-            const sched = later.parse.text(schedStr);
-            if (-1 === sched.error) {
-                schedule.sched = sched;
-            }
-        }
-
-        //  return undefined if we couldn't parse out anything useful
-        if (!_.isEmpty(schedule)) {
-            return schedule;
-        }
+        return parseScanTossSchedule(schedStr);
     };
 
     //
@@ -7415,27 +7386,18 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
                 }
 
                 if (_.isString(importSchedule.watchFile)) {
-                    const watcher = sane(paths.dirname(importSchedule.watchFile), {
-                        glob: `**/${paths.basename(importSchedule.watchFile)}`,
-                    });
-
                     const makeImportMsg = (e, path) => {
                         return `Import/toss due to @watch[${e}] "${paths.basename(
                             path
                         )}"`;
                     };
 
-                    ['change', 'add', 'delete'].forEach(event => {
-                        watcher.on(event, (fileName, fileRoot) => {
-                            const eventPath = paths.join(fileRoot, fileName);
-                            if (eventPath === importSchedule.watchFile) {
-                                tryImportNow(makeImportMsg(event, eventPath), {
-                                    eventPath,
-                                    event,
-                                });
-                            }
-                        });
-                    });
+                    watchScheduleFile(importSchedule.watchFile, (event, eventPath) =>
+                        tryImportNow(makeImportMsg(event, eventPath), {
+                            eventPath,
+                            event,
+                        })
+                    );
 
                     //
                     //  If the watch file already exists, kick off now
