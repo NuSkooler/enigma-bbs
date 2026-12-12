@@ -2273,6 +2273,146 @@
                         "^_": true
                     },
                     "additionalProperties": false
+                },
+                "qwk_net": {
+                    "type": "object",
+                    "properties": {
+                        "paths": {
+                            "type": "object",
+                            "properties": {
+                                "inbound": {
+                                    "type": "string",
+                                    "$comment": "Default: <installation directory>/mail/qwk_in/"
+                                },
+                                "outbound": {
+                                    "type": "string",
+                                    "$comment": "Default: <installation directory>/mail/qwk_out/"
+                                },
+                                "reject": {
+                                    "type": "string",
+                                    "$comment": "Default: <installation directory>/mail/qwk_reject/"
+                                }
+                            },
+                            "patternProperties": {
+                                "^_": true
+                            },
+                            "additionalProperties": false
+                        },
+                        "schedule": {
+                            "type": "object",
+                            "properties": {
+                                "import": {
+                                    "description": "When to toss hub packets: a schedule ('every 1 hours') and/or '@watch:PATH'.",
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "export": {
+                                    "description": "When to write reply packets: a schedule ('every 1 hours') and/or '@immediate'.",
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "poll": {
+                                    "description": "When to exchange packets over FTP with the hubs that have 'ftp' ('every 3 hours').",
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                }
+                            },
+                            "patternProperties": {
+                                "^_": true
+                            },
+                            "additionalProperties": false
+                        },
+                        "hubs": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                    "qwkId": {
+                                        "description": "This board's QWK-ID on the hub (loop check, ExportedFrom).",
+                                        "type": "string"
+                                    },
+                                    "domain": {
+                                        "description": "Domain for the Message-IDs of exported messages; default the QWK-ID.",
+                                        "type": "string"
+                                    },
+                                    "archiveFormat": {
+                                        "type": "string"
+                                    },
+                                    "qwke": {
+                                        "type": "boolean"
+                                    },
+                                    "headersDat": {
+                                        "type": "boolean"
+                                    },
+                                    "ftp": {
+                                        "description": "Exchange packets with the hub over FTP (passive, binary). Without tls, plain FTP: the password and the packets travel unencrypted.",
+                                        "type": "object",
+                                        "properties": {
+                                            "host": {
+                                                "type": "string"
+                                            },
+                                            "port": {
+                                                "type": "number"
+                                            },
+                                            "username": {
+                                                "description": "Default: qwkId.",
+                                                "type": "string"
+                                            },
+                                            "password": {
+                                                "description": "Better as '@file:' or '@environment:' than in the file.",
+                                                "type": "string"
+                                            },
+                                            "timeoutSeconds": {
+                                                "description": "Silence allowed on a connection, and the deadline of a command's reply. Default 60.",
+                                                "type": "number",
+                                                "minimum": 1
+                                            },
+                                            "pollTimeoutSeconds": {
+                                                "description": "Deadline of a whole poll: past it the connection is dropped. Default 1800.",
+                                                "type": "number",
+                                                "minimum": 1
+                                            },
+                                            "maxPacketMegabytes": {
+                                                "description": "Largest hub packet fetched; a larger one is aborted. Default 50.",
+                                                "type": "number",
+                                                "minimum": 1
+                                            },
+                                            "tls": {
+                                                "description": "Explicit FTPS (AUTH TLS): the password, the commands and the packets encrypted. Default false.",
+                                                "type": "boolean"
+                                            },
+                                            "tlsServerName": {
+                                                "description": "The name the hub's certificate must carry, when not the host's.",
+                                                "type": "string"
+                                            },
+                                            "tlsAllowInvalidCertificate": {
+                                                "description": "Accept a certificate that cannot be verified (self-signed, expired, another name): encrypted, but anyone on the path can pose as the hub. Default false.",
+                                                "type": "boolean"
+                                            }
+                                        },
+                                        "patternProperties": {
+                                            "^_": true
+                                        },
+                                        "additionalProperties": false
+                                    }
+                                },
+                                "patternProperties": {
+                                    "^_": true
+                                },
+                                "additionalProperties": false
+                            }
+                        }
+                    },
+                    "patternProperties": {
+                        "^_": true
+                    },
+                    "additionalProperties": false
                 }
             },
             "patternProperties": {
@@ -2762,7 +2902,20 @@
                     "properties": {
                         "areas": {
                             "type": "object",
-                            "additionalProperties": true
+                            "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                    "conference": {
+                                        "description": "QWK conference number of this area.",
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "hub": {
+                                        "description": "QWK network: the hub (its QWK-ID, a key of scannerTossers.qwk_net.hubs) this area is exchanged with. Needed with more than one hub.",
+                                        "type": "string"
+                                    }
+                                }
+                            }
                         },
                         "bbsID": {
                             "type": "string"

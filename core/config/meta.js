@@ -474,7 +474,30 @@ module.exports = {
     'messageNetworks.ftn.netMail.aliases': { openMap: true },
     'messageNetworks.ftn.areaFixStatusPhrases': { type: 'object' },
     'messageNetworks.qwk': { type: 'object', closedKeys: true },
-    'messageNetworks.qwk.areas': { openMap: true },
+    //
+    //  areaTag -> its conference, and for a QWK network node the hub it is
+    //  exchanged with. Open, as the Blue Wave areas are not: a key a sysop
+    //  keeps here for a mod of their own is not an error.
+    //
+    'messageNetworks.qwk.areas': {
+        openMap: true,
+        value: {
+            type: 'object',
+            children: {
+                conference: {
+                    type: 'number',
+                    integer: true,
+                    min: 0,
+                    description: 'QWK conference number of this area.',
+                },
+                hub: {
+                    type: 'string',
+                    description:
+                        'QWK network: the hub (its QWK-ID, a key of scannerTossers.qwk_net.hubs) this area is exchanged with. Needed with more than one hub.',
+                },
+            },
+        },
+    },
     'messageNetworks.qwk.bbsID': { type: 'string' },
 
     'messageNetworks.bluewave': { type: 'object', closedKeys: true },
@@ -519,6 +542,94 @@ module.exports = {
         type: 'array',
         items: { type: 'string' },
         description: 'Paths to further bulletins, packed as BLT-0.1, BLT-0.2, ... Relative paths are taken from paths.config.',
+    },
+
+    //  ── QWK network node ─────────────────────────────────────────────────
+    'scannerTossers.qwk_net.schedule.import': {
+        type: 'string',
+        nullable: true,
+        description: "When to toss hub packets: a schedule ('every 1 hours') and/or '@watch:PATH'.",
+    },
+    'scannerTossers.qwk_net.schedule.export': {
+        type: 'string',
+        nullable: true,
+        description: "When to write reply packets: a schedule ('every 1 hours') and/or '@immediate'.",
+    },
+    'scannerTossers.qwk_net.schedule.poll': {
+        type: 'string',
+        nullable: true,
+        description: "When to exchange packets over FTP with the hubs that have 'ftp' ('every 3 hours').",
+    },
+    'scannerTossers.qwk_net.hubs': {
+        openMap: true,
+        value: {
+            type: 'object',
+            closedKeys: true,
+            children: {
+                qwkId: {
+                    type: 'string',
+                    description: "This board's QWK-ID on the hub (loop check, ExportedFrom).",
+                },
+                domain: {
+                    type: 'string',
+                    description: 'Domain for the Message-IDs of exported messages; default the QWK-ID.',
+                },
+                archiveFormat: { type: 'string' },
+                qwke: { type: 'boolean' },
+                headersDat: { type: 'boolean' },
+                ftp: {
+                    type: 'object',
+                    closedKeys: true,
+                    description:
+                        'Exchange packets with the hub over FTP (passive, binary). Without tls, plain FTP: the password and the packets travel unencrypted.',
+                    children: {
+                        host: { type: 'string' },
+                        port: { type: 'number' },
+                        username: {
+                            type: 'string',
+                            description: 'Default: qwkId.',
+                        },
+                        password: {
+                            type: 'string',
+                            description: "Better as '@file:' or '@environment:' than in the file.",
+                        },
+                        timeoutSeconds: {
+                            type: 'number',
+                            min: 1,
+                            description:
+                                "Silence allowed on a connection, and the deadline of a command's reply. Default 60.",
+                        },
+                        pollTimeoutSeconds: {
+                            type: 'number',
+                            min: 1,
+                            description:
+                                'Deadline of a whole poll: past it the connection is dropped. Default 1800.',
+                        },
+                        maxPacketMegabytes: {
+                            type: 'number',
+                            min: 1,
+                            description:
+                                'Largest hub packet fetched; a larger one is aborted. Default 50.',
+                        },
+                        tls: {
+                            type: 'boolean',
+                            description:
+                                'Explicit FTPS (AUTH TLS): the password, the commands and the packets encrypted. Default false.',
+                        },
+                        tlsServerName: {
+                            type: 'string',
+                            description:
+                                "The name the hub's certificate must carry, when not the host's.",
+                        },
+                        tlsAllowInvalidCertificate: {
+                            type: 'boolean',
+                            description:
+                                'Accept a certificate that cannot be verified (self-signed, expired, another name): encrypted, but anyone on the path can pose as the hub. Default false.',
+                        },
+                    },
+                },
+            },
+        },
     },
 
     //  ── FTN BSO scanner/tosser ───────────────────────────────────────────
