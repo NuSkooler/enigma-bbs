@@ -14,6 +14,16 @@ const User = require('./user.js');
 const _ = require('lodash');
 const async = require('async');
 
+//  user properties a Top X list may show: any but the account secrets
+function isListableUserProp(propName) {
+    return (
+        Object.values(UserProps).includes(propName) &&
+        !UserProps.SecretProperties.includes(propName)
+    );
+}
+
+exports.isListableUserProp = isListableUserProp;
+
 exports.moduleInfo = {
     name: 'TopX',
     desc: 'Displays users top X stats',
@@ -42,7 +52,6 @@ exports.getModule = class TopXModule extends MenuModule {
             async.series(
                 [
                     callback => {
-                        const userPropValues = Object.values(UserProps);
                         const userLogValues = Object.values(UserLogNames);
 
                         const hasMci = (c, t) => {
@@ -71,7 +80,7 @@ exports.getModule = class TopXModule extends MenuModule {
                                         const type = o.type;
                                         switch (type) {
                                             case 'userProp':
-                                                if (!userPropValues.includes(o.value)) {
+                                                if (!isListableUserProp(o.value)) {
                                                     return false;
                                                 }
                                                 //  VM# must exist for this mci

@@ -155,6 +155,19 @@ module.exports = class User {
         delete this.sessionId;
     }
 
+    //
+    //  What JSON.stringify() -- and so a log line -- gets for a User: all of
+    //  it but the account secrets (UserProps.SecretProperties). Left out, not
+    //  masked, so a User rebuilt from this and saved cannot overwrite the
+    //  real values with a placeholder. Code that needs a secret reads it
+    //  with getProperty().
+    //
+    toJSON() {
+        return Object.assign({}, this, {
+            properties: _.omit(this.properties, UserProps.SecretProperties),
+        });
+    }
+
     isValid() {
         if (this.userId <= 0 || this.username.length < Config().users.usernameMin) {
             return false;

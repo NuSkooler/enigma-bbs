@@ -163,8 +163,14 @@ class WebPasswordReset {
                                 'Failed sending password reset email'
                             );
                         } else {
+                            //  not all of |info|: with some transports it
+                            //  carries the message, reset link included
                             Log.info(
-                                { info: info },
+                                {
+                                    userId: user.userId,
+                                    messageId: info && info.messageId,
+                                    response: info && info.response,
+                                },
                                 'Successfully sent password reset email'
                             );
                         }

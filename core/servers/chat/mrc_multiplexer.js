@@ -458,8 +458,15 @@ exports.getModule = class MrcModule extends ServerModule {
                 message.body
             );
         } catch (e) {
+            //  not the body: it can be a password command (IDENTIFY etc.)
             Log.debug(
-                { error: e.message, server: 'MRC', user: username, message: message },
+                {
+                    error: e.message,
+                    server: 'MRC',
+                    user: username,
+                    toUser: _.get(message, 'to_user'),
+                    room: _.get(message, 'to_room') || _.get(message, 'from_room'),
+                },
                 'Dodgy message received from client'
             );
         }
