@@ -23,6 +23,10 @@
 //    * |description| / |enum| / |min| / |max| / |integer| (a whole number)
 //      for settings a human has to reason about. Sparse by design and grown over time -- see the plan.
 //
+//    * |pattern| (a JavaScript / JSON Schema regular expression, as a string)
+//      for a string with a fixed form, and |patternHint| saying that form in
+//      words, for the message when a value does not match.
+//
 //  Keys are dotted paths. A "*" segment matches exactly one open map key, so
 //  "messageConferences.*.areas" describes the areas block of every conference.
 //
@@ -42,6 +46,20 @@ const BIND_ADDRESS = {
 //  Non-privileged ports are the norm here: the documented pattern is to run
 //  unprivileged and NAT or forward the well-known port to it.
 const PORT = { type: 'number', min: 1, max: 65535 };
+
+//
+//  A QWK-ID names the packets (ID.QWK, ID.REP, ID.MSG) and opens the messages
+//  file, so it has to be one offline readers and hubs accept: up to eight
+//  letters and digits, starting with a letter. Either case: it is written in
+//  upper case.
+//
+const QWK_ID = {
+    type: 'string',
+    pattern: '^[A-Za-z][A-Za-z0-9]{0,7}$',
+    patternHint: '1-8 letters and digits, starting with a letter',
+    description:
+        "This board's QWK-ID: names its QWK packets and the messages file in them. 1-8 letters and digits, starting with a letter.",
+};
 
 const port = description => Object.assign({ description }, PORT);
 
@@ -475,7 +493,7 @@ module.exports = {
     'messageNetworks.ftn.areaFixStatusPhrases': { type: 'object' },
     'messageNetworks.qwk': { type: 'object', closedKeys: true },
     'messageNetworks.qwk.areas': { openMap: true },
-    'messageNetworks.qwk.bbsID': { type: 'string' },
+    'messageNetworks.qwk.bbsID': QWK_ID,
 
     'messageNetworks.bluewave': { type: 'object', closedKeys: true },
     //

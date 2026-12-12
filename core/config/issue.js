@@ -27,6 +27,9 @@ const IssueCodes = {
     InvalidEnum: 'invalidEnum',
     ValueOutOfRange: 'valueOutOfRange',
 
+    //  A string that does not have the form meta declares (|pattern|)
+    InvalidFormat: 'invalidFormat',
+
     //  A name that must exist elsewhere in the configuration and does not
     //  (storage tags, network names, area tags). Raised by config/refs.js.
     UnresolvedRef: 'unresolvedRef',
@@ -70,6 +73,7 @@ const SeverityByCode = {
     [IssueCodes.TypeMismatch]: Severity.Error,
     [IssueCodes.InvalidEnum]: Severity.Error,
     [IssueCodes.ValueOutOfRange]: Severity.Error,
+    [IssueCodes.InvalidFormat]: Severity.Error,
     [IssueCodes.UnresolvedRef]: Severity.Error,
     [IssueCodes.MissingRequired]: Severity.Error,
     [IssueCodes.UnresolvedSpec]: Severity.Error,
@@ -120,6 +124,13 @@ function describeIssue(issue) {
                 undefined !== issue.min && issue.value < issue.min
                     ? `${issue.value} is below the minimum of ${issue.min}`
                     : `${issue.value} is above the maximum of ${issue.max}`;
+            break;
+
+        case IssueCodes.InvalidFormat:
+            message = `"${issue.value}" is not valid here`;
+            if (issue.hint) {
+                message += `: ${issue.hint}`;
+            }
             break;
 
         case IssueCodes.UnresolvedRef:

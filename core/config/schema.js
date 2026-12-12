@@ -16,7 +16,7 @@ const _ = require('lodash');
 //  mechanical, so it cannot drift from what the system actually ships.
 //  meta.js supplies only what a value cannot express -- which objects are
 //  keyed by sysop data, which paths have no default at all, and human facing
-//  description/enum/range.
+//  description/enum/range/pattern.
 //
 //  Nothing here validates anything; this module only describes. Both inputs
 //  are static for the life of the process, so a schema is built once and
@@ -54,6 +54,8 @@ const MetaFields = [
     'min',
     'max',
     'integer',
+    'pattern',
+    'patternHint',
     'description',
     'discriminant',
     'variants',
@@ -150,6 +152,8 @@ const MergeableAnnotations = [
     'min',
     'max',
     'integer',
+    'pattern',
+    'patternHint',
     'nullable',
     'scalarShorthand',
 ];

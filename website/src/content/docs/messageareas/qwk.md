@@ -27,6 +27,7 @@ Example:
 {
     messageNetworks: {
         qwk: {
+            bbsID: MYBBS            // this board's QWK-ID; default ENIGMA
             areas: {
                 general: {          // local ENiGMA½ area tag
                     conference: 1   // conference number to map to
@@ -36,6 +37,8 @@ Example:
     }
 }
 ```
+
+`bbsID` is the board's QWK-ID. It names the packets callers download (`MYBBS.QWK`) and the messages file in them, so it has to be one offline readers and hubs accept: 1 to 8 letters and digits, starting with a letter. It is written in upper case whatever case it is given in. A QWK-ID that does not fit is reported when the configuration loads and by `./oputil.js config validate`.
 
 ### Areas and Scan Pointers
 A QWK packet carries the same areas as a Blue Wave packet, from one list per caller, and each area starts from the caller's ordinary new scan pointer. A message read online, or downloaded in a packet of either format, is not packed again, and the pointers move only once the packet has actually been downloaded. Setting a new scan date moves where the next packet starts too. A caller's earlier per-format area lists are moved over once, the first time they export after upgrading. If the packet cannot take a message, that area stops there and the rest of its new mail comes in the next packet. See [Areas and Scan Pointers](./bluewave.md#areas-and-scan-pointers).
