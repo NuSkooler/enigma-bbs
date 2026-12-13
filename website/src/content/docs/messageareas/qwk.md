@@ -77,7 +77,7 @@ Defaults are `mail/qwk_in/`, `mail/qwk_out/` and `mail/qwk_reject/`.
 }
 ```
 
-A hub's key is its QWK-ID and names its packets, here and at the hub, so it has to be one: 1 to 8 letters and digits, starting with a letter. A hub whose key is not is left out, with a warning at startup, and so is one whose key differs from another's only in case (`vert` and `VERT` would share `VERT.REP`): the first is taken. Only areas with a `conference` are exchanged, and only with their hub. When importing:
+A hub's key is its QWK-ID and names its packets, here and at the hub, so it has to be one: 1 to 8 letters and digits, starting with a letter. A hub whose key is not is left out, with a warning at startup, and so is one whose key differs from another's only in case (`vert` and `VERT` would share `VERT.REP`): the first is taken. A hub's `qwkId`, this board's QWK-ID there, follows the same form and is checked like `bbsID`: one that does not fit is reported when the configuration loads and by `./oputil.js config validate`. Only areas with a `conference` are exchanged, and only with their hub. When importing:
 
 * A message whose Message-ID (`@MSGID`, or `Message-ID` in `HEADERS.DAT`) is already in the message base, from any area or packet, is skipped. One with none is still caught by the message UUID.
 * A message with this board's QWK-ID in its `@VIA` path has gone round the network and is skipped.
