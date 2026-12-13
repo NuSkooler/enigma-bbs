@@ -132,15 +132,17 @@ function makeClient() {
     return client;
 }
 
-//  calls cb once cond() holds; the editor's async steps run on later ticks
-function waitFor(cond, cb, tries = 500) {
+//  calls cb once cond() holds, or with an error after |ms|; the editor's
+//  async steps run on later ticks, and some (removing a directory) wait on
+//  the file system, which a busy machine can make slow (#1367)
+function waitFor(cond, cb, ms = 3000, start = Date.now()) {
     if (cond()) {
         return cb();
     }
-    if (tries <= 0) {
+    if (Date.now() - start > ms) {
         return cb(new Error('timed out waiting'));
     }
-    return setImmediate(waitFor, cond, cb, tries - 1);
+    return setTimeout(waitFor, 5, cond, cb, ms, start);
 }
 
 describe('FSE: an ANSI body, on a new post or a reply (#1084)', () => {
