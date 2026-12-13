@@ -493,7 +493,9 @@ function _loginOtpHandler(req, resp, webServer, log) {
                         challenge,
                         entry.expiresAt,
                         verifyErr.otpCodeAlreadyUsed
-                            ? 'That code was already used; wait for the next one'
+                            ? verifyErr.otpCounterBased
+                                ? 'That code was already used; use the next one from your authenticator'
+                                : 'That code was already used; wait for the next one'
                             : 'Invalid one-time password'
                     );
                 }

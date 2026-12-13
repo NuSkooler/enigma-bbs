@@ -1380,8 +1380,9 @@ module.exports = class User {
     //
     //  Sets |propName| to the whole number |value| only if that is more than
     //  what is stored, in one statement: two callers racing for the same
-    //  value cannot both have it. Compared as numbers; nothing stored, or
-    //  something that is not a number, counts as -1. true if it was set.
+    //  value cannot both have it. Compared as numbers; nothing stored counts
+    //  as -1, and something that is not a number as 0 (SQLite's CAST of text
+    //  to an integer). true if it was set.
     //
     static _raiseIntegerProperty(userId, propName, value) {
         const info = userDb

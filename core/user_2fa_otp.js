@@ -28,25 +28,36 @@ const OTPTypes = (exports.OTPTypes = {
     GoogleAuthenticator: 'googleAuth', //  Google Authenticator is basically TOTP + quirks
 });
 
+//  How to make the one-time-password module for each type known
+const OTPFactories = {
+    [OTPTypes.RFC6238_TOTP]: () => {
+        const totp = require('otplib/totp');
+        totp.options = { crypto, algorithm: 'sha256' };
+        return totp;
+    },
+    [OTPTypes.RFC4266_HOTP]: () => {
+        const hotp = require('otplib/hotp');
+        hotp.options = { crypto, algorithm: 'sha256' };
+        return hotp;
+    },
+    [OTPTypes.GoogleAuthenticator]: () => {
+        const googleAuth = require('otplib/authenticator');
+        googleAuth.options = { crypto };
+        return googleAuth;
+    },
+};
+
+//  The module for |otpType|, or undefined for a type that is not one of OTPTypes
 function otpFromType(otpType) {
+    if (
+        'string' !== typeof otpType ||
+        !Object.prototype.hasOwnProperty.call(OTPFactories, otpType)
+    ) {
+        return;
+    }
+
     try {
-        return {
-            [OTPTypes.RFC6238_TOTP]: () => {
-                const totp = require('otplib/totp');
-                totp.options = { crypto, algorithm: 'sha256' };
-                return totp;
-            },
-            [OTPTypes.RFC4266_HOTP]: () => {
-                const hotp = require('otplib/hotp');
-                hotp.options = { crypto, algorithm: 'sha256' };
-                return hotp;
-            },
-            [OTPTypes.GoogleAuthenticator]: () => {
-                const googleAuth = require('otplib/authenticator');
-                googleAuth.options = { crypto };
-                return googleAuth;
-            },
-        }[otpType]();
+        return OTPFactories[otpType]();
     } catch (e) {
         //  nothing
     }
@@ -386,6 +397,7 @@ function verifyFactor2_OTP(user, token, log, cb) {
                     ErrorReasons.Invalid2FA
                 );
                 usedErr.otpCodeAlreadyUsed = true;
+                usedErr.otpCounterBased = true; //  no "next code" to wait for
                 return countWrongCode(usedErr);
             }
         }
