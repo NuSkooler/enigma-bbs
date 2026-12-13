@@ -52,9 +52,13 @@ const MaxReplyBytes = 64 * 1024; //  a whole reply, all its lines
 const MaxQueuedReplies = 16; //  replies no command was waiting for
 const MaxQuotedLength = 200; //  of a server's text in an error message
 
-//  |text| from the server, short enough for an error message and the log
+//
+//  |text| from the server, short enough for an error message and the log,
+//  and on one line: control characters (CR, LF, ESC, C1 ...) become spaces
+//
 function quoted(text) {
-    const s = String(text);
+    // eslint-disable-next-line no-control-regex
+    const s = String(text).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ');
     return s.length > MaxQuotedLength ? `${s.slice(0, MaxQuotedLength)}...` : s;
 }
 

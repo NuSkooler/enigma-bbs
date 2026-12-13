@@ -754,6 +754,67 @@ describe('QWK network node tosser (qwk_net)', () => {
             }
         });
 
+        it('leaves no copy behind and moves no watermark when VERT.REP cannot be written', async () => {
+            await persist({ areaTag: 'dove_gen', subject: 'Retried', message: 'x' });
+            //  the module's own fs: the copy in outbound is renamed VERT.REP
+            const gfs = require('graceful-fs');
+            const realRename = gfs.renameSync;
+            gfs.renameSync = () => {
+                const err = new Error('EPERM: operation not permitted');
+                err.code = 'EPERM';
+                throw err;
+            };
+            let first;
+            try {
+                first = await exportNow();
+            } finally {
+                gfs.renameSync = realRename;
+            }
+            assert.match(first.results[0].error, /EPERM/);
+            assert.deepEqual(fs.readdirSync(outbound()), []);
+            assert.deepEqual(await exported(), ['Retried']);
+        });
+
+        it('never renames over a VERT.REP that appeared during the export', async () => {
+            await persist({ areaTag: 'dove_gen', subject: 'Later', message: 'x' });
+            const real = tosser._appendForExport;
+            tosser._appendForExport = (writer, messageId, cb) => {
+                //  another writer, while this export runs
+                fs.writeFileSync(rep(), 'theirs');
+                return real.call(tosser, writer, messageId, cb);
+            };
+            let first;
+            try {
+                first = await exportNow();
+            } finally {
+                tosser._appendForExport = real;
+            }
+            assert.match(first.results[0].error, /appeared during the export/);
+            assert.equal(fs.readFileSync(rep(), 'utf8'), 'theirs');
+            assert.deepEqual(fs.readdirSync(outbound()), ['VERT.REP']);
+            fs.unlinkSync(rep());
+            //  the watermark stayed: the message goes in the next one
+            assert.deepEqual(await exported(), ['Later']);
+        });
+
+        it('removes copies an unfinished export left, but not one still being made', async () => {
+            fs.mkdirSync(outbound(), { recursive: true });
+            const stale = paths.join(outbound(), '.VERT.REP.0000-stale.part');
+            const fresh = paths.join(outbound(), '.VERT.REP.0000-fresh.part');
+            fs.writeFileSync(stale, 'x');
+            fs.writeFileSync(fresh, 'x');
+            const old = (Date.now() - tosser.exportTimeoutMs - 60000) / 1000;
+            fs.utimesSync(stale, old, old);
+            try {
+                await persist({ areaTag: 'dove_gen', subject: 'Swept', message: 'x' });
+                assert.deepEqual(await exported(), ['Swept']);
+                assert.equal(fs.existsSync(stale), false);
+                assert.equal(fs.existsSync(fresh), true);
+            } finally {
+                fs.rmSync(fresh, { force: true });
+            }
+        });
+
         it('runs one export at a time, whoever asks', async () => {
             await persist({ areaTag: 'dove_gen', subject: 'G', message: 'x' });
             const real = tosser._exportHub;
@@ -963,6 +1024,18 @@ describe('QWK network node tosser (qwk_net)', () => {
                 delete hubs()['TOOLONGID'];
             }
         });
+
+        it('leaves out a hub key that differs from another only in case', () => {
+            //  both would write VERT.REP, and share one watermark
+            hubs().vert = { qwkId: 'OTHER' };
+            try {
+                assert.deepEqual(tosser.hubIds(), ['VERT']);
+                assert.deepEqual(tosser.duplicateHubIds(), ['vert']);
+                assert.deepEqual(tosser.invalidHubIds(), []);
+            } finally {
+                delete hubs().vert;
+            }
+        });
     });
 
     describe('FTP poll', () => {
@@ -1041,6 +1114,49 @@ describe('QWK network node tosser (qwk_net)', () => {
             await server.close();
         });
 
+        const waitMs = ms => new Promise(r => setTimeout(r, ms));
+        const until = async (test, ms = 3000) => {
+            const giveUp = Date.now() + ms;
+            while (!test()) {
+                if (Date.now() > giveUp) {
+                    throw new Error('waited too long');
+                }
+                await waitMs(10);
+            }
+        };
+        //  the subjects of these tests in a reply packet the hub received
+        const subjectsSent = () => {
+            const packet = server.files['VERT.REP'];
+            delete server.files['VERT.REP'];
+            if (!packet) {
+                return [];
+            }
+            const text = unpack(packet)['VERT.MSG'].toString('latin1');
+            return ['Slow one', 'Next one', 'Never sent'].filter(s => text.includes(s));
+        };
+        //  holdNext(): the next message an export adds waits in |held| until
+        //  called, so that a test can say when that export goes on
+        let held = [];
+        let hold = false;
+        let realAppend;
+        const holdNext = () => (hold = true);
+        beforeEach(() => {
+            held = [];
+            hold = false;
+            realAppend = tosser._appendForExport;
+            tosser._appendForExport = (writer, id, cb) => {
+                if (hold) {
+                    hold = false;
+                    return held.push(() => realAppend.call(tosser, writer, id, cb));
+                }
+                return realAppend.call(tosser, writer, id, cb);
+            };
+        });
+        afterEach(() => {
+            tosser._appendForExport = realAppend;
+            held.forEach(go => go());
+        });
+
         it('sends VERT.REP, fetches VERT.QWK and tosses it', async () => {
             await persist({
                 areaTag: 'dove_ads',
@@ -1117,10 +1233,9 @@ describe('QWK network node tosser (qwk_net)', () => {
             exp.results.forEach(r => assert.ok(!r.error));
             //  one packet, and it went
             assert.ok(server.files['VERT.REP']);
-            assert.equal(
-                fs.readdirSync(outbound()).filter(f => f.startsWith('.qwk_net_tmp'))
-                    .length,
-                0
+            assert.deepEqual(
+                fs.readdirSync(outbound()).filter(f => f.startsWith('.')),
+                []
             );
         });
 
@@ -1189,6 +1304,124 @@ describe('QWK network node tosser (qwk_net)', () => {
                 );
             }
             assert.equal((await pollNow()).ran, true);
+        });
+
+        it('an export given up on changes nothing when it ends after the next ones', async () => {
+            delete server.files['VERT.REP'];
+            await persist({ areaTag: 'dove_ads', subject: 'Slow one', message: 'x' });
+            const sent = [];
+            holdNext();
+            tosser.exportTimeoutMs = 200;
+            try {
+                const given = await exportNow();
+                assert.match(given.results[0].error, /not done within/);
+            } finally {
+                tosser.exportTimeoutMs = 10 * 60 * 1000;
+            }
+            //  the next poll exports the same message again, and sends it
+            await pollNow();
+            sent.push(subjectsSent());
+
+            //  the one given up on goes on while another export is under way
+            await persist({ areaTag: 'dove_ads', subject: 'Next one', message: 'x' });
+            holdNext();
+            const next = exportNow();
+            await until(() => 2 === held.length);
+            held.shift()();
+            await waitMs(300);
+            held.shift()();
+            const { results } = await next;
+            assert.ok(!results[0].error, results[0].error);
+            await pollNow();
+            sent.push(subjectsSent());
+            await pollNow();
+            sent.push(subjectsSent());
+
+            //  each went once, and the export left nothing behind
+            assert.deepEqual(sent, [['Slow one'], ['Next one'], []]);
+            assert.deepEqual(fs.readdirSync(outbound()), []);
+            await until(
+                () =>
+                    !fs
+                        .readdirSync(os.tmpdir())
+                        .some(f => f.startsWith(`enigqwknet-${process.pid}`))
+            );
+        });
+
+        it('a shutdown while a poll exports ends it before it connects', async () => {
+            delete server.files['VERT.REP'];
+            await persist({ areaTag: 'dove_ads', subject: 'Never sent', message: 'x' });
+            const commandsBefore = server.commands.length;
+            holdNext();
+            try {
+                const polling = pollNow();
+                await until(() => 1 === held.length);
+                await new Promise(r => tosser.shutdown(r));
+                held.shift()();
+                const { results } = await polling;
+                assert.match(results[0].error, /shutting down/);
+                assert.equal(server.commands.length, commandsBefore);
+                assert.deepEqual(fs.readdirSync(outbound()), []);
+            } finally {
+                await new Promise((resolve, reject) =>
+                    tosser.startup(err => (err ? reject(err) : resolve()))
+                );
+            }
+            //  it goes with the next poll
+            await pollNow();
+            assert.deepEqual(subjectsSent(), ['Never sent']);
+        });
+
+        it('a shutdown during the poll of one hub polls no other', async () => {
+            const hubs = configModule.get().scannerTossers.qwk_net.hubs;
+            hubs.ZZZ = {
+                qwkId: 'SEALINK',
+                ftp: { host: '127.0.0.1', port: server.port, password: 'secret' },
+            };
+            server.hooks.set('RETR', (arg, { send }) =>
+                send('150 Here it comes, one day')
+            );
+            const commandsBefore = server.commands.length;
+            try {
+                const polling = pollNow();
+                await until(() =>
+                    server.commands.slice(commandsBefore).includes('RETR VERT.QWK')
+                );
+                await new Promise(r => tosser.shutdown(r));
+                const commandsAtShutdown = server.commands.length;
+                const { results } = await polling;
+                assert.deepEqual(
+                    results.map(r => r.hubId),
+                    ['VERT']
+                );
+                assert.deepEqual(server.commands.slice(commandsAtShutdown), []);
+            } finally {
+                server.hooks.delete('RETR');
+                delete hubs.ZZZ;
+                await new Promise((resolve, reject) =>
+                    tosser.startup(err => (err ? reject(err) : resolve()))
+                );
+            }
+        });
+
+        it('a shutdown ends a QUIT the hub never answers', async () => {
+            server.hooks.set('QUIT', () => null);
+            hub().ftp.timeoutSeconds = 3;
+            const commandsBefore = server.commands.length;
+            try {
+                const polling = pollNow();
+                await until(() => server.commands.slice(commandsBefore).includes('QUIT'));
+                const started = Date.now();
+                await new Promise(r => tosser.shutdown(r));
+                await polling;
+                assert.ok(Date.now() - started < 1000, `${Date.now() - started} ms`);
+            } finally {
+                server.hooks.delete('QUIT');
+                delete hub().ftp.timeoutSeconds;
+                await new Promise((resolve, reject) =>
+                    tosser.startup(err => (err ? reject(err) : resolve()))
+                );
+            }
         });
 
         it('refuses to poll when tls is set but is not true or false', async () => {
