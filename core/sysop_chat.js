@@ -543,9 +543,22 @@ exports.getModule = class SysopChatModule extends MenuModule {
 
         //  Display columns of s up to rawIndex, as the live preview draws it
         //  (|## codes take none).
+        //
+        //  A cut inside a code that is complete in s must not measure the part
+        //  before it ('|0' of an '|07') as literal text: the code is drawn as
+        //  its colour and takes no columns. The cut moves to the end of that
+        //  code, as EditTextView._bufferToDisplayCol() walks past it.
+        const pastCode = (s, rawIndex) => {
+            for (let start = rawIndex - 2; start < rawIndex; ++start) {
+                if (start >= 0 && PipeCodes.colorCodeAt(s, start) >= 0) {
+                    return start + 3;
+                }
+            }
+            return rawIndex;
+        };
         const visLen = (s, rawIndex) =>
             PipeCodes.width(
-                rawIndex === undefined ? s : s.slice(0, rawIndex),
+                rawIndex === undefined ? s : s.slice(0, pastCode(s, rawIndex)),
                 EDITOR_TEXT
             );
 
