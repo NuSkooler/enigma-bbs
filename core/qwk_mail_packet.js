@@ -983,6 +983,15 @@ class QWKPacketReader extends EventEmitter {
                                         //  possibly override message ID kludge
                                         qwkKludge['@MSGID'] =
                                             ext['Message-ID'] || qwkKludge['@MSGID'];
+                                        if (!qwkKludge['@MSGID']) {
+                                            delete qwkKludge['@MSGID'];
+                                        }
+
+                                        //  what it answers, likewise (Synchronet writes
+                                        //  In-Reply-To here rather than @REPLY)
+                                        if (ext['In-Reply-To'] && !qwkKludge['@REPLY']) {
+                                            qwkKludge['@REPLY'] = ext['In-Reply-To'];
+                                        }
 
                                         //  WhenWritten contains a ISO-8601-ish timestamp and a Synchronet/SMB style TZ offset:
                                         //  20180101174837-0600  4168
@@ -1174,8 +1183,9 @@ class QWKPacketWriter extends EventEmitter {
             enableHeadersExtension,
             enableAtKludges,
             systemDomain,
-            bbsID,
-            systemID,
+            //  QWK-IDs are upper case, in the file names and in the packet
+            bbsID: QWKPacketWriter.normalizeQWKId(bbsID),
+            systemID: QWKPacketWriter.normalizeQWKId(systemID),
             user,
             archiveFormat,
             forceEncoding: forceEncoding ? forceEncoding.toLowerCase() : null,
@@ -1186,6 +1196,10 @@ class QWKPacketWriter extends EventEmitter {
         this.temptmp = temptmp.createTrackedSession(`qwkpacketwriter_${randomUUID()}`);
 
         this.areaTagConfMap = {};
+    }
+
+    static normalizeQWKId(id) {
+        return 'string' === typeof id ? id.trim().toUpperCase() : id;
     }
 
     static get DefaultOptions() {

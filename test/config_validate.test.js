@@ -378,6 +378,38 @@ describe('config validation: values', () => {
         assert.deepEqual(validateConfig({}, { count: 3 }, schema), []);
     });
 
+    it('enforces a pattern meta declares, saying the form in words', () => {
+        const schema = buildSchema(
+            { id: 'A1' },
+            { id: { pattern: '^[A-Z][0-9]$', patternHint: 'a letter, then a digit' } }
+        );
+        const [issue] = validateConfig({}, { id: 'A12' }, schema);
+        assert.equal(issue.code, IssueCodes.InvalidFormat);
+        assert.equal(issue.severity, Severity.Error);
+        assert.equal(
+            describeIssue(issue).message,
+            '"A12" is not valid here: a letter, then a digit'
+        );
+        assert.deepEqual(validateConfig({}, { id: 'B7' }, schema), []);
+    });
+
+    it('checks the QWK-ID (#1357): 1-8 letters and digits, starting with a letter', () => {
+        const qwk = bbsID => ({ messageNetworks: { qwk: { bbsID } } });
+        ['SEALINK', 'vert', 'A', 'BBS12345'].forEach(id =>
+            assert.deepEqual(validate(qwk(id)), [], id)
+        );
+        ['TOOLONGID', 'MY BBS', 'MY.BBS', '1BBS', '', 'SEA_LINK'].forEach(id => {
+            const issues = validate(qwk(id));
+            assert.deepEqual(codes(issues), [IssueCodes.InvalidFormat], id);
+            assert.equal(issues[0].path, 'messageNetworks.qwk.bbsID');
+        });
+    });
+
+    it('leaves an @ spec alone rather than checking its form', () => {
+        const qwk = { messageNetworks: { qwk: { bbsID: '@environment:QWK_ID' } } };
+        assert.deepEqual(validate(qwk), []);
+    });
+
     it('says nothing about a node whose default carried no type', () => {
         const schema = buildSchema({ blob: {} }, {});
         assert.deepEqual(validateConfig({}, { blob: 'anything at all' }, schema), []);

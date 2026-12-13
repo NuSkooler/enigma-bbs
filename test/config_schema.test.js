@@ -111,6 +111,29 @@ describe('config schema meta overlay', () => {
         assert.equal(resolvePath(s, 'confs').openMap, true);
         assert.equal(resolvePath(s, 'confs.anything.areas').openMap, true);
     });
+
+    //
+    //  The validator compiles |pattern| on every check, and the loader's guard
+    //  turns a throw there into no issues at all for that load: a pattern that
+    //  does not compile has to fail here instead.
+    //
+    it('has only patterns that compile, each with a hint', () => {
+        const found = [];
+        const walk = (node, where) => {
+            if (!_.isPlainObject(node)) {
+                return;
+            }
+            if (undefined !== node.pattern) {
+                found.push(where);
+                assert.equal(typeof node.pattern, 'string', where);
+                assert.doesNotThrow(() => new RegExp(node.pattern), where);
+                assert.equal(typeof node.patternHint, 'string', where);
+            }
+            _.forEach(node, (child, key) => walk(child, `${where}.${key}`));
+        };
+        _.forEach(Meta, (node, path) => walk(node, path));
+        assert.ok(found.length > 0, 'no pattern in meta: the walk found nothing');
+    });
 });
 
 // ─── Open maps ───────────────────────────────────────────────────────────────
@@ -454,6 +477,10 @@ describe('config schema against config_default.js', () => {
             'scannerTossers.ftn_bso.tic.holdMaxAgeMs',
             'scannerTossers.ftn_bso.tic.secureInOnly',
             'scannerTossers.ftn_bso.tic.uploadBy',
+            'scannerTossers.qwk_net.hubs',
+            'scannerTossers.qwk_net.schedule.export',
+            'scannerTossers.qwk_net.schedule.import',
+            'scannerTossers.qwk_net.schedule.poll',
             'statLog.systemEvents.loginHistoryMax',
             'sysopChat.pageAlert',
             'sysopChat.pageAlertCommand',
