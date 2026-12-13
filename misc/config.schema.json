@@ -2334,8 +2334,9 @@
                                 "type": "object",
                                 "properties": {
                                     "qwkId": {
-                                        "description": "This board's QWK-ID on the hub (loop check, ExportedFrom).",
-                                        "type": "string"
+                                        "description": "This board's QWK-ID on the hub (loop check, ExportedFrom, the FTP user name by default). 1-8 letters and digits, starting with a letter.",
+                                        "type": "string",
+                                        "pattern": "^[A-Za-z][A-Za-z0-9]{0,7}$"
                                     },
                                     "domain": {
                                         "description": "Domain for the Message-IDs of exported messages; default the QWK-ID.",

@@ -584,10 +584,10 @@ module.exports = {
             type: 'object',
             closedKeys: true,
             children: {
-                qwkId: {
-                    type: 'string',
-                    description: "This board's QWK-ID on the hub (loop check, ExportedFrom).",
-                },
+                qwkId: Object.assign({}, QWK_ID, {
+                    description:
+                        "This board's QWK-ID on the hub (loop check, ExportedFrom, the FTP user name by default). 1-8 letters and digits, starting with a letter.",
+                }),
                 domain: {
                     type: 'string',
                     description: 'Domain for the Message-IDs of exported messages; default the QWK-ID.',

@@ -20,10 +20,11 @@ exports.otpFromType = otpFromType;
 exports.loginFactor2_OTP = loginFactor2_OTP;
 exports.verifyFactor2_OTP = verifyFactor2_OTP;
 exports.totpTimeStepOf = totpTimeStepOf;
+exports.hotpCounterOf = hotpCounterOf;
 
 const OTPTypes = (exports.OTPTypes = {
-    RFC6238_TOTP: 'rfc6238_TOTP', //  Time-Based, SHA-512
-    RFC4266_HOTP: 'rfc4266_HOTP', //  HMAC-Based, SHA-512
+    RFC6238_TOTP: 'rfc6238_TOTP', //  Time-Based, SHA-256
+    RFC4266_HOTP: 'rfc4266_HOTP', //  HMAC-Based (counter), SHA-256
     GoogleAuthenticator: 'googleAuth', //  Google Authenticator is basically TOTP + quirks
 });
 
@@ -136,6 +137,32 @@ function totpTimeStepOf(otp, token, secret) {
         return null;
     }
     return Math.floor(nowSeconds / otp.optionsAll.step) + delta;
+}
+
+//
+//  How many counters past the next one expected a counter-based (HOTP) code
+//  may be for. The authenticator moves its counter on every press, used or
+//  not, so it runs ahead of the server; a code within this many is taken,
+//  and the server catches up to it (RFC 4226 section 7.4). A code further
+//  ahead is refused: resynchronize with a backup code and a new secret.
+//
+const HotpLookAhead = (exports.HotpLookAhead = 10);
+
+//
+//  The counter a counter-based (HOTP) code was made for, looking from
+//  |next|, the next counter expected, through HotpLookAhead more; null if
+//  it is not one of those. null as well for a time-based code.
+//
+function hotpCounterOf(otp, token, secret, next) {
+    if ('function' === typeof otp.checkDelta) {
+        return null;
+    }
+    for (let counter = next; counter <= next + HotpLookAhead; ++counter) {
+        if (otp.check(token, secret, counter)) {
+            return counter;
+        }
+    }
+    return null;
 }
 
 //
@@ -326,9 +353,41 @@ function verifyFactor2_OTP(user, token, log, cb) {
             return countWrongCode(usedErr);
         }
 
-        //  counter-based (HOTP): no time step to remember
-        if ('function' !== typeof otp.checkDelta && otp.verify({ token, secret })) {
-            return cb(null);
+        //
+        //  A counter-based (HOTP) code is good once too, and moves the
+        //  counter on to the one after it: an earlier code, used or skipped,
+        //  is refused from then on (RFC 4226 section 7.2). Claimed in one
+        //  statement, as a time step is.
+        //
+        if ('function' !== typeof otp.checkDelta) {
+            let counter;
+            let claimed = false;
+            try {
+                counter = hotpCounterOf(
+                    otp,
+                    token,
+                    secret,
+                    User.loadHotpCounter(user.userId)
+                );
+                claimed =
+                    null !== counter && User.claimHotpCounter(user.userId, counter + 1);
+            } catch (e) {
+                return cb(e);
+            }
+            if (claimed) {
+                user.properties[UserProps.AuthFactor2OTPCounter] = String(counter + 1);
+                return cb(null);
+            }
+            if (null !== counter) {
+                //  another login took this code, or a later one, meanwhile
+                log.info({ username: user.username }, 'OTP code refused: already used');
+                const usedErr = Errors.BadLogin(
+                    'OTP code already used',
+                    ErrorReasons.Invalid2FA
+                );
+                usedErr.otpCodeAlreadyUsed = true;
+                return countWrongCode(usedErr);
+            }
         }
     }
 

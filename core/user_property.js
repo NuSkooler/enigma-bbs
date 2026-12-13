@@ -107,6 +107,7 @@ module.exports = {
     AuthFactor2OTPSecret: 'auth_factor2_otp_secret', //  Secret used in conjunction with OTP 2FA
     AuthFactor2OTPBackupCodes: 'auth_factor2_otp_backup', //  JSON array of backup codes
     AuthFactor2OTPLastStep: 'auth_factor2_otp_last_step', //  last TOTP time step accepted (RFC 6238 5.2)
+    AuthFactor2OTPCounter: 'auth_factor2_otp_counter', //  next HOTP counter expected (RFC 4226 7.2)
 
     PublicActivityPubSigningKey: 'public_key_activitypub_sign_rsa_pem', // RSA public key for ActivityPub signing
     PrivateActivityPubSigningKey: 'private_key_activitypub_sign_rsa_pem', // RSA private key (corresponding to PublicActivityPubSigningKey)
