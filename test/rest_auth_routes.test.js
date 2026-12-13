@@ -1149,24 +1149,32 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
         });
 
         it('refuses a login whose stored OTP type is not a known one', async () => {
-            userDb
+            const setType = userDb.prepare(
+                "UPDATE user_property SET prop_value = ? WHERE user_id = ? AND prop_name = 'auth_factor2_otp'"
+            );
+            const { prop_value: storedType } = userDb
                 .prepare(
-                    "UPDATE user_property SET prop_value = 'constructor' WHERE user_id = ? AND prop_name = 'auth_factor2_otp'"
+                    "SELECT prop_value FROM user_property WHERE user_id = ? AND prop_name = 'auth_factor2_otp'"
                 )
-                .run(otpUserId);
-            const ctx = makeRoutes();
-            const step1 = await loginStep1(ctx);
-            if (200 !== step1.status || !json(step1).challenge) {
-                assert.notEqual(step1.status, 200);
-                assert.equal(json(step1).accessToken, undefined);
-                return;
+                .get(otpUserId);
+            setType.run('constructor', otpUserId);
+            try {
+                const ctx = makeRoutes();
+                const step1 = await loginStep1(ctx);
+                if (200 !== step1.status || !json(step1).challenge) {
+                    assert.notEqual(step1.status, 200);
+                    assert.equal(json(step1).accessToken, undefined);
+                    return;
+                }
+                const resp = await ctx.request('login/otp', {
+                    challenge: json(step1).challenge,
+                    otp: otp.generate(secret),
+                });
+                assert.notEqual(resp.status, 200);
+                assert.equal(json(resp).accessToken, undefined);
+            } finally {
+                setType.run(storedType, otpUserId);
             }
-            const resp = await ctx.request('login/otp', {
-                challenge: json(step1).challenge,
-                otp: otp.generate(secret),
-            });
-            assert.notEqual(resp.status, 200);
-            assert.equal(json(resp).accessToken, undefined);
         });
 
         //
