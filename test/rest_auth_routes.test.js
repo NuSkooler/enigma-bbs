@@ -816,6 +816,63 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
                 assert.ok(Number(prop('auth_factor2_otp_last_step')) < ahead);
             });
 
+            it('confirms a counter-based (HOTP) secret, and expects the code after it', async () => {
+                const hotp = require('../core/user_2fa_otp').otpFromType('rfc4266_HOTP');
+                const newSecret = 'counter-based-secret-0123456789ab';
+                userDb
+                    .prepare(
+                        "INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, 'auth_factor2_otp_last_step', '12345')"
+                    )
+                    .run(otpUserId);
+
+                //  the authenticator was pressed once before, to look
+                const reg = await post(
+                    {
+                        otpType: 'rfc4266_HOTP',
+                        otp: hotp.generate(newSecret, 1),
+                        secret: newSecret,
+                    },
+                    'a11ce'
+                );
+                assert.equal(reg.status, 200);
+                assert.equal(prop('auth_factor2_otp'), 'rfc4266_HOTP');
+                assert.equal(prop('auth_factor2_otp_counter'), '2');
+                assert.equal(prop('auth_factor2_otp_last_step'), undefined);
+
+                const ctx = makeRoutes();
+                let { challenge } = json(await loginStep1(ctx));
+                const used = await ctx.request('login/otp', {
+                    challenge,
+                    otp: hotp.generate(newSecret, 1),
+                });
+                assert.equal(used.status, 401);
+                ({ challenge } = json(await loginStep1(ctx)));
+                const ok = await ctx.request('login/otp', {
+                    challenge,
+                    otp: hotp.generate(newSecret, 2),
+                });
+                assert.equal(ok.status, 200);
+            });
+
+            it('drops a counter kept for an old secret when a time-based one is confirmed', async () => {
+                userDb
+                    .prepare(
+                        "INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, 'auth_factor2_otp_counter', '9')"
+                    )
+                    .run(otpUserId);
+                const newSecret = otp.generateSecret();
+                const reg = await post(
+                    {
+                        otpType: 'googleAuth',
+                        otp: otp.generate(newSecret),
+                        secret: newSecret,
+                    },
+                    'b0b'
+                );
+                assert.equal(reg.status, 200);
+                assert.equal(prop('auth_factor2_otp_counter'), undefined);
+            });
+
             it('refuses a wrong confirming code and stores nothing', async () => {
                 const newSecret = otp.generateSecret();
                 const reg = await post(
@@ -825,6 +882,140 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
                 assert.notEqual(reg.status, 200);
                 assert.equal(prop('auth_factor2_otp_secret'), secret);
                 assert.equal(prop('auth_factor2_otp_last_step'), undefined);
+            });
+        });
+
+        //
+        //  Counter-based (HOTP) codes (#1356): each press of the authenticator
+        //  makes the code for the next counter, so the server keeps the next
+        //  counter it expects and looks a few ahead of it.
+        //
+        describe('counter-based (HOTP) codes', () => {
+            let hotp;
+            let hotpSecret;
+            const { HotpLookAhead } = require('../core/user_2fa_otp');
+
+            beforeEach(() => {
+                hotp = require('../core/user_2fa_otp').otpFromType('rfc4266_HOTP');
+                hotpSecret = require('crypto')
+                    .randomBytes(64)
+                    .toString('base64')
+                    .substr(0, 32);
+                userDb
+                    .prepare(
+                        "UPDATE user_property SET prop_value = ? WHERE user_id = ? AND prop_name = 'auth_factor2_otp'"
+                    )
+                    .run('rfc4266_HOTP', otpUserId);
+                userDb
+                    .prepare(
+                        "UPDATE user_property SET prop_value = ? WHERE user_id = ? AND prop_name = 'auth_factor2_otp_secret'"
+                    )
+                    .run(hotpSecret, otpUserId);
+            });
+
+            const loginWith = async code => {
+                const ctx = makeRoutes();
+                const { challenge } = json(await loginStep1(ctx));
+                return ctx.request('login/otp', { challenge, otp: code });
+            };
+
+            it('logs in with the first code, and expects the next one after it', async () => {
+                const resp = await loginWith(hotp.generate(hotpSecret, 0));
+                assert.equal(resp.status, 200);
+                assert.ok(json(resp).accessToken);
+                assert.equal(prop('auth_factor2_otp_counter'), '1');
+
+                const next = await loginWith(hotp.generate(hotpSecret, 1));
+                assert.equal(next.status, 200);
+                assert.equal(prop('auth_factor2_otp_counter'), '2');
+            });
+
+            it('takes a code made a few presses ahead, and none before it from then on', async () => {
+                const ahead = await loginWith(hotp.generate(hotpSecret, 3));
+                assert.equal(ahead.status, 200);
+                assert.equal(prop('auth_factor2_otp_counter'), '4');
+
+                for (const skipped of [0, 2, 3]) {
+                    const resp = await loginWith(hotp.generate(hotpSecret, skipped));
+                    assert.equal(resp.status, 401, `counter ${skipped}`);
+                    assert.equal(json(resp).accessToken, undefined);
+                }
+                assert.equal(prop('auth_factor2_otp_counter'), '4');
+            });
+
+            it('takes a code once: the same code again is refused and counted', async () => {
+                const code = hotp.generate(hotpSecret, 0);
+                assert.equal((await loginWith(code)).status, 200);
+
+                const replay = await loginWith(code);
+                assert.equal(replay.status, 401);
+                assert.equal(
+                    json(replay).otpRequired,
+                    true,
+                    'a wrong code, with tries left'
+                );
+                assert.equal(json(replay).accessToken, undefined);
+                assert.equal(prop('failed_login_attempts'), '1');
+            });
+
+            it(`looks ${HotpLookAhead} counters ahead, and no further`, async () => {
+                const tooFar = await loginWith(
+                    hotp.generate(hotpSecret, HotpLookAhead + 1)
+                );
+                assert.equal(tooFar.status, 401);
+                assert.equal(prop('auth_factor2_otp_counter'), undefined);
+
+                const edge = await loginWith(hotp.generate(hotpSecret, HotpLookAhead));
+                assert.equal(edge.status, 200);
+                assert.equal(prop('auth_factor2_otp_counter'), String(HotpLookAhead + 1));
+            });
+
+            it('starts from the counter stored, and is not fooled by one that is not a number', async () => {
+                userDb
+                    .prepare(
+                        "INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, 'auth_factor2_otp_counter', ?)"
+                    )
+                    .run(otpUserId, '40');
+                assert.equal(
+                    (await loginWith(hotp.generate(hotpSecret, 39))).status,
+                    401
+                );
+                assert.equal(
+                    (await loginWith(hotp.generate(hotpSecret, 41))).status,
+                    200
+                );
+                assert.equal(prop('auth_factor2_otp_counter'), '42');
+
+                userDb
+                    .prepare(
+                        "UPDATE user_property SET prop_value = 'junk' WHERE user_id = ? AND prop_name = 'auth_factor2_otp_counter'"
+                    )
+                    .run(otpUserId);
+                assert.equal(User.loadHotpCounter(otpUserId), 0);
+                assert.equal((await loginWith(hotp.generate(hotpSecret, 0))).status, 200);
+                assert.equal(prop('auth_factor2_otp_counter'), '1');
+            });
+
+            it('User.claimHotpCounter(): only a counter past the one stored is taken', () => {
+                assert.equal(User.loadHotpCounter(otpUserId), 0);
+                assert.equal(User.claimHotpCounter(otpUserId, 5), true);
+                assert.equal(User.claimHotpCounter(otpUserId, 5), false);
+                assert.equal(User.claimHotpCounter(otpUserId, 3), false);
+                assert.equal(User.claimHotpCounter(otpUserId, 6), true);
+                //  compared as numbers
+                assert.equal(User.claimHotpCounter(otpUserId, 10), true);
+                assert.equal(User.claimHotpCounter(otpUserId, 9), false);
+                assert.equal(User.loadHotpCounter(otpUserId), 10);
+            });
+
+            it('leaves the time step alone, and a time-based login the counter', async () => {
+                userDb
+                    .prepare(
+                        "INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, 'auth_factor2_otp_last_step', '7')"
+                    )
+                    .run(otpUserId);
+                assert.equal((await loginWith(hotp.generate(hotpSecret, 0))).status, 200);
+                assert.equal(prop('auth_factor2_otp_last_step'), '7');
             });
         });
 
