@@ -397,6 +397,7 @@ function verifyFactor2_OTP(user, token, log, cb) {
                     ErrorReasons.Invalid2FA
                 );
                 usedErr.otpCodeAlreadyUsed = true;
+                usedErr.otpCounterBased = true; //  no "next code" to wait for
                 return countWrongCode(usedErr);
             }
         }

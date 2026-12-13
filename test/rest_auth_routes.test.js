@@ -1045,6 +1045,32 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
                 assert.equal(prop('auth_factor2_otp_counter'), '1');
             });
 
+            it('answers a code another login took first as used, counted, and leaves the counter', async () => {
+                //  the counter is read as 0, then another login claims 5 before this one claims 1
+                const realLoad = User.loadHotpCounter;
+                User.loadHotpCounter = userId => {
+                    const seen = realLoad.call(User, userId);
+                    User.claimHotpCounter(userId, 5);
+                    return seen;
+                };
+                let resp;
+                try {
+                    resp = await loginWith(hotp.generate(hotpSecret, 0));
+                } finally {
+                    User.loadHotpCounter = realLoad;
+                }
+                assert.equal(resp.status, 401);
+                assert.equal(json(resp).otpRequired, true, 'a wrong code, with tries left');
+                //  a counter-based code has no next time step to wait for
+                assert.equal(
+                    json(resp).detail,
+                    'That code was already used; use the next one from your authenticator'
+                );
+                assert.equal(json(resp).accessToken, undefined);
+                assert.equal(prop('failed_login_attempts'), '1');
+                assert.equal(prop('auth_factor2_otp_counter'), '5');
+            });
+
             it('User.claimHotpCounter(): only a counter past the one stored is taken', () => {
                 assert.equal(User.loadHotpCounter(otpUserId), 0);
                 assert.equal(User.claimHotpCounter(otpUserId, 5), true);
