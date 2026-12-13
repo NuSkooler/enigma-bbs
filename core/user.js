@@ -1346,6 +1346,44 @@ module.exports = class User {
     //  does.
     //
     static claimTotpTimeStep(userId, step) {
+        return User._raiseIntegerProperty(userId, UserProps.AuthFactor2OTPLastStep, step);
+    }
+
+    //
+    //  cb-less: the counter-based (HOTP) counterpart of claimTotpTimeStep().
+    //  Records |next|, the counter after the one a code was accepted for, as
+    //  the next counter expected for |userId| if it is past the one stored.
+    //  true if it was, false if a code for that counter (or a later one) was
+    //  accepted already, by another login at the same moment, say. Throws if
+    //  the database does.
+    //
+    static claimHotpCounter(userId, next) {
+        return User._raiseIntegerProperty(userId, UserProps.AuthFactor2OTPCounter, next);
+    }
+
+    //
+    //  cb-less: the next HOTP counter expected for |userId| as stored now: 0
+    //  (a new secret) if there is none, or it is not a number. Throws if the
+    //  database does.
+    //
+    static loadHotpCounter(userId) {
+        const row = userDb
+            .prepare(
+                `SELECT prop_value FROM user_property
+                WHERE user_id = ? AND prop_name = ?;`
+            )
+            .get(userId, UserProps.AuthFactor2OTPCounter);
+        const counter = row ? parseInt(row.prop_value, 10) : NaN;
+        return Number.isInteger(counter) && counter >= 0 ? counter : 0;
+    }
+
+    //
+    //  Sets |propName| to the whole number |value| only if that is more than
+    //  what is stored, in one statement: two callers racing for the same
+    //  value cannot both have it. Compared as numbers; nothing stored, or
+    //  something that is not a number, counts as -1. true if it was set.
+    //
+    static _raiseIntegerProperty(userId, propName, value) {
         const info = userDb
             .prepare(
                 `INSERT INTO user_property (user_id, prop_name, prop_value)
@@ -1353,7 +1391,7 @@ module.exports = class User {
                 ON CONFLICT(user_id, prop_name) DO UPDATE SET prop_value = excluded.prop_value
                 WHERE COALESCE(CAST(user_property.prop_value AS INTEGER), -1) < CAST(excluded.prop_value AS INTEGER);`
             )
-            .run(userId, UserProps.AuthFactor2OTPLastStep, String(step));
+            .run(userId, propName, String(value));
         return 1 === info.changes;
     }
 
