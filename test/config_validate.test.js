@@ -405,6 +405,18 @@ describe('config validation: values', () => {
         });
     });
 
+    it("checks a QWK network hub's qwkId the same way", () => {
+        const hub = qwkId => ({
+            scannerTossers: { qwk_net: { hubs: { VERT: { qwkId } } } },
+        });
+        ['SEALINK', 'mybbs'].forEach(id => assert.deepEqual(validate(hub(id)), [], id));
+        ['TOOLONGID', 'MY BBS', '1BBS', ''].forEach(id => {
+            const issues = validate(hub(id));
+            assert.deepEqual(codes(issues), [IssueCodes.InvalidFormat], id);
+            assert.equal(issues[0].path, 'scannerTossers.qwk_net.hubs.VERT.qwkId');
+        });
+    });
+
     it('leaves an @ spec alone rather than checking its form', () => {
         const qwk = { messageNetworks: { qwk: { bbsID: '@environment:QWK_ID' } } };
         assert.deepEqual(validate(qwk), []);
