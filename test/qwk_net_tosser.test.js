@@ -775,6 +775,46 @@ describe('QWK network node tosser (qwk_net)', () => {
             assert.deepEqual(await exported(), ['Retried']);
         });
 
+        it('never renames over a VERT.REP that appeared during the export', async () => {
+            await persist({ areaTag: 'dove_gen', subject: 'Later', message: 'x' });
+            const real = tosser._appendForExport;
+            tosser._appendForExport = (writer, messageId, cb) => {
+                //  another writer, while this export runs
+                fs.writeFileSync(rep(), 'theirs');
+                return real.call(tosser, writer, messageId, cb);
+            };
+            let first;
+            try {
+                first = await exportNow();
+            } finally {
+                tosser._appendForExport = real;
+            }
+            assert.match(first.results[0].error, /appeared during the export/);
+            assert.equal(fs.readFileSync(rep(), 'utf8'), 'theirs');
+            assert.deepEqual(fs.readdirSync(outbound()), ['VERT.REP']);
+            fs.unlinkSync(rep());
+            //  the watermark stayed: the message goes in the next one
+            assert.deepEqual(await exported(), ['Later']);
+        });
+
+        it('removes copies an unfinished export left, but not one still being made', async () => {
+            fs.mkdirSync(outbound(), { recursive: true });
+            const stale = paths.join(outbound(), '.VERT.REP.0000-stale.part');
+            const fresh = paths.join(outbound(), '.VERT.REP.0000-fresh.part');
+            fs.writeFileSync(stale, 'x');
+            fs.writeFileSync(fresh, 'x');
+            const old = (Date.now() - tosser.exportTimeoutMs - 60000) / 1000;
+            fs.utimesSync(stale, old, old);
+            try {
+                await persist({ areaTag: 'dove_gen', subject: 'Swept', message: 'x' });
+                assert.deepEqual(await exported(), ['Swept']);
+                assert.equal(fs.existsSync(stale), false);
+                assert.equal(fs.existsSync(fresh), true);
+            } finally {
+                fs.rmSync(fresh, { force: true });
+            }
+        });
+
         it('runs one export at a time, whoever asks', async () => {
             await persist({ areaTag: 'dove_gen', subject: 'G', message: 'x' });
             const real = tosser._exportHub;

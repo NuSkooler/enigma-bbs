@@ -866,8 +866,11 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
         } finally {
             clearTimeout(deadline);
             //  still abortable: a shutdown ends a QUIT the hub never answers
-            await client.quit();
-            this.activeClients.delete(client);
+            try {
+                await client.quit();
+            } finally {
+                this.activeClients.delete(client);
+            }
         }
     }
 
@@ -1054,6 +1057,10 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
             );
             return cb(null, { exported: 0, waiting: true });
         }
+
+        //  copies left by a run that never finished (the board was killed
+        //  between the copy and the rename): older than any run still going
+        this._removeStaleParts(outbound, repName);
 
         const conferences = this.areaConferences(hubId);
         const pending = []; //  [ { areaTag, ids } ]
@@ -1244,11 +1251,24 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                                 this.setLastScanId(hubId, areaTag, lastId)
                             );
                         if (partPath) {
+                            //  never over one something else put there meanwhile
+                            if (fs.existsSync(repPath)) {
+                                throw new Error(
+                                    `${repName} appeared during the export; it is left as it is, and these messages go in the next one`
+                                );
+                            }
                             fs.renameSync(partPath, repPath);
                             partPath = null;
                         }
                     })();
                 } catch (e) {
+                    if (packetPath && !partPath) {
+                        //  renamed, but the watermarks could not be stored
+                        this.log.warn(
+                            { hubId, packet: repPath, error: e.message },
+                            'QWK reply packet written, but its watermarks were not stored: its messages will be sent again in the next one'
+                        );
+                    }
                     return done(e);
                 }
                 if (written > 0) {
@@ -1263,6 +1283,34 @@ exports.getModule = class QWKNetScannerTosser extends MessageScanTossModule {
                 });
             }
         );
+    }
+
+    //  removes |outbound|'s .VERT.REP.*.part copies older than an export may run
+    _removeStaleParts(outbound, repName) {
+        const prefix = `.${repName}.`;
+        let names;
+        try {
+            names = fs.readdirSync(outbound);
+        } catch (e) {
+            return; //  no outbound yet: the export makes it
+        }
+        const before = Date.now() - this.exportTimeoutMs;
+        names
+            .filter(name => name.startsWith(prefix) && name.endsWith('.part'))
+            .forEach(name => {
+                const path = paths.join(outbound, name);
+                try {
+                    if (fs.statSync(path).mtimeMs < before) {
+                        fse.removeSync(path);
+                        this.log.info(
+                            { path },
+                            'Removed a QWK reply packet copy left by an unfinished export'
+                        );
+                    }
+                } catch (e) {
+                    //  gone meanwhile
+                }
+            });
     }
 
     //
