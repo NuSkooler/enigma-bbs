@@ -879,6 +879,36 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
                 assert.equal(ok.status, 200);
             });
 
+            it('confirms a counter-based (HOTP) secret on the code for counter 0, and expects 1', async () => {
+                const hotp = require('../core/user_2fa_otp').otpFromType('rfc4266_HOTP');
+                const newSecret = 'counter-based-secret-0123456789ab';
+                const reg = await post(
+                    {
+                        otpType: 'rfc4266_HOTP',
+                        otp: hotp.generate(newSecret, 0),
+                        secret: newSecret,
+                    },
+                    'a11c0'
+                );
+                assert.equal(reg.status, 200);
+                assert.equal(prop('auth_factor2_otp_counter'), '1');
+
+                //  the code just confirmed is used, the next one is not
+                const ctx = makeRoutes();
+                let { challenge } = json(await loginStep1(ctx));
+                const used = await ctx.request('login/otp', {
+                    challenge,
+                    otp: hotp.generate(newSecret, 0),
+                });
+                assert.equal(used.status, 401);
+                ({ challenge } = json(await loginStep1(ctx)));
+                const ok = await ctx.request('login/otp', {
+                    challenge,
+                    otp: hotp.generate(newSecret, 1),
+                });
+                assert.equal(ok.status, 200);
+            });
+
             it('drops a counter kept for an old secret when a time-based one is confirmed', async () => {
                 userDb
                     .prepare(
@@ -1060,7 +1090,11 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
                     User.loadHotpCounter = realLoad;
                 }
                 assert.equal(resp.status, 401);
-                assert.equal(json(resp).otpRequired, true, 'a wrong code, with tries left');
+                assert.equal(
+                    json(resp).otpRequired,
+                    true,
+                    'a wrong code, with tries left'
+                );
                 //  a counter-based code has no next time step to wait for
                 assert.equal(
                     json(resp).detail,
@@ -1091,6 +1125,26 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
                     .run(otpUserId);
                 assert.equal((await loginWith(hotp.generate(hotpSecret, 0))).status, 200);
                 assert.equal(prop('auth_factor2_otp_last_step'), '7');
+                assert.equal(prop('auth_factor2_otp_counter'), '1');
+
+                //  and the other way: a time-based login leaves a counter alone
+                const setProp = (name, value) =>
+                    userDb
+                        .prepare(
+                            'UPDATE user_property SET prop_value = ? WHERE user_id = ? AND prop_name = ?'
+                        )
+                        .run(value, otpUserId, name);
+                setProp('auth_factor2_otp', 'googleAuth');
+                setProp('auth_factor2_otp_secret', secret);
+                setProp('auth_factor2_otp_counter', '7');
+                userDb
+                    .prepare(
+                        "DELETE FROM user_property WHERE user_id = ? AND prop_name = 'auth_factor2_otp_last_step'"
+                    )
+                    .run(otpUserId);
+                assert.equal((await loginWith(otp.generate(secret))).status, 200);
+                assert.equal(prop('auth_factor2_otp_counter'), '7');
+                assert.ok(Number(prop('auth_factor2_otp_last_step')) > 0);
             });
         });
 
@@ -1113,6 +1167,93 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
             });
             assert.notEqual(resp.status, 200);
             assert.equal(json(resp).accessToken, undefined);
+        });
+
+        //
+        //  Turning 2FA off, or enrolling again, drops what was kept for the
+        //  old secret: the time step and the counter
+        //
+        describe('removing what is kept for a secret', () => {
+            const keepSteps = () => {
+                const stmt = userDb.prepare(
+                    'INSERT INTO user_property (user_id, prop_name, prop_value) VALUES (?, ?, ?)'
+                );
+                stmt.run(otpUserId, 'auth_factor2_otp_last_step', '5');
+                stmt.run(otpUserId, 'auth_factor2_otp_counter', '9');
+            };
+
+            const loadUser = () =>
+                new Promise((resolve, reject) =>
+                    User.getUser(otpUserId, (err, u) => (err ? reject(err) : resolve(u)))
+                );
+
+            //  runs oputil's "user ..." command with oputil's own startup stubbed out
+            const runOputil = args =>
+                new Promise(resolve => {
+                    const common = require('../core/oputil/oputil_common.js');
+                    const userPath = require.resolve('../core/oputil/oputil_user.js');
+                    const realInit = common.initConfigAndDatabases;
+                    const cached = require.cache[userPath];
+                    common.initConfigAndDatabases = cb => cb(null);
+                    delete require.cache[userPath];
+                    const oputilUser = require(userPath);
+                    common.initConfigAndDatabases = realInit;
+                    require.cache[userPath] = cached;
+                    if (!cached) {
+                        delete require.cache[userPath];
+                    }
+
+                    const realInfo = console.info;
+                    const realError = console.error;
+                    const savedArgs = common.argv._;
+                    const done = () => {
+                        console.info = realInfo;
+                        console.error = realError;
+                        common.argv._ = savedArgs;
+                        resolve();
+                    };
+                    console.info = line => {
+                        if (/disabled for|Backup codes/.test(String(line))) {
+                            done();
+                        }
+                    };
+                    console.error = done;
+                    common.argv._ = ['user', '2fa-otp', 'otpuser', ...args];
+                    oputilUser.handleUserCommand();
+                });
+
+            it('is done by oputil user 2fa-otp ... disable', async () => {
+                keepSteps();
+                await runOputil(['disable']);
+                assert.equal(prop('auth_factor2_otp'), undefined);
+                assert.equal(prop('auth_factor2_otp_last_step'), undefined);
+                assert.equal(prop('auth_factor2_otp_counter'), undefined);
+            });
+
+            it('is done by oputil user 2fa-otp ... for a new secret', async () => {
+                keepSteps();
+                await runOputil(['hotp']);
+                assert.equal(prop('auth_factor2_otp'), 'rfc4266_HOTP');
+                assert.notEqual(prop('auth_factor2_otp_secret'), secret);
+                assert.equal(prop('auth_factor2_otp_last_step'), undefined);
+                assert.equal(prop('auth_factor2_otp_counter'), undefined);
+            });
+
+            it('is done by the 2FA configuration module turning it off', async () => {
+                keepSteps();
+                const { getModule } = require('../core/user_2fa_otp_config.js');
+                const user = await loadUser();
+                const fake = Object.create(getModule.prototype);
+                fake.client = { user };
+                fake.getStatusText = () => 'disabled';
+                fake.displayDetails = (info, cb) => cb(null);
+                await new Promise((resolve, reject) =>
+                    fake.saveChangesDisable(err => (err ? reject(err) : resolve()))
+                );
+                assert.equal(prop('auth_factor2_otp'), undefined);
+                assert.equal(prop('auth_factor2_otp_last_step'), undefined);
+                assert.equal(prop('auth_factor2_otp_counter'), undefined);
+            });
         });
 
         it('takes a backup code once, and uses it up', async () => {
