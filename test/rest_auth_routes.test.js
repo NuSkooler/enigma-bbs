@@ -774,6 +774,31 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
                     registerModule.routeRegisterPost(req, resp);
                 });
 
+            const get = (otpType, token) =>
+                new Promise(resolve => {
+                    userDb
+                        .prepare(
+                            "INSERT OR REPLACE INTO user_temporary_token (user_id, token, token_type, timestamp) VALUES (?, ?, 'auth_factor2_otp_register', datetime('now'))"
+                        )
+                        .run(otpUserId, token);
+                    const req = {
+                        url: `/_enig/2fa/enable_2fa_otp?token=${token}&otpType=${otpType}`,
+                        headers: {},
+                        socket: { remoteAddress: '127.0.0.1' },
+                    };
+                    const resp = {
+                        statusCode: 200,
+                        setHeader() {},
+                        end(body) {
+                            resolve({
+                                status: this.statusCode,
+                                body: String(body || ''),
+                            });
+                        },
+                    };
+                    registerModule.routeRegisterGet(req, resp);
+                });
+
             it("stores the confirming code's step: it cannot also log in", async () => {
                 const newSecret = otp.generateSecret();
                 const code = otp.generate(newSecret);
@@ -872,6 +897,30 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
                 assert.equal(reg.status, 200);
                 assert.equal(prop('auth_factor2_otp_counter'), undefined);
             });
+
+            //
+            //  A type that is not one of the known ones (a name every object
+            //  has, say) is refused, as a missing one is
+            //
+            for (const bogus of ['constructor', 'toString', 'valueOf', '__proto__']) {
+                it(`refuses the unknown OTP type "${bogus}" on the page and the form`, async () => {
+                    const newSecret = otp.generateSecret();
+                    const reg = await post(
+                        {
+                            otpType: bogus,
+                            otp: otp.generate(newSecret),
+                            secret: newSecret,
+                        },
+                        'bad0'
+                    );
+                    assert.equal(reg.status, 400);
+                    assert.equal(prop('auth_factor2_otp_secret'), secret);
+                    assert.equal(prop('auth_factor2_otp'), 'googleAuth');
+
+                    const page = await get(bogus, 'bad1');
+                    assert.equal(page.status, 401);
+                });
+            }
 
             it('refuses a wrong confirming code and stores nothing', async () => {
                 const newSecret = otp.generateSecret();
@@ -1017,6 +1066,27 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
                 assert.equal((await loginWith(hotp.generate(hotpSecret, 0))).status, 200);
                 assert.equal(prop('auth_factor2_otp_last_step'), '7');
             });
+        });
+
+        it('refuses a login whose stored OTP type is not a known one', async () => {
+            userDb
+                .prepare(
+                    "UPDATE user_property SET prop_value = 'constructor' WHERE user_id = ? AND prop_name = 'auth_factor2_otp'"
+                )
+                .run(otpUserId);
+            const ctx = makeRoutes();
+            const step1 = await loginStep1(ctx);
+            if (200 !== step1.status || !json(step1).challenge) {
+                assert.notEqual(step1.status, 200);
+                assert.equal(json(step1).accessToken, undefined);
+                return;
+            }
+            const resp = await ctx.request('login/otp', {
+                challenge: json(step1).challenge,
+                otp: otp.generate(secret),
+            });
+            assert.notEqual(resp.status, 200);
+            assert.equal(json(resp).accessToken, undefined);
         });
 
         it('takes a backup code once, and uses it up', async () => {
