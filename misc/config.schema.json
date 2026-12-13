@@ -2918,7 +2918,9 @@
                             }
                         },
                         "bbsID": {
-                            "type": "string"
+                            "description": "This board's QWK-ID: names its QWK packets and the messages file in them. 1-8 letters and digits, starting with a letter.",
+                            "type": "string",
+                            "pattern": "^[A-Za-z][A-Za-z0-9]{0,7}$"
                         }
                     },
                     "patternProperties": {

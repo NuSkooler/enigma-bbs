@@ -163,6 +163,9 @@ function scalarSchema(node) {
     if (undefined !== node.max) {
         out.maximum = node.max;
     }
+    if ('string' === typeof node.pattern) {
+        out.pattern = node.pattern;
+    }
     return withDefault(out, node);
 }
 

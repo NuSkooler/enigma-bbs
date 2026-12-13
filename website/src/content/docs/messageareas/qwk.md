@@ -27,6 +27,7 @@ Example:
 {
     messageNetworks: {
         qwk: {
+            bbsID: MYBBS            // this board's QWK-ID; default ENIGMA
             areas: {
                 general: {          // local ENiGMA½ area tag
                     conference: 1   // conference number to map to
@@ -36,6 +37,8 @@ Example:
     }
 }
 ```
+
+`bbsID` is the board's QWK-ID. It names the packets callers download (`MYBBS.QWK`) and the messages file in them, so it has to be one offline readers and hubs accept: 1 to 8 letters and digits, starting with a letter. It is written in upper case whatever case it is given in. A QWK-ID that does not fit is reported when the configuration loads and by `./oputil.js config validate`.
 
 ### QWK Networking (node)
 ENiGMA½ can be a node of a QWK network such as DOVE-Net: it tosses the packets its hub sends (`VERT.QWK`) into local areas, and writes the new local posts of those areas into reply packets (`VERT.REP`) for the hub. This is the `qwk_net` scanner/tosser.
