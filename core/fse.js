@@ -735,7 +735,7 @@ exports.FullScreenEditorModule =
                     //  (#1151)
                     if (!this.hasLeftMenu()) {
                         this._returnFocusFromFind();
-                        //  its row was erased: draw the footer again
+                        //  redraw the restored footer's views
                         const footer = this.viewControllers[this.getFooterName()];
                         if (footer instanceof ViewController) {
                             footer.redrawAll();
@@ -1241,11 +1241,19 @@ exports.FullScreenEditorModule =
                 const covered = this.hasLeftMenu()
                     ? []
                     : this._coverOtherFooters(footerName);
-                this.client.term.rawWrite(ansi.goto(startRow, 1) + ansi.eraseLine(2));
                 this.prepViewControllerWithArt(
                     footerName,
                     formId,
-                    { startRow },
+                    {
+                        startRow,
+                        beforeDisplay: () => {
+                            if (!this.hasLeftMenu()) {
+                                this.client.term.rawWrite(
+                                    ansi.goto(startRow, 1) + ansi.eraseLine(2)
+                                );
+                            }
+                        },
+                    },
                     (err, vc, created) => {
                         try {
                             //  (a left menu's form is torn down: not drawn)
@@ -1256,7 +1264,6 @@ exports.FullScreenEditorModule =
                             } else if (err && !this.hasLeftMenu()) {
                                 //  no new footer: give the keys back to the
                                 //  one that had them, as before
-                                //  (its row was erased above: draw it again)
                                 covered.forEach(f => {
                                     FormLifecycle.activate(f);
                                     f.redrawAll();
