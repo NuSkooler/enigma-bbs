@@ -711,6 +711,10 @@ function display(client, art, options, cb) {
         return display(client, text, textOptions, cb);
     }
 
+    if (_.isFunction(options?.beforeDisplay)) {
+        options.beforeDisplay();
+    }
+
     //  RIP art: native art never is, and the mark is the only way in
     const rip = !native && canDisplayRip(client, options.rip);
 

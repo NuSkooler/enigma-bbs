@@ -1090,6 +1090,7 @@ function displayPreparedArt(options, artInfo, cb) {
         trailingLF: options.trailingLF,
         startRow: options.startRow,
         baudRate: options.baudRate,
+        beforeDisplay: options.beforeDisplay,
     };
     if (artInfo.native) {
         //  native art (.seq, .ata): see art.display()

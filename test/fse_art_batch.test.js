@@ -2,11 +2,17 @@
 
 const { strict: assert } = require('assert');
 const events = require('events');
+const fs = require('fs');
+const os = require('os');
+const paths = require('path');
 const configModule = require('../core/config.js');
 
 const { ClientTerminal } = require('../core/client_term.js');
 const { View } = require('../core/view.js');
+const { ViewController } = require('../core/view_controller.js');
+const FormState = require('../core/form_state.js');
 const { TickerView } = require('../core/ticker_view.js');
+const UserProps = require('../core/user_property.js');
 
 //
 //  The full screen editor's footer switch and quote builder batch an erase,
@@ -124,6 +130,9 @@ describe('FSE batches that wait on art suspend background drawing', () => {
                         //  as prepViewControllerWithArt() does: no vc
                         return cb(err);
                     }
+                    if (typeof options.beforeDisplay === 'function') {
+                        options.beforeDisplay();
+                    }
                     inst.client.term.rawWrite('<FOOTER ART>');
                     return cb(null, { redrawAll() {} }, true);
                 };
@@ -159,7 +168,7 @@ describe('FSE batches that wait on art suspend background drawing', () => {
                 assert.ok(err);
                 assert.equal(inst.client.term._writeBuf, null, 'batch closed');
                 assert.equal(View.isBackgroundDrawSuspended(inst.client), false);
-                assert.ok(inst.client.sent().startsWith('\x1b[19;1H\x1b[2K'));
+                assert.equal(inst.client.sent(), '', 'preserve the existing footer art');
                 inst.ticker.destroy();
                 return done();
             });
@@ -211,7 +220,7 @@ describe('FSE batches that wait on art suspend background drawing', () => {
             art.finish();
             assert.equal(called, 1, 'called back, as the prep helper is');
             assert.equal(redrawn, 0, "a left menu's form is not drawn");
-            assert.equal(inst.client.sent(), '\x1b[19;1H\x1b[2K', 'only the erase');
+            assert.equal(inst.client.sent(), '', 'no footer erase after leaving');
             inst.ticker.destroy();
         });
 
@@ -224,8 +233,198 @@ describe('FSE batches that wait on art suspend background drawing', () => {
             inst.leave();
             assert.equal(inst.client.term._writeBuf, null);
             assert.equal(View.isBackgroundDrawSuspended(inst.client), false);
-            assert.equal(inst.client.sent(), '\x1b[19;1H\x1b[2K', 'only the erase');
+            assert.equal(inst.client.sent(), '', 'no footer erase while art is pending');
             inst.ticker.destroy();
+        });
+
+        it('an art error restores covered footer views without erasing static art', done => {
+            const inst = makeEditor();
+            const outgoing = new ViewController({ client: inst.client, formId: 3 });
+            let redraws = 0;
+            outgoing.redrawAll = () => {
+                ++redraws;
+            };
+            outgoing.attachClientEvents();
+            inst.viewControllers.footerEditorMenu = outgoing;
+
+            const art = pendingArt(inst);
+            inst.switchFooter(err => {
+                assert.ok(err);
+                assert.equal(outgoing.attached, true, 'keys restored');
+                assert.equal(FormState.getFormCoverToken(outgoing), null, 'uncovered');
+                assert.equal(redraws, 1, 'views redrawn');
+                assert.equal(inst.client.sent(), '', 'footer row not erased');
+                assert.equal(inst.client.term._writeBuf, null, 'batch closed');
+                assert.equal(View.isBackgroundDrawSuspended(inst.client), false);
+                inst.ticker.destroy();
+                return done();
+            });
+            art.finish(new Error('no art'));
+        });
+
+        it('switchFooter() after leave() does not erase the footer row', done => {
+            const inst = makeEditor();
+            inst.tempMessageConfAndAreaRestore = () => {};
+            inst.leave();
+            const art = pendingArt(inst);
+            inst.switchFooter(err => {
+                assert.ifError(err);
+                assert.equal(
+                    inst.client.sent().includes('\x1b[19;1H\x1b[2K'),
+                    false,
+                    'footer row not erased when already left'
+                );
+                assert.equal(inst.client.term._writeBuf, null, 'batch closed');
+                assert.equal(View.isBackgroundDrawSuspended(inst.client), false);
+                inst.ticker.destroy();
+                return done();
+            });
+            art.finish(null);
+        });
+
+        describe('real art pipeline', () => {
+            let tmpDir;
+            let prevCfg;
+
+            function makePipelineEditor(artConfig) {
+                const inst = makeEditor();
+                inst.client.user = {
+                    properties: { [UserProps.ThemeId]: 'test_theme' },
+                    isAuthenticated: () => false,
+                };
+                inst.client.currentTheme = { info: { themeId: 'test_theme' } };
+                inst.menuConfig = { config: { art: artConfig } };
+                inst.modArtPath = tmpDir;
+
+                const outgoing = new ViewController({ client: inst.client, formId: 3 });
+                let outgoingRedraws = 0;
+                outgoing.redrawAll = () => {
+                    ++outgoingRedraws;
+                };
+                outgoing.attachClientEvents();
+                inst.viewControllers.footerEditorMenu = outgoing;
+
+                const target = new ViewController({ client: inst.client, formId: 2 });
+                let targetRedraws = 0;
+                target.redrawAll = () => {
+                    ++targetRedraws;
+                };
+                inst.viewControllers.footerEditor = target;
+
+                return {
+                    inst,
+                    outgoing,
+                    target,
+                    counts: () => ({ outgoingRedraws, targetRedraws }),
+                };
+            }
+
+            beforeEach(() => {
+                tmpDir = fs.mkdtempSync(paths.join(os.tmpdir(), 'fse-footer-'));
+                prevCfg = configModule._pushTestConfig(
+                    Object.assign({}, BASE_CONFIG, {
+                        theme: { default: 'test_theme' },
+                        paths: { themes: tmpDir, art: tmpDir },
+                    })
+                );
+            });
+
+            afterEach(() => {
+                configModule._popTestConfig(prevCfg);
+                fs.rmSync(tmpDir, { recursive: true, force: true });
+            });
+
+            it('preserves static art when replacement footer art file is missing', done => {
+                const { inst, outgoing, counts } = makePipelineEditor({
+                    footerEditor: 'MISSING_FTR',
+                });
+
+                inst.switchFooter(err => {
+                    assert.ok(err);
+                    assert.equal(inst.client.sent(), '', 'no erase written');
+                    assert.equal(outgoing.attached, true, 'outgoing footer reactivated');
+                    assert.equal(FormState.getFormCoverToken(outgoing), null);
+                    assert.equal(counts().outgoingRedraws, 1);
+                    assert.equal(inst.client.term._writeBuf, null, 'batch closed');
+                    assert.equal(inst.ticker.isBackgroundDrawSuspended(), false);
+                    inst.ticker.destroy();
+                    return done();
+                });
+            });
+
+            it('preserves static art when replacement footer art file is empty (0 bytes)', done => {
+                fs.writeFileSync(paths.join(tmpDir, 'EMPTYFTR.ANS'), '');
+                const { inst, outgoing, counts } = makePipelineEditor({
+                    footerEditor: 'EMPTYFTR',
+                });
+
+                inst.switchFooter(err => {
+                    assert.ok(err);
+                    assert.equal(
+                        inst.client.sent(),
+                        '',
+                        'no erase written for empty art'
+                    );
+                    assert.equal(outgoing.attached, true, 'outgoing footer reactivated');
+                    assert.equal(FormState.getFormCoverToken(outgoing), null);
+                    assert.equal(counts().outgoingRedraws, 1);
+                    assert.equal(inst.client.term._writeBuf, null, 'batch closed');
+                    assert.equal(inst.ticker.isBackgroundDrawSuspended(), false);
+                    inst.ticker.destroy();
+                    return done();
+                });
+            });
+
+            it('erases the footer row before drawing valid replacement footer art in one batch', done => {
+                fs.writeFileSync(paths.join(tmpDir, 'VALIDFTR.ANS'), 'NEW FOOTER');
+                const { inst, outgoing, target, counts } = makePipelineEditor({
+                    footerEditor: 'VALIDFTR',
+                });
+
+                inst.switchFooter(err => {
+                    assert.ifError(err);
+                    assert.equal(inst.client.writes.length, 1, 'sent in one batch');
+                    const sent = inst.client.sent();
+                    const eraseIdx = sent.indexOf('\x1b[19;1H\x1b[2K');
+                    const artIdx = sent.indexOf('NEW FOOTER');
+                    assert.ok(eraseIdx >= 0, 'footer row erased');
+                    assert.ok(artIdx > eraseIdx, 'new art drawn after erase');
+                    assert.equal(outgoing.attached, false);
+                    assert.ok(FormState.getFormCoverToken(outgoing));
+                    assert.equal(target.attached, true);
+                    assert.equal(counts().targetRedraws, 1);
+                    assert.equal(inst.client.term._writeBuf, null, 'batch closed');
+                    assert.equal(inst.ticker.isBackgroundDrawSuspended(), false);
+                    inst.ticker.destroy();
+                    return done();
+                });
+            });
+
+            it('handles Buffer footer art assets (valid and empty)', done => {
+                const valid = makePipelineEditor({
+                    footerEditor: Buffer.from('BUF FOOTER', 'ascii'),
+                });
+                valid.inst.switchFooter(err => {
+                    assert.ifError(err);
+                    const sent = valid.inst.client.sent();
+                    const eraseIdx = sent.indexOf('\x1b[19;1H\x1b[2K');
+                    const artIdx = sent.indexOf('BUF FOOTER');
+                    assert.ok(eraseIdx >= 0);
+                    assert.ok(artIdx > eraseIdx);
+                    valid.inst.ticker.destroy();
+
+                    const empty = makePipelineEditor({
+                        footerEditor: Buffer.alloc(0),
+                    });
+                    empty.inst.switchFooter(err2 => {
+                        assert.ok(err2);
+                        assert.equal(empty.inst.client.sent(), '');
+                        assert.equal(empty.outgoing.attached, true);
+                        empty.inst.ticker.destroy();
+                        return done();
+                    });
+                });
+            });
         });
     });
 
