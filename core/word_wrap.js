@@ -10,34 +10,40 @@ const _ = require('lodash');
 
 exports.wordWrapText = wordWrapText;
 
+//  Where a line may break. Each is kept where it falls within a line and
+//  dropped where the line breaks at it. Line terminators among them are
+//  never drawn: they are dropped wherever they are. Tabs are handled on
+//  their own (see below).
 const SPACE_CHARS = [
     ' ',
     '\f',
     '\n',
     '\r',
     '\v',
-    '​\u00a0',
+    '\u00a0',
     '\u1680',
-    '​\u180e',
-    '\u2000​',
+    '\u180e',
+    '\u2000',
     '\u2001',
     '\u2002',
-    '​\u2003',
+    '\u2003',
     '\u2004',
     '\u2005',
-    '\u2006​',
+    '\u2006',
     '\u2007',
-    '\u2008​',
+    '\u2008',
     '\u2009',
-    '\u200a​',
+    '\u200a',
+    '\u200b',
     '\u2028',
-    '\u2029​',
+    '\u2029',
     '\u202f',
-    '\u205f​',
+    '\u205f',
     '\u3000',
 ];
 
-const REGEXP_WORD_WRAP = new RegExp(`\t|[${SPACE_CHARS.join('')}]`, 'g');
+//  A tab, or a run of break spaces
+const REGEXP_WORD_WRAP = new RegExp(`\t|[${SPACE_CHARS.join('')}]+`, 'g');
 const REGEXP_LINE_TERM = /[\n\r\u2028\u2029]/g;
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -128,30 +134,37 @@ function wordWrapText(text, options) {
         return pieces;
     }
 
-    let m;
-    let word;
-    let c;
-    let renderLen;
     let i = 0;
-    let wordStart = 0;
     let lastColorCode = '';
-    let result = { wrapped: [''], renderLen: [0] };
+    //  Break spaces since the last word: drawn before the next word if it
+    //  fits on the same line, dropped if the line breaks there
+    let pending = '';
+    let pendingLen = 0;
+    const result = { wrapped: [''], renderLen: [0] };
 
     function expandTab(column) {
         const remainWidth = options.tabWidth - (column % options.tabWidth);
         return new Array(remainWidth).join(options.tabChar);
     }
 
-    function appendWord() {
+    //  |word| (and the spaces before it) onto the line, or the next one
+    function appendWord(word, wordStart) {
         splitToWidth(word).forEach(w => {
-            renderLen = lenFunc(w);
+            const renderLen = lenFunc(w);
+            const lineLen = result.renderLen[i];
 
-            //  A piece wider than the width (one wide cluster) still goes on
-            //  an empty line rather than leaving it blank
-            if (
-                result.renderLen[i] > 0 &&
-                result.renderLen[i] + renderLen > options.width
-            ) {
+            if (lineLen + pendingLen + renderLen <= options.width) {
+                result.wrapped[i] += pending + w;
+                result.renderLen[i] = lineLen + pendingLen + renderLen;
+            } else if (0 === renderLen && pendingLen > 0) {
+                //  Nothing drawn (codes only) after spaces that do not fit:
+                //  not a line of its own. The spaces wait for the next word,
+                //  which cannot fit after them either, so they are dropped
+                //  at the break.
+                result.wrapped[i] += w;
+                return trackColor(w);
+            } else if (lineLen > 0) {
+                //  The line breaks here: the spaces before |w| are dropped
                 if (0 === i) {
                     result.firstWrapRange = {
                         start: wordStart,
@@ -164,57 +177,80 @@ function wordWrapText(text, options) {
                 result.wrapped[++i] = prefix + w;
                 result.renderLen[i] = renderLen;
             } else {
+                //  Nothing drawn on the line yet: a piece wider than the
+                //  width (one wide cluster) still goes on it rather than
+                //  leaving it blank, without the spaces before it
                 result.wrapped[i] += w;
-                result.renderLen[i] = (result.renderLen[i] || 0) + renderLen;
+                result.renderLen[i] = renderLen;
             }
 
-            //  Track last active numeric pipe colour code so continuation lines
-            //  inherit the correct colour when pipeCodeSupport is enabled.
-            if (options.pipeCodeSupport && -1 !== w.indexOf('|')) {
-                PipeCodes.walk(w, undefined, (type, start, end) => {
-                    if (PipeCodes.T.COLOR === type) {
-                        lastColorCode = w.slice(start, end);
-                    }
-                });
-            }
+            pending = '';
+            pendingLen = 0;
+            trackColor(w);
         });
     }
 
+    //  Track last active numeric pipe colour code so continuation lines
+    //  inherit the correct colour when pipeCodeSupport is enabled.
+    function trackColor(w) {
+        if (options.pipeCodeSupport && -1 !== w.indexOf('|')) {
+            PipeCodes.walk(w, undefined, (type, start, end) => {
+                if (PipeCodes.T.COLOR === type) {
+                    lastColorCode = w.slice(start, end);
+                }
+            });
+        }
+    }
+
     //
-    //  Some of the way we word wrap is modeled after Sublime Test 3:
+    //  *   Spaces between words are kept as they are, but where a line
+    //      breaks the spaces there are dropped: they neither count against
+    //      the width nor end one line or start the next. Spaces at the very
+    //      start of the text are an indent, and kept.
     //
-    //  *   Sublime Text 3 for example considers spaces after a word
-    //      part of said word. For example, "word    " would be wraped
-    //      in it's entirety.
-    //
-    //  *   Tabs in Sublime Text 3 are also treated as a word, so, e.g.
+    //  *   Tabs are treated as a word (as in Sublime Text 3), so, e.g.
     //      "\t" may resolve to "      " and must fit within the space.
     //
     //  *   If a word is ultimately too long to fit, break it up until it does.
     //
-    while (null !== (m = REGEXP_WORD_WRAP.exec(text))) {
-        word = text.substring(wordStart, REGEXP_WORD_WRAP.lastIndex - 1);
+    let wordStart = 0;
+    for (const m of text.matchAll(REGEXP_WORD_WRAP)) {
+        const word = text.slice(wordStart, m.index);
 
-        c = m[0].charAt(0);
-        if (SPACE_CHARS.indexOf(c) > -1) {
-            word += m[0];
-        } else if ('\t' === c) {
+        if ('\t' === m[0]) {
+            let tabWord = word;
             if ('expand' === options.tabHandling) {
                 //  Good info here: http://c-for-dummies.com/blog/?p=424
-                word +=
-                    expandTab(lenFunc(result.wrapped[i]) + lenFunc(word)) +
+                tabWord +=
+                    expandTab(lenFunc(result.wrapped[i]) + pendingLen + lenFunc(word)) +
                     options.tabChar;
             } else {
-                word += m[0];
+                tabWord += m[0];
+            }
+            appendWord(tabWord, wordStart);
+        } else {
+            const spaces = m[0].replace(REGEXP_LINE_TERM, '');
+            if (0 === m.index) {
+                appendWord(spaces, 0); //  an indent
+            } else {
+                if (word.length > 0) {
+                    appendWord(word, wordStart);
+                }
+                pending += spaces;
+                pendingLen = lenFunc(pending);
             }
         }
 
-        appendWord();
-        wordStart = REGEXP_WORD_WRAP.lastIndex + m[0].length - 1;
+        wordStart = m.index + m[0].length;
     }
 
-    word = text.substring(wordStart);
-    appendWord();
+    const word = text.slice(wordStart);
+    if (word.length > 0) {
+        appendWord(word, wordStart);
+    } else if (pending && result.renderLen[i] + pendingLen <= options.width) {
+        result.wrapped[i] += pending; //  spaces that end the text, if they fit
+        result.renderLen[i] += pendingLen;
+    }
 
     return result;
 }

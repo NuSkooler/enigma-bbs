@@ -226,7 +226,7 @@ describe('pipe code measuring (#1022)', () => {
                 width: 4,
                 pipeCodeSupport: true,
             });
-            assert.deepEqual(wrapped, ['|15aaa ', '|15||07 ', '|15bbb']);
+            assert.deepEqual(wrapped, ['|15aaa', '|15||07', '|15bbb']);
         });
     });
 
@@ -275,10 +275,10 @@ describe('pipe code measuring (#1022)', () => {
                 client: CL,
             });
             //  |LO is empty for this client: wrapped as "a  b c d e" is
-            assert.deepEqual(wrapped, ['a |LO b c ', 'd e']);
+            assert.deepEqual(wrapped, ['a |LO b c d', 'e']);
             assert.deepEqual(
                 wordWrapText('a  b c d e', { width: 8, pipeCodeSupport: true }).wrapped,
-                ['a  b c ', 'd e']
+                ['a  b c d', 'e']
             );
         });
     });

@@ -17,7 +17,8 @@ const path = require('path');
 //  without the sender's quote prefix.
 //
 //  Each case is also checked to keep every character of the text (white
-//  space and quote prefixes aside) and to never leave half a surrogate pair.
+//  space and quote prefixes aside), to never leave half a surrogate pair and
+//  to fit in its columns.
 //
 
 const Baseline = JSON.parse(
@@ -28,6 +29,7 @@ const Baseline = JSON.parse(
 );
 
 let Message;
+let renderStringLength;
 
 //  The characters of |lines| other than white space, quote prefixes
 //  (" BA> ", "XY> ") left out, counted
@@ -64,6 +66,7 @@ function quote(body, extra) {
 describe('Message.getQuoteLines: Unicode plain text baselines', () => {
     before(() => {
         Message = require('../core/message.js');
+        ({ renderStringLength } = require('../core/string_util.js'));
     });
 
     Baseline.cases.forEach(c => {
@@ -72,10 +75,13 @@ describe('Message.getQuoteLines: Unicode plain text baselines', () => {
             assert.deepEqual(lines, c.expected);
         });
 
-        it(`${c.name}: keeps every character, never half a surrogate pair`, () => {
+        it(`${c.name}: keeps every character, never half a surrogate pair, fits`, () => {
             const lines = quote(c.body, c.options);
             assert.deepEqual(charCounts(lines), charCounts(c.body.split('\n')));
             lines.forEach(line => assert.ok(!LONE_SURROGATE_RE.test(line), line));
+            lines.forEach(line =>
+                assert.ok(renderStringLength(line) <= c.options.cols, line)
+            );
         });
     });
 });

@@ -171,8 +171,8 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
                 'Café au lait with crème brûlée is what we had\n' +
                 'that evening at the naïve little bistro. Über good.';
             assert.deepEqual(quote(body, { cols: 40 }), [
-                ' BA> Café au lait with crème brûlée is ',
-                ' BA> what we had that evening at the ',
+                ' BA> Café au lait with crème brûlée is',
+                ' BA> what we had that evening at the',
                 ' BA> naïve little bistro. Über good.',
             ]);
         });
@@ -268,8 +268,8 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
                 'scanning, and ► many other things that go past the edge';
             const lines = quote(body);
             assert.deepEqual(lines, [
-                ' BA> The release notes say ► new editor, ► new quoting, ► ',
-                ' BA> faster scanning, and ► many other things that go past ',
+                ' BA> The release notes say ► new editor, ► new quoting, ►',
+                ' BA> faster scanning, and ► many other things that go past',
                 ' BA> the edge',
             ]);
             assert.deepEqual(charCounts(lines), charCounts([body]));
@@ -302,10 +302,10 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
             assert.deepEqual(
                 quote('    indented text that is long and longer still', { cols: 20 }),
                 [
-                    ' BA>     indented ',
-                    ' BA>     text that ',
-                    ' BA>     is long ',
-                    ' BA>     and longer ',
+                    ' BA>     indented',
+                    ' BA>     text that',
+                    ' BA>     is long and',
+                    ' BA>     longer',
                     ' BA>     still',
                 ]
             );
@@ -314,8 +314,8 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
         it('wraps without the indent when it leaves too little room (the #1273 example)', () => {
             //  was " BA>     i"
             assert.deepEqual(quote('    indented text that is long', { cols: 15 }), [
-                ' BA> indented ',
-                ' BA> text that ',
+                ' BA> indented',
+                ' BA> text that',
                 ' BA> is long',
             ]);
         });
@@ -345,8 +345,8 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
             assert.deepEqual(
                 quote('\tTab indented prose that goes on and on and on', { cols: 30 }),
                 [
-                    ' BA>     Tab indented prose ',
-                    ' BA>     that goes on and on ',
+                    ' BA>     Tab indented prose',
+                    ' BA>     that goes on and on',
                     ' BA>     and on',
                 ]
             );
@@ -357,9 +357,9 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
                 'prose line\n    indented line that is long enough to wrap here\nmore prose';
             assert.deepEqual(quote(body, { cols: 30 }), [
                 ' BA> prose line',
-                ' BA>     indented line that ',
-                ' BA>     is long enough to ',
-                ' BA>     wrap here',
+                ' BA>     indented line that is',
+                ' BA>     long enough to wrap',
+                ' BA>     here',
                 ' BA> more prose',
             ]);
         });
@@ -369,8 +369,8 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
             assert.deepEqual(quote(body, { cols: 30 }), [
                 ' BA> Body',
                 ' BA> -- ',
-                ' BA>     Signature indented ',
-                ' BA>     line that is long ',
+                ' BA>     Signature indented',
+                ' BA>     line that is long',
                 ' BA>     enough',
             ]);
         });
@@ -417,7 +417,8 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
     });
 
     describe('paths that do not change', () => {
-        //  expected lines captured from the code before #1273
+        //  expected lines captured from the code before #1273 (less the
+        //  space where a line breaks, which #1374 drops)
 
         it("a caller's own quote prefix: everything wraps as before", () => {
             const opts = { cols: 30, quotePrefix: '> ' };
@@ -429,14 +430,14 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
                 ),
                 [
                     '> ┌───────────────────────────',
-                    '> ───────────┐ │ a box with ',
-                    '> text inside it that is long ',
+                    '> ───────────┐ │ a box with',
+                    '> text inside it that is long',
                     '> │',
                 ]
             );
             assert.deepEqual(
                 quote('    indented text that is long and longer still here', opts),
-                ['>     indented text that is ', '> long and longer still here']
+                ['>     indented text that is', '> long and longer still here']
             );
         });
 

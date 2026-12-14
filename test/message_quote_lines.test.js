@@ -106,7 +106,7 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
                 lines
                     .slice(2)
                     .map(l => l.slice(5))
-                    .join('')
+                    .join(' ')
                     .replace(/\s+/g, ' '),
                 origin.replace(/\s+/g, ' ')
             );
@@ -180,7 +180,7 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
                 ' AB> one two three four five six seven eight nine ten eleven twelve\n' +
                 ' AB> thirteen fourteen\n';
             assert.deepEqual(quote(body), [
-                ' BA> AB> one two three four five six seven eight nine ten ',
+                ' BA> AB> one two three four five six seven eight nine ten',
                 ' BA> AB> eleven twelve thirteen fourteen',
             ]);
         });
@@ -190,7 +190,7 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
                 'Some leading text that is long enough to need wrapping when quoted\n' +
                 ' AB> quoted right after\n';
             assert.deepEqual(quote(body), [
-                ' BA> Some leading text that is long enough to need wrapping ',
+                ' BA> Some leading text that is long enough to need wrapping',
                 ' BA> when quoted',
                 ' BA> AB> quoted right after',
             ]);
@@ -399,7 +399,7 @@ describe('Message.getQuoteLines: plain text structure lines (#1266)', () => {
                 ' AB> |14Yellow|07 and a lot more text after it, enough to wrap\n' +
                 ' AB> next line\n';
             assert.deepEqual(quote(body), [
-                ' BA> AB> |14Yellow|07 and a lot more text after it, enough ',
+                ' BA> AB> |14Yellow|07 and a lot more text after it, enough',
                 ' BA> AB> to wrap',
                 ' BA> AB> next line',
             ]);
