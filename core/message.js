@@ -15,13 +15,19 @@ const { getQuotePrefixFromName } = require('./mail_util');
 const {
     isAnsi,
     isFormattedLine,
+    formattedLineKind,
     splitTextAtTerms,
     renderSubstr,
+    renderCrop,
+    renderStringLength,
     stripAnsiControlCodes,
     stripTerminalControls,
 } = require('./string_util.js');
 
 const ansiPrep = require('./ansi_prep.js');
+
+//  message bodies are measured as controlCodesToAnsi() draws them
+const BODY_MEASURE = { dialect: 'body' };
 
 //  deps
 const async = require('async');
@@ -1315,23 +1321,72 @@ module.exports = class Message {
                 tabWidth: 4,
             };
 
+            //  A word that fills a line exactly leaves the space after it at
+            //  the start of the next one: dropped there (not for a caller's
+            //  own prefix, which is quoted as it always was)
             return wordWrapText(text, wrapOpts).wrapped.map(
-                w => `${quotePrefix}${linePrefix}${w}`
+                (w, i) =>
+                    `${quotePrefix}${linePrefix}${i > 0 && !skipFormattedCheck ? w.replace(/^ +/, '') : w}`
             );
         }
 
-        function getFormattedLine(line) {
-            //  for pre-formatted text, we just append a line truncated to fit
-            let newLen;
-            const total = line.length + quotePrefix.length;
+        //  |s| with each tab expanded to spaces, to the next multiple of 4
+        //  columns, as getWrapped() expands them
+        function expandTabs(s) {
+            return s.split('\t').reduce((out, part, i) => {
+                if (i > 0) {
+                    const col = renderStringLength(out, BODY_MEASURE);
+                    out += ' '.repeat(4 - (col % 4));
+                }
+                return out + part;
+            }, '');
+        }
 
-            if (total > options.cols) {
-                newLen = options.cols - total;
-            } else {
-                newLen = total;
+        //  A pre-formatted line (see formattedLineKind()): indented prose
+        //  wraps, keeping its indent on each line; anything else (art,
+        //  columns, codes) is cut to what fits on screen.
+        function getFormattedLines(line, kind) {
+            const room = options.cols - quotePrefix.length;
+
+            if ('indent' !== kind) {
+                //  as it is if it fits, else cut (a tab, expanded, takes room)
+                const shown = line.includes('\t') ? expandTabs(line) : line;
+                return renderStringLength(shown, BODY_MEASURE) <= room
+                    ? [`${quotePrefix}${line}`]
+                    : [`${quotePrefix}${renderCrop(shown, room, BODY_MEASURE)}`];
             }
 
-            return `${quotePrefix}${line.slice(0, newLen)}`;
+            const lead = line.match(/^[ \t]*/)[0];
+            const indentWidth = expandTabs(lead).length;
+            const text = line.slice(lead.length);
+
+            if (indentWidth + renderStringLength(text, BODY_MEASURE) <= room) {
+                return [`${quotePrefix}${line}`]; //  fits: as it is
+            }
+
+            const indent = ' '.repeat(indentWidth);
+            if (hasRoomFor(indent)) {
+                return getWrapped(text, indent);
+            }
+
+            //  Too deep to repeat: the indent on the first line only, if its
+            //  first word fits after it; the rest wraps to the full width.
+            const firstRoom = room - indentWidth;
+            const firstWord = text.split(' ')[0];
+            if (
+                firstRoom > 0 &&
+                renderStringLength(firstWord, BODY_MEASURE) <= firstRoom
+            ) {
+                const first = wordWrapText(text, { width: firstRoom }).wrapped[0];
+                if (text.startsWith(first)) {
+                    const rest = text.slice(first.length).trimStart();
+                    return [
+                        `${quotePrefix}${indent}${first.trimEnd()}`,
+                        ...(rest ? getWrapped(rest) : []),
+                    ];
+                }
+            }
+            return getWrapped(text);
         }
 
         if (options.isAnsi) {
@@ -1473,9 +1528,13 @@ module.exports = class Message {
                 SIG_DELIMITER_RE.test(text) ||
                 LIST_ITEM_RE.test(text);
 
+            const formattedKind = line =>
+                skipFormattedCheck ? null : formattedLineKind(line);
+
             const pushOwnLine = line => {
-                if (!skipFormattedCheck && isFormattedLine(line)) {
-                    quoted.push(getFormattedLine(line));
+                const kind = formattedKind(line);
+                if (kind) {
+                    quoted.push(...getFormattedLines(line, kind));
                 } else {
                     quoted.push(...getWrapped(line));
                 }
@@ -1557,11 +1616,16 @@ module.exports = class Message {
                     flush();
                 }
 
+                //  Pre-formatted lines are never joined into a paragraph, except
+                //  prose with codes after the start of one (as it always was)
+                const kind = formattedKind(line);
+                if (kind && (0 === buf.length || 'codes' !== kind)) {
+                    flush();
+                    return quoted.push(...getFormattedLines(line, kind));
+                }
+
                 if (0 === buf.length) {
                     //  start of a paragraph or list item
-                    if (!skipFormattedCheck && isFormattedLine(line)) {
-                        return quoted.push(getFormattedLine(line));
-                    }
                     buf = line;
                 } else {
                     buf += ` ${line}`;

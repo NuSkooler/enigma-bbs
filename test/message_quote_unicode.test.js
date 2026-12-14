@@ -16,6 +16,9 @@ const path = require('path');
 //  lines, and as an existing quote ("XY> "), at 40 and 79 columns, with and
 //  without the sender's quote prefix.
 //
+//  Each case is also checked to keep every character of the text (white
+//  space and quote prefixes aside) and to never leave half a surrogate pair.
+//
 
 const Baseline = JSON.parse(
     fs.readFileSync(
@@ -25,6 +28,22 @@ const Baseline = JSON.parse(
 );
 
 let Message;
+
+//  The characters of |lines| other than white space, quote prefixes
+//  (" BA> ", "XY> ") left out, counted
+function charCounts(lines) {
+    const counts = new Map();
+    lines.forEach(line => {
+        const text = line.replace(/^ ?BA> /, '').replace(/^ ?XY> /, '');
+        for (const ch of text.replace(/\s+/g, '')) {
+            counts.set(ch, (counts.get(ch) || 0) + 1);
+        }
+    });
+    return [...counts.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+const LONE_SURROGATE_RE =
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 function quote(body, extra) {
     const message = new Message({ fromUserName: 'Bryan Ashby', message: body });
@@ -49,7 +68,14 @@ describe('Message.getQuoteLines: Unicode plain text baselines', () => {
 
     Baseline.cases.forEach(c => {
         it(c.name, () => {
-            assert.deepEqual(quote(c.body, c.options), c.expected);
+            const lines = quote(c.body, c.options);
+            assert.deepEqual(lines, c.expected);
+        });
+
+        it(`${c.name}: keeps every character, never half a surrogate pair`, () => {
+            const lines = quote(c.body, c.options);
+            assert.deepEqual(charCounts(lines), charCounts(c.body.split('\n')));
+            lines.forEach(line => assert.ok(!LONE_SURROGATE_RE.test(line), line));
         });
     });
 });

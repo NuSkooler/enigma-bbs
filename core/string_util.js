@@ -68,6 +68,8 @@ exports.stripEditControls = stripEditControls;
 exports.isAnsi = isAnsi;
 exports.isAnsiLine = isAnsiLine;
 exports.isFormattedLine = isFormattedLine;
+exports.formattedLineKind = formattedLineKind;
+exports.renderCrop = renderCrop;
 exports.splitTextAtTerms = splitTextAtTerms;
 exports.wildcardMatch = wildcardMatch;
 exports.extractUrls = extractUrls;
@@ -1676,32 +1678,99 @@ function isAnsiLine(line) {
 }
 
 //
-//  Returns true if the line is considered "formatted". A line is
-//  considered formatted if it contains:
-//  * ANSI
-//  * Pipe codes
-//  * Extended (CP437) ASCII - https://www.ascii-codes.com/
-//  * Tabs
-//  * Contiguous 3+ spaces before the end of the line
+//  Returns true if the line is considered "formatted" (pre-formatted): it is
+//  quoted on a line of its own rather than reflowed. See formattedLineKind().
 //
 //  message bodies are drawn by controlCodesToAnsi()
 const BODY = { dialect: 'body' };
 
 function isFormattedLine(line) {
-    if (renderStringLength(line, BODY) < line.length) {
-        return true; //  ANSI or Pipe Codes
+    return null !== formattedLineKind(line);
+}
+
+//  Control characters (C0, tab included, and C1), and the box drawing, block
+//  element and geometric shape characters CP437 art decodes to. Accented
+//  Latin-1 letters are prose.
+// eslint-disable-next-line no-control-regex
+const FORMAT_CHARS_RE = /[\x00-\x1f\x80-\x9f\u2500-\u25ff]/;
+const LEADING_WS_RE = /^[ \t]*/;
+const SPACE_RUN_RE = / {3,}/;
+
+//  |line| with its pipe, ANSI and (body dialect) legacy colour codes taken
+//  out, or |line| itself if it has none: a code that draws as something other
+//  than its own text. A code that shows literally (an MCI or cursor code with
+//  no client to resolve it) is text, and so are characters that draw no width
+//  of their own (combining marks, a zero width joiner).
+function withoutBodyCodes(line) {
+    // eslint-disable-next-line no-control-regex
+    if (!/[|@\x1b\x03\x11\x19]/.test(line)) {
+        return line;
+    }
+    let text = '';
+    PipeCodes.walk(line, BODY, (type, start, end) => {
+        const token = line.slice(start, end);
+        if (PipeCodes.T.TEXT === type || PipeCodes.width(token, BODY) >= end - start) {
+            text += token;
+        }
+    });
+    return text;
+}
+
+//
+//  Why a line is pre-formatted, or null if it is prose:
+//
+//  * 'indent'  prose that is pre-formatted only because it is indented: by a
+//              tab, or by 3 or more spaces
+//  * 'codes'   prose that is pre-formatted only because it has pipe, ANSI or
+//              legacy colour codes
+//  * 'art'     anything else: control characters, a tab after the text has
+//              started, box drawing / block / geometric characters, a run of
+//              3 or more spaces inside the text (columns, ASCII art), or codes
+//              on an indented line
+//
+function formattedLineKind(line) {
+    const text = withoutBodyCodes(line).trimEnd();
+    const hasCodes = text.length !== line.trimEnd().length;
+    const lead = LEADING_WS_RE.exec(text)[0];
+    const rest = text.slice(lead.length);
+
+    if (FORMAT_CHARS_RE.test(rest) || SPACE_RUN_RE.test(rest)) {
+        return 'art';
     }
 
-    if (line.match(/[\t\x00-\x1f\x80-\xff]/)) {
-        //  eslint-disable-line no-control-regex
-        return true;
+    const indented = lead.includes('\t') || lead.length >= 3;
+    if (hasCodes) {
+        return indented ? 'art' : 'codes';
     }
+    return indented ? 'indent' : null;
+}
 
-    if (line.trimEnd().match(/[ ]{3,}/)) {
-        return true;
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+//
+//  |str| cut to at most |width| display columns, the way renderStringLength()
+//  measures it with |opts|: codes are kept whole and take no room, and a
+//  grapheme cluster (a surrogate pair, a letter and its combining marks, an
+//  emoji sequence, a wide character) is never cut: one that does not fit is
+//  left out whole. For text with pipe codes; renderCut() is for text that
+//  has been rendered.
+//
+function renderCrop(str, width, opts) {
+    if (renderStringLength(str, opts) <= width) {
+        return str;
     }
-
-    return false;
+    let pos = PipeCodes.splitPos(str, Math.max(width, 0), opts);
+    for (const { index, segment } of GRAPHEMES.segment(str)) {
+        const end = index + segment.length;
+        if (end > pos) {
+            if (index < pos) {
+                //  inside a cluster: all of it if its other parts take no room
+                pos = renderStringLength(str.slice(0, end), opts) <= width ? end : index;
+            }
+            break;
+        }
+    }
+    return str.slice(0, pos);
 }
 
 const ANSI_DET_REGEXP = /(?:\x1b\x5b)[?=;0-9]*?[ABCDEFGHJKLMSTfhlmnprsu]/g; //  eslint-disable-line no-control-regex
