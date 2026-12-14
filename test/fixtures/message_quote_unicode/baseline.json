@@ -1,0 +1,1916 @@
+{
+    "samples": {
+        "zh": "我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。",
+        "ja": "昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッセージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。",
+        "ko": "우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다",
+        "mixed": "ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。",
+        "fullwidth": "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「ＶＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？",
+        "emoji": "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙",
+        "cyrillic": "Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения от друзей со всего мира, отвечаем на вопросы и делимся файлами.",
+        "greek": "Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.",
+        "hebrew": "אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו קוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.",
+        "arabic": "نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ رسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.",
+        "thai": "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+        "combining": "Café society, résumé writing and the naïve exécution of a long line of text that will need to wrap somewhere."
+    },
+    "cases": [
+        {
+            "name": "zh line cols40-prefix",
+            "body": "我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> 我们的电子公告板系统已经运行了很多",
+                " BA> 年，每天都有新的用户加入讨论。今天",
+                " BA> 我想分享一些关于旧式终端和文本艺术",
+                " BA> 的回忆，希望大家喜欢这些故事。"
+            ]
+        },
+        {
+            "name": "zh line cols79-prefix",
+            "body": "我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> 我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今天我想分",
+                " BA> 享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。"
+            ]
+        },
+        {
+            "name": "zh line cols40-noprefix",
+            "body": "我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "我们的电子公告板系统已经运行了很多年，每",
+                "天都有新的用户加入讨论。今天我想分享一些",
+                "关于旧式终端和文本艺术的回忆，希望大家喜",
+                "欢这些故事。"
+            ]
+        },
+        {
+            "name": "zh line cols79-noprefix",
+            "body": "我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今天我想分享一",
+                "些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。"
+            ]
+        },
+        {
+            "name": "zh para cols40-prefix",
+            "body": "我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今\n天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> 我们的电子公告板系统已经运行了很多",
+                " BA> 年，每天都有新的用户加入讨论。今 ",
+                " BA> 天我想分享一些关于旧式终端和文本艺",
+                " BA> 术的回忆，希望大家喜欢这些故事。",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "zh para cols79-prefix",
+            "body": "我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今\n天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> 我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今 ",
+                " BA> 天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "zh para cols40-noprefix",
+            "body": "我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今\n天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "我们的电子公告板系统已经运行了很多年，每",
+                "天都有新的用户加入讨论。今 ",
+                "天我想分享一些关于旧式终端和文本艺术的回",
+                "忆，希望大家喜欢这些故事。",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "zh para cols79-noprefix",
+            "body": "我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今\n天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今 ",
+                "天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "zh quoted cols40-prefix",
+            "body": " XY> 我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今\n XY> 天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> 我们的电子公告板系统已经运行了",
+                " BA> XY> 很多年，每天都有新的用户加入讨",
+                " BA> XY> 论。今 ",
+                " BA> XY> 天我想分享一些关于旧式终端和文",
+                " BA> XY> 本艺术的回忆，希望大家喜欢这些",
+                " BA> XY> 故事。"
+            ]
+        },
+        {
+            "name": "zh quoted cols79-prefix",
+            "body": " XY> 我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今\n XY> 天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> 我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今",
+                " BA> XY> 天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。"
+            ]
+        },
+        {
+            "name": "zh quoted cols40-noprefix",
+            "body": " XY> 我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今\n XY> 天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> 我们的电子公告板系统已经运行了很多年",
+                "XY> ，每天都有新的用户加入讨论。今 ",
+                "XY> 天我想分享一些关于旧式终端和文本艺术",
+                "XY> 的回忆，希望大家喜欢这些故事。"
+            ]
+        },
+        {
+            "name": "zh quoted cols79-noprefix",
+            "body": " XY> 我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今\n XY> 天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> 我们的电子公告板系统已经运行了很多年，每天都有新的用户加入讨论。今",
+                "XY> 天我想分享一些关于旧式终端和文本艺术的回忆，希望大家喜欢这些故事。"
+            ]
+        },
+        {
+            "name": "ja line cols40-prefix",
+            "body": "昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッセージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> 昔のパソコン通信では、夜中に電話回",
+                " BA> 線を使って掲示板に接続するのが楽し",
+                " BA> みでした。メッセージを読んだり、フ",
+                " BA> ァイルをダウンロードしたりして、朝",
+                " BA> まで過ごしたこともあります。"
+            ]
+        },
+        {
+            "name": "ja line cols79-prefix",
+            "body": "昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッセージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> 昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでし",
+                " BA> た。メッセージを読んだり、ファイルをダウンロードしたりして、朝まで過ごした",
+                " BA> こともあります。"
+            ]
+        },
+        {
+            "name": "ja line cols40-noprefix",
+            "body": "昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッセージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "昔のパソコン通信では、夜中に電話回線を使",
+                "って掲示板に接続するのが楽しみでした。メ",
+                "ッセージを読んだり、ファイルをダウンロー",
+                "ドしたりして、朝まで過ごしたこともありま",
+                "す。"
+            ]
+        },
+        {
+            "name": "ja line cols79-noprefix",
+            "body": "昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッセージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。",
+                "メッセージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあ",
+                "ります。"
+            ]
+        },
+        {
+            "name": "ja para cols40-prefix",
+            "body": "昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッ\nセージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> 昔のパソコン通信では、夜中に電話回",
+                " BA> 線を使って掲示板に接続するのが楽し",
+                " BA> みでした。メッ ",
+                " BA> セージを読んだり、ファイルをダウン",
+                " BA> ロードしたりして、朝まで過ごしたこ",
+                " BA> ともあります。",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "ja para cols79-prefix",
+            "body": "昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッ\nセージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> 昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでし",
+                " BA> た。メッ ",
+                " BA> セージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあ",
+                " BA> ります。",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "ja para cols40-noprefix",
+            "body": "昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッ\nセージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "昔のパソコン通信では、夜中に電話回線を使",
+                "って掲示板に接続するのが楽しみでした。メ",
+                "ッ ",
+                "セージを読んだり、ファイルをダウンロード",
+                "したりして、朝まで過ごしたこともあります",
+                "。",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "ja para cols79-noprefix",
+            "body": "昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッ\nセージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。",
+                "メッ ",
+                "セージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともありま",
+                "す。",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "ja quoted cols40-prefix",
+            "body": " XY> 昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッ\n XY> セージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> 昔のパソコン通信では、夜中に電",
+                " BA> XY> 話回線を使って掲示板に接続する",
+                " BA> XY> のが楽しみでした。メッ ",
+                " BA> XY> セージを読んだり、ファイルをダ",
+                " BA> XY> ウンロードしたりして、朝まで過",
+                " BA> XY> ごしたこともあります。"
+            ]
+        },
+        {
+            "name": "ja quoted cols79-prefix",
+            "body": " XY> 昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッ\n XY> セージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> 昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみ",
+                " BA> XY> でした。メッ ",
+                " BA> XY> セージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこと",
+                " BA> XY> もあります。"
+            ]
+        },
+        {
+            "name": "ja quoted cols40-noprefix",
+            "body": " XY> 昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッ\n XY> セージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> 昔のパソコン通信では、夜中に電話回線",
+                "XY> を使って掲示板に接続するのが楽しみで",
+                "XY> した。メッ ",
+                "XY> セージを読んだり、ファイルをダウンロ",
+                "XY> ードしたりして、朝まで過ごしたことも",
+                "XY> あります。"
+            ]
+        },
+        {
+            "name": "ja quoted cols79-noprefix",
+            "body": " XY> 昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでした。メッ\n XY> セージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあります。",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> 昔のパソコン通信では、夜中に電話回線を使って掲示板に接続するのが楽しみでし",
+                "XY> た。メッ ",
+                "XY> セージを読んだり、ファイルをダウンロードしたりして、朝まで過ごしたこともあ",
+                "XY> ります。"
+            ]
+        },
+        {
+            "name": "ko line cols40-prefix",
+            "body": "우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> 우리는 오래된 게시판 시스템을 ",
+                " BA> 아직도 사용하고 있습니다 매일 밤 ",
+                " BA> 새로운 메시지를 읽고 답장을 쓰는 ",
+                " BA> 것이 즐겁습니다 여러분도 함께 ",
+                " BA> 하시기 바랍니다"
+            ]
+        },
+        {
+            "name": "ko line cols79-prefix",
+            "body": "우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> 우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 ",
+                " BA> 메시지를 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다"
+            ]
+        },
+        {
+            "name": "ko line cols40-noprefix",
+            "body": "우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "우리는 오래된 게시판 시스템을 아직도 ",
+                "사용하고 있습니다 매일 밤 새로운 ",
+                "메시지를 읽고 답장을 쓰는 것이 ",
+                "즐겁습니다 여러분도 함께 하시기 바랍니다"
+            ]
+        },
+        {
+            "name": "ko line cols79-noprefix",
+            "body": "우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를 ",
+                "읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다"
+            ]
+        },
+        {
+            "name": "ko para cols40-prefix",
+            "body": "우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를\n읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> 우리는 오래된 게시판 시스템을 ",
+                " BA> 아직도 사용하고 있습니다 매일 밤 ",
+                " BA> 새로운 메시지를 읽고 답장을 쓰는 ",
+                " BA> 것이 즐겁습니다 여러분도 함께 ",
+                " BA> 하시기 바랍니다",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "ko para cols79-prefix",
+            "body": "우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를\n읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> 우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 ",
+                " BA> 메시지를 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "ko para cols40-noprefix",
+            "body": "우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를\n읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "우리는 오래된 게시판 시스템을 아직도 ",
+                "사용하고 있습니다 매일 밤 새로운 ",
+                "메시지를 읽고 답장을 쓰는 것이 ",
+                "즐겁습니다 여러분도 함께 하시기 바랍니다",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "ko para cols79-noprefix",
+            "body": "우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를\n읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를 ",
+                "읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "ko quoted cols40-prefix",
+            "body": " XY> 우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를\n XY> 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> 우리는 오래된 게시판 시스템을 ",
+                " BA> XY> 아직도 사용하고 있습니다 매일 ",
+                " BA> XY> 밤 새로운 메시지를 읽고 답장을 ",
+                " BA> XY> 쓰는 것이 즐겁습니다 여러분도 ",
+                " BA> XY> 함께 하시기 바랍니다"
+            ]
+        },
+        {
+            "name": "ko quoted cols79-prefix",
+            "body": " XY> 우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를\n XY> 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> 우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 ",
+                " BA> XY> 메시지를 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 ",
+                " BA> XY> 바랍니다"
+            ]
+        },
+        {
+            "name": "ko quoted cols40-noprefix",
+            "body": " XY> 우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를\n XY> 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> 우리는 오래된 게시판 시스템을 ",
+                "XY> 아직도 사용하고 있습니다 매일 밤 ",
+                "XY> 새로운 메시지를 읽고 답장을 쓰는 ",
+                "XY> 것이 즐겁습니다 여러분도 함께 ",
+                "XY> 하시기 바랍니다"
+            ]
+        },
+        {
+            "name": "ko quoted cols79-noprefix",
+            "body": " XY> 우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 메시지를\n XY> 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> 우리는 오래된 게시판 시스템을 아직도 사용하고 있습니다 매일 밤 새로운 ",
+                "XY> 메시지를 읽고 답장을 쓰는 것이 즐겁습니다 여러분도 함께 하시기 바랍니다"
+            ]
+        },
+        {
+            "name": "mixed line cols40-prefix",
+            "body": "ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> ENiGMA BBS は Node.js ",
+                " BA> で書かれた掲示板ソフトです。Telnet ",
+                " BA> と SSH に対応していて、FTN ",
+                " BA> メッセージも扱えます。詳しくは ",
+                " BA> GitHub を見てください。"
+            ]
+        },
+        {
+            "name": "mixed line cols79-prefix",
+            "body": "ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH ",
+                " BA> に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。"
+            ]
+        },
+        {
+            "name": "mixed line cols40-noprefix",
+            "body": "ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "ENiGMA BBS は Node.js ",
+                "で書かれた掲示板ソフトです。Telnet と ",
+                "SSH に対応していて、FTN ",
+                "メッセージも扱えます。詳しくは GitHub ",
+                "を見てください。"
+            ]
+        },
+        {
+            "name": "mixed line cols79-noprefix",
+            "body": "ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH ",
+                "に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。"
+            ]
+        },
+        {
+            "name": "mixed para cols40-prefix",
+            "body": "ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH\nに対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> ENiGMA BBS は Node.js ",
+                " BA> で書かれた掲示板ソフトです。Telnet ",
+                " BA> と SSH に対応していて、FTN ",
+                " BA> メッセージも扱えます。詳しくは ",
+                " BA> GitHub を見てください。",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "mixed para cols79-prefix",
+            "body": "ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH\nに対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH ",
+                " BA> に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "mixed para cols40-noprefix",
+            "body": "ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH\nに対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "ENiGMA BBS は Node.js ",
+                "で書かれた掲示板ソフトです。Telnet と ",
+                "SSH に対応していて、FTN ",
+                "メッセージも扱えます。詳しくは GitHub ",
+                "を見てください。",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "mixed para cols79-noprefix",
+            "body": "ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH\nに対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH ",
+                "に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "mixed quoted cols40-prefix",
+            "body": " XY> ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH\n XY> に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> ENiGMA BBS は Node.js ",
+                " BA> XY> で書かれた掲示板ソフトです。Tel",
+                " BA> XY> net と SSH に対応していて、FTN ",
+                " BA> XY> メッセージも扱えます。詳しくは ",
+                " BA> XY> GitHub を見てください。"
+            ]
+        },
+        {
+            "name": "mixed quoted cols79-prefix",
+            "body": " XY> ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH\n XY> に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH",
+                " BA> XY> に対応していて、FTN メッセージも扱えます。詳しくは GitHub ",
+                " BA> XY> を見てください。"
+            ]
+        },
+        {
+            "name": "mixed quoted cols40-noprefix",
+            "body": " XY> ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH\n XY> に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> ENiGMA BBS は Node.js ",
+                "XY> で書かれた掲示板ソフトです。Telnet ",
+                "XY> と SSH に対応していて、FTN ",
+                "XY> メッセージも扱えます。詳しくは ",
+                "XY> GitHub を見てください。"
+            ]
+        },
+        {
+            "name": "mixed quoted cols79-noprefix",
+            "body": " XY> ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH\n XY> に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> ENiGMA BBS は Node.js で書かれた掲示板ソフトです。Telnet と SSH",
+                "XY> に対応していて、FTN メッセージも扱えます。詳しくは GitHub を見てください。"
+            ]
+        },
+        {
+            "name": "fullwidth line cols40-prefix",
+            "body": "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「ＶＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（",
+                " BA> ＯＰＱＲＳＴＵ）「ＶＷＸＹＺ」、全",
+                " BA> 角の文字と句読点：ＡＢＣ。ＤＥＦ！",
+                " BA> ＧＨＩ？"
+            ]
+        },
+        {
+            "name": "fullwidth line cols79-prefix",
+            "body": "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「ＶＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「ＶＷＸＹＺ」、全角の文",
+                " BA> 字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？"
+            ]
+        },
+        {
+            "name": "fullwidth line cols40-noprefix",
+            "body": "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「ＶＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱ",
+                "ＲＳＴＵ）「ＶＷＸＹＺ」、全角の文字と句",
+                "読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？"
+            ]
+        },
+        {
+            "name": "fullwidth line cols79-noprefix",
+            "body": "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「ＶＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「ＶＷＸＹＺ」、全角の文字と",
+                "句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？"
+            ]
+        },
+        {
+            "name": "fullwidth para cols40-prefix",
+            "body": "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ\nＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（",
+                " BA> ＯＰＱＲＳＴＵ）「Ｖ ",
+                " BA> ＷＸＹＺ」、全角の文字と句読点：Ａ",
+                " BA> ＢＣ。ＤＥＦ！ＧＨＩ？",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "fullwidth para cols79-prefix",
+            "body": "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ\nＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ ",
+                " BA> ＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "fullwidth para cols40-noprefix",
+            "body": "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ\nＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱ",
+                "ＲＳＴＵ）「Ｖ ",
+                "ＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。",
+                "ＤＥＦ！ＧＨＩ？",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "fullwidth para cols79-noprefix",
+            "body": "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ\nＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ ",
+                "ＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "fullwidth quoted cols40-prefix",
+            "body": " XY> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ\n XY> ＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ",
+                " BA> XY> ？（ＯＰＱＲＳＴＵ）「Ｖ ",
+                " BA> XY> ＷＸＹＺ」、全角の文字と句読点",
+                " BA> XY> ：ＡＢＣ。ＤＥＦ！ＧＨＩ？"
+            ]
+        },
+        {
+            "name": "fullwidth quoted cols79-prefix",
+            "body": " XY> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ\n XY> ＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ",
+                " BA> XY> ＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？"
+            ]
+        },
+        {
+            "name": "fullwidth quoted cols40-noprefix",
+            "body": " XY> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ\n XY> ＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（Ｏ",
+                "XY> ＰＱＲＳＴＵ）「Ｖ ",
+                "XY> ＷＸＹＺ」、全角の文字と句読点：ＡＢ",
+                "XY> Ｃ。ＤＥＦ！ＧＨＩ？"
+            ]
+        },
+        {
+            "name": "fullwidth quoted cols79-noprefix",
+            "body": " XY> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ\n XY> ＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> ＡＢＣＤＥＦＧ！ＨＩＪＫＬＭＮ？（ＯＰＱＲＳＴＵ）「Ｖ",
+                "XY> ＷＸＹＺ」、全角の文字と句読点：ＡＢＣ。ＤＥＦ！ＧＨＩ？"
+            ]
+        },
+        {
+            "name": "emoji line cols40-prefix",
+            "body": "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙",
+            "options": {
+                "cols": 40
+            },
+            "expected": [" BA> Great to see everyone here 👋🏽 the"]
+        },
+        {
+            "name": "emoji line cols79-prefix",
+            "body": "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 "
+            ]
+        },
+        {
+            "name": "emoji line cols40-noprefix",
+            "body": "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": ["Great to see everyone here 👋🏽 the whol"]
+        },
+        {
+            "name": "emoji line cols79-noprefix",
+            "body": "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and w"
+            ]
+        },
+        {
+            "name": "emoji para cols40-prefix",
+            "body": "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we\nhad pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> Great to see everyone here 👋🏽 the",
+                " BA> had pizza 🍕🍕 and the cat 🐈‍⬛ wat",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "emoji para cols79-prefix",
+            "body": "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we\nhad pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 ",
+                " BA> had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long ",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "emoji para cols40-noprefix",
+            "body": "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we\nhad pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "Great to see everyone here 👋🏽 the whol",
+                "had pizza 🍕🍕 and the cat 🐈‍⬛ watched ",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "emoji para cols79-noprefix",
+            "body": "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we\nhad pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and w",
+                "had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "emoji quoted cols40-prefix",
+            "body": " XY> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we\n XY> had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> Great to see everyone here ",
+                " BA> XY> 👋🏽 the whole family 👨‍👩‍👧‍👦 ",
+                " BA> XY> joined in 🎉 and we",
+                " BA> XY> had pizza 🍕🍕 and the cat 🐈‍⬛ ",
+                " BA> XY> watched from the window 🪟 all ",
+                " BA> XY> night long 🌙"
+            ]
+        },
+        {
+            "name": "emoji quoted cols79-prefix",
+            "body": " XY> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we\n XY> had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in ",
+                " BA> XY> 🎉 and we",
+                " BA> XY> had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night ",
+                " BA> XY> long 🌙"
+            ]
+        },
+        {
+            "name": "emoji quoted cols40-noprefix",
+            "body": " XY> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we\n XY> had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> Great to see everyone here 👋🏽 the ",
+                "XY> whole family 👨‍👩‍👧‍👦 joined in 🎉 ",
+                "XY> and we",
+                "XY> had pizza 🍕🍕 and the cat 🐈‍⬛ ",
+                "XY> watched from the window 🪟 all ",
+                "XY> night long 🌙"
+            ]
+        },
+        {
+            "name": "emoji quoted cols79-noprefix",
+            "body": " XY> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we\n XY> had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and ",
+                "XY> we",
+                "XY> had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙"
+            ]
+        },
+        {
+            "name": "cyrillic line cols40-prefix",
+            "body": "Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения от друзей со всего мира, отвечаем на вопросы и делимся файлами.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> Мы давно пользуемся этой доской ",
+                " BA> объявлений и каждый вечер читаем ",
+                " BA> новые сообщения от друзей со всего ",
+                " BA> мира, отвечаем на вопросы и ",
+                " BA> делимся файлами."
+            ]
+        },
+        {
+            "name": "cyrillic line cols79-prefix",
+            "body": "Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения от друзей со всего мира, отвечаем на вопросы и делимся файлами.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые ",
+                " BA> сообщения от друзей со всего мира, отвечаем на вопросы и делимся файлами."
+            ]
+        },
+        {
+            "name": "cyrillic line cols40-noprefix",
+            "body": "Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения от друзей со всего мира, отвечаем на вопросы и делимся файлами.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "Мы давно пользуемся этой доской ",
+                "объявлений и каждый вечер читаем новые ",
+                "сообщения от друзей со всего мира, ",
+                "отвечаем на вопросы и делимся файлами."
+            ]
+        },
+        {
+            "name": "cyrillic line cols79-noprefix",
+            "body": "Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения от друзей со всего мира, отвечаем на вопросы и делимся файлами.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые ",
+                "сообщения от друзей со всего мира, отвечаем на вопросы и делимся файлами."
+            ]
+        },
+        {
+            "name": "cyrillic para cols40-prefix",
+            "body": "Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения\nот друзей со всего мира, отвечаем на вопросы и делимся файлами.\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> Мы давно пользуемся этой доской ",
+                " BA> объявлений и каждый вечер читаем ",
+                " BA> новые сообщения от друзей со всего ",
+                " BA> мира, отвечаем на вопросы и ",
+                " BA> делимся файлами.",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "cyrillic para cols79-prefix",
+            "body": "Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения\nот друзей со всего мира, отвечаем на вопросы и делимся файлами.\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые ",
+                " BA> сообщения от друзей со всего мира, отвечаем на вопросы и делимся файлами.",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "cyrillic para cols40-noprefix",
+            "body": "Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения\nот друзей со всего мира, отвечаем на вопросы и делимся файлами.\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "Мы давно пользуемся этой доской ",
+                "объявлений и каждый вечер читаем новые ",
+                "сообщения от друзей со всего мира, ",
+                "отвечаем на вопросы и делимся файлами.",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "cyrillic para cols79-noprefix",
+            "body": "Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения\nот друзей со всего мира, отвечаем на вопросы и делимся файлами.\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые ",
+                "сообщения от друзей со всего мира, отвечаем на вопросы и делимся файлами.",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "cyrillic quoted cols40-prefix",
+            "body": " XY> Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения\n XY> от друзей со всего мира, отвечаем на вопросы и делимся файлами.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> Мы давно пользуемся этой ",
+                " BA> XY> доской объявлений и каждый ",
+                " BA> XY> вечер читаем новые сообщения ",
+                " BA> XY> от друзей со всего мира, ",
+                " BA> XY> отвечаем на вопросы и делимся ",
+                " BA> XY> файлами."
+            ]
+        },
+        {
+            "name": "cyrillic quoted cols79-prefix",
+            "body": " XY> Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения\n XY> от друзей со всего мира, отвечаем на вопросы и делимся файлами.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> Мы давно пользуемся этой доской объявлений и каждый вечер читаем ",
+                " BA> XY> новые сообщения от друзей со всего мира, отвечаем на вопросы и ",
+                " BA> XY> делимся файлами."
+            ]
+        },
+        {
+            "name": "cyrillic quoted cols40-noprefix",
+            "body": " XY> Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения\n XY> от друзей со всего мира, отвечаем на вопросы и делимся файлами.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> Мы давно пользуемся этой доской ",
+                "XY> объявлений и каждый вечер читаем ",
+                "XY> новые сообщения от друзей со всего ",
+                "XY> мира, отвечаем на вопросы и делимся ",
+                "XY> файлами."
+            ]
+        },
+        {
+            "name": "cyrillic quoted cols79-noprefix",
+            "body": " XY> Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые сообщения\n XY> от друзей со всего мира, отвечаем на вопросы и делимся файлами.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> Мы давно пользуемся этой доской объявлений и каждый вечер читаем новые ",
+                "XY> сообщения от друзей со всего мира, отвечаем на вопросы и делимся файлами."
+            ]
+        },
+        {
+            "name": "greek line cols40-prefix",
+            "body": "Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> Χρησιμοποιούμε αυτό το σύστημα ",
+                " BA> πινάκων ανακοινώσεων εδώ και πολλά ",
+                " BA> χρόνια και κάθε βράδυ διαβάζουμε ",
+                " BA> νέα μηνύματα από φίλους σε όλο τον ",
+                " BA> κόσμο."
+            ]
+        },
+        {
+            "name": "greek line cols79-prefix",
+            "body": "Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια ",
+                " BA> και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο."
+            ]
+        },
+        {
+            "name": "greek line cols40-noprefix",
+            "body": "Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "Χρησιμοποιούμε αυτό το σύστημα πινάκων ",
+                "ανακοινώσεων εδώ και πολλά χρόνια και ",
+                "κάθε βράδυ διαβάζουμε νέα μηνύματα από ",
+                "φίλους σε όλο τον κόσμο."
+            ]
+        },
+        {
+            "name": "greek line cols79-noprefix",
+            "body": "Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια και ",
+                "κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο."
+            ]
+        },
+        {
+            "name": "greek para cols40-prefix",
+            "body": "Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια\nκαι κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> Χρησιμοποιούμε αυτό το σύστημα ",
+                " BA> πινάκων ανακοινώσεων εδώ και πολλά ",
+                " BA> χρόνια και κάθε βράδυ διαβάζουμε ",
+                " BA> νέα μηνύματα από φίλους σε όλο τον ",
+                " BA> κόσμο.",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "greek para cols79-prefix",
+            "body": "Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια\nκαι κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια ",
+                " BA> και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "greek para cols40-noprefix",
+            "body": "Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια\nκαι κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "Χρησιμοποιούμε αυτό το σύστημα πινάκων ",
+                "ανακοινώσεων εδώ και πολλά χρόνια και ",
+                "κάθε βράδυ διαβάζουμε νέα μηνύματα από ",
+                "φίλους σε όλο τον κόσμο.",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "greek para cols79-noprefix",
+            "body": "Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια\nκαι κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια και ",
+                "κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "greek quoted cols40-prefix",
+            "body": " XY> Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια\n XY> και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> Χρησιμοποιούμε αυτό το σύστημα ",
+                " BA> XY> πινάκων ανακοινώσεων εδώ και ",
+                " BA> XY> πολλά χρόνια και κάθε βράδυ ",
+                " BA> XY> διαβάζουμε νέα μηνύματα από ",
+                " BA> XY> φίλους σε όλο τον κόσμο."
+            ]
+        },
+        {
+            "name": "greek quoted cols79-prefix",
+            "body": " XY> Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια\n XY> και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά ",
+                " BA> XY> χρόνια και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον ",
+                " BA> XY> κόσμο."
+            ]
+        },
+        {
+            "name": "greek quoted cols40-noprefix",
+            "body": " XY> Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια\n XY> και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> Χρησιμοποιούμε αυτό το σύστημα ",
+                "XY> πινάκων ανακοινώσεων εδώ και πολλά ",
+                "XY> χρόνια και κάθε βράδυ διαβάζουμε ",
+                "XY> νέα μηνύματα από φίλους σε όλο τον ",
+                "XY> κόσμο."
+            ]
+        },
+        {
+            "name": "greek quoted cols79-noprefix",
+            "body": " XY> Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια\n XY> και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> Χρησιμοποιούμε αυτό το σύστημα πινάκων ανακοινώσεων εδώ και πολλά χρόνια",
+                "XY> και κάθε βράδυ διαβάζουμε νέα μηνύματα από φίλους σε όλο τον κόσμο."
+            ]
+        },
+        {
+            "name": "hebrew line cols40-prefix",
+            "body": "אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו קוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> אנחנו משתמשים במערכת הלוח הזאת כבר ",
+                " BA> שנים רבות וכל ערב אנחנו קוראים ",
+                " BA> הודעות חדשות מחברים מכל העולם ",
+                " BA> ועונים על שאלות."
+            ]
+        },
+        {
+            "name": "hebrew line cols79-prefix",
+            "body": "אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו קוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו קוראים הודעות ",
+                " BA> חדשות מחברים מכל העולם ועונים על שאלות."
+            ]
+        },
+        {
+            "name": "hebrew line cols40-noprefix",
+            "body": "אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו קוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "אנחנו משתמשים במערכת הלוח הזאת כבר שנים ",
+                "רבות וכל ערב אנחנו קוראים הודעות חדשות ",
+                "מחברים מכל העולם ועונים על שאלות."
+            ]
+        },
+        {
+            "name": "hebrew line cols79-noprefix",
+            "body": "אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו קוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו קוראים הודעות חדשות ",
+                "מחברים מכל העולם ועונים על שאלות."
+            ]
+        },
+        {
+            "name": "hebrew para cols40-prefix",
+            "body": "אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו\nקוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> אנחנו משתמשים במערכת הלוח הזאת כבר ",
+                " BA> שנים רבות וכל ערב אנחנו קוראים ",
+                " BA> הודעות חדשות מחברים מכל העולם ",
+                " BA> ועונים על שאלות.",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "hebrew para cols79-prefix",
+            "body": "אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו\nקוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו קוראים הודעות ",
+                " BA> חדשות מחברים מכל העולם ועונים על שאלות.",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "hebrew para cols40-noprefix",
+            "body": "אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו\nקוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "אנחנו משתמשים במערכת הלוח הזאת כבר שנים ",
+                "רבות וכל ערב אנחנו קוראים הודעות חדשות ",
+                "מחברים מכל העולם ועונים על שאלות.",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "hebrew para cols79-noprefix",
+            "body": "אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו\nקוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו קוראים הודעות חדשות ",
+                "מחברים מכל העולם ועונים על שאלות.",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "hebrew quoted cols40-prefix",
+            "body": " XY> אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו\n XY> קוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> אנחנו משתמשים במערכת הלוח הזאת ",
+                " BA> XY> כבר שנים רבות וכל ערב אנחנו ",
+                " BA> XY> קוראים הודעות חדשות מחברים מכל ",
+                " BA> XY> העולם ועונים על שאלות."
+            ]
+        },
+        {
+            "name": "hebrew quoted cols79-prefix",
+            "body": " XY> אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו\n XY> קוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו",
+                " BA> XY> קוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות."
+            ]
+        },
+        {
+            "name": "hebrew quoted cols40-noprefix",
+            "body": " XY> אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו\n XY> קוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> אנחנו משתמשים במערכת הלוח הזאת כבר ",
+                "XY> שנים רבות וכל ערב אנחנו קוראים ",
+                "XY> הודעות חדשות מחברים מכל העולם ",
+                "XY> ועונים על שאלות."
+            ]
+        },
+        {
+            "name": "hebrew quoted cols79-noprefix",
+            "body": " XY> אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו\n XY> קוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> אנחנו משתמשים במערכת הלוח הזאת כבר שנים רבות וכל ערב אנחנו",
+                "XY> קוראים הודעות חדשות מחברים מכל העולם ועונים על שאלות."
+            ]
+        },
+        {
+            "name": "arabic line cols40-prefix",
+            "body": "نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ رسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> نحن نستخدم نظام لوحة الإعلانات هذا ",
+                " BA> منذ سنوات عديدة وكل مساء نقرأ ",
+                " BA> رسائل جديدة من أصدقاء في جميع ",
+                " BA> أنحاء العالم ونجيب على الأسئلة."
+            ]
+        },
+        {
+            "name": "arabic line cols79-prefix",
+            "body": "نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ رسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ رسائل ",
+                " BA> جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة."
+            ]
+        },
+        {
+            "name": "arabic line cols40-noprefix",
+            "body": "نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ رسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "نحن نستخدم نظام لوحة الإعلانات هذا منذ ",
+                "سنوات عديدة وكل مساء نقرأ رسائل جديدة ",
+                "من أصدقاء في جميع أنحاء العالم ونجيب ",
+                "على الأسئلة."
+            ]
+        },
+        {
+            "name": "arabic line cols79-noprefix",
+            "body": "نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ رسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ رسائل جديدة ",
+                "من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة."
+            ]
+        },
+        {
+            "name": "arabic para cols40-prefix",
+            "body": "نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ\nرسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> نحن نستخدم نظام لوحة الإعلانات هذا ",
+                " BA> منذ سنوات عديدة وكل مساء نقرأ ",
+                " BA> رسائل جديدة من أصدقاء في جميع ",
+                " BA> أنحاء العالم ونجيب على الأسئلة.",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "arabic para cols79-prefix",
+            "body": "نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ\nرسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ رسائل ",
+                " BA> جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "arabic para cols40-noprefix",
+            "body": "نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ\nرسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "نحن نستخدم نظام لوحة الإعلانات هذا منذ ",
+                "سنوات عديدة وكل مساء نقرأ رسائل جديدة ",
+                "من أصدقاء في جميع أنحاء العالم ونجيب ",
+                "على الأسئلة.",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "arabic para cols79-noprefix",
+            "body": "نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ\nرسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ رسائل جديدة ",
+                "من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "arabic quoted cols40-prefix",
+            "body": " XY> نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ\n XY> رسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> نحن نستخدم نظام لوحة الإعلانات ",
+                " BA> XY> هذا منذ سنوات عديدة وكل مساء ",
+                " BA> XY> نقرأ رسائل جديدة من أصدقاء في ",
+                " BA> XY> جميع أنحاء العالم ونجيب على ",
+                " BA> XY> الأسئلة."
+            ]
+        },
+        {
+            "name": "arabic quoted cols79-prefix",
+            "body": " XY> نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ\n XY> رسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ",
+                " BA> XY> رسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة."
+            ]
+        },
+        {
+            "name": "arabic quoted cols40-noprefix",
+            "body": " XY> نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ\n XY> رسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> نحن نستخدم نظام لوحة الإعلانات هذا ",
+                "XY> منذ سنوات عديدة وكل مساء نقرأ رسائل ",
+                "XY> جديدة من أصدقاء في جميع أنحاء ",
+                "XY> العالم ونجيب على الأسئلة."
+            ]
+        },
+        {
+            "name": "arabic quoted cols79-noprefix",
+            "body": " XY> نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ\n XY> رسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> نحن نستخدم نظام لوحة الإعلانات هذا منذ سنوات عديدة وكل مساء نقرأ",
+                "XY> رسائل جديدة من أصدقاء في جميع أنحاء العالم ونجيب على الأسئلة."
+            ]
+        },
+        {
+            "name": "thai line cols40-prefix",
+            "body": "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+            "options": {
+                "cols": 40
+            },
+            "expected": [" BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว"]
+        },
+        {
+            "name": "thai line cols79-prefix",
+            "body": "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโ"
+            ]
+        },
+        {
+            "name": "thai line cols40-noprefix",
+            "body": "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": ["เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกค"]
+        },
+        {
+            "name": "thai line cols79-noprefix",
+            "body": "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก แล"
+            ]
+        },
+        {
+            "name": "thai para cols40-prefix",
+            "body": "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก\nและตอบคำถามต่างๆ ด้วยความสนุกสนาน\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว",
+                " BA> และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "thai para cols79-prefix",
+            "body": "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก\nและตอบคำถามต่างๆ ด้วยความสนุกสนาน\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโ",
+                " BA> และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "thai para cols40-noprefix",
+            "body": "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก\nและตอบคำถามต่างๆ ด้วยความสนุกสนาน\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกค",
+                "และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "thai para cols79-noprefix",
+            "body": "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก\nและตอบคำถามต่างๆ ด้วยความสนุกสนาน\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก",
+                "และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "thai quoted cols40-prefix",
+            "body": " XY> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก\n XY> และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ",
+                " BA> XY> ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก",
+                " BA> XY> และตอบคำถามต่างๆ ด้วยความสนุกสนาน"
+            ]
+        },
+        {
+            "name": "thai quoted cols79-prefix",
+            "body": " XY> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก\n XY> และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก",
+                " BA> XY> และตอบคำถามต่างๆ ด้วยความสนุกสนาน"
+            ]
+        },
+        {
+            "name": "thai quoted cols40-noprefix",
+            "body": " XY> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก\n XY> และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ",
+                "XY> ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก",
+                "XY> และตอบคำถามต่างๆ ด้วยความสนุกสนาน"
+            ]
+        },
+        {
+            "name": "thai quoted cols79-noprefix",
+            "body": " XY> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก\n XY> และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก",
+                "XY> และตอบคำถามต่างๆ ด้วยความสนุกสนาน"
+            ]
+        },
+        {
+            "name": "combining line cols40-prefix",
+            "body": "Café society, résumé writing and the naïve exécution of a long line of text that will need to wrap somewhere.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [" BA> Café society, résumé writing and"]
+        },
+        {
+            "name": "combining line cols79-prefix",
+            "body": "Café society, résumé writing and the naïve exécution of a long line of text that will need to wrap somewhere.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> Café society, résumé writing and the naïve exécution of a long line o"
+            ]
+        },
+        {
+            "name": "combining line cols40-noprefix",
+            "body": "Café society, résumé writing and the naïve exécution of a long line of text that will need to wrap somewhere.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": ["Café society, résumé writing and the "]
+        },
+        {
+            "name": "combining line cols79-noprefix",
+            "body": "Café society, résumé writing and the naïve exécution of a long line of text that will need to wrap somewhere.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "Café society, résumé writing and the naïve exécution of a long line of tex"
+            ]
+        },
+        {
+            "name": "combining para cols40-prefix",
+            "body": "Café society, résumé writing and the naïve exécution\nof a long line of text that will need to wrap somewhere.\n\nSecond paragraph.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> Café society, résumé writing and",
+                " BA> of a long line of text that will ",
+                " BA> need to wrap somewhere.",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "combining para cols79-prefix",
+            "body": "Café society, résumé writing and the naïve exécution\nof a long line of text that will need to wrap somewhere.\n\nSecond paragraph.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> Café society, résumé writing and the naïve exécution",
+                " BA> of a long line of text that will need to wrap somewhere.",
+                " BA> ",
+                " BA> Second paragraph."
+            ]
+        },
+        {
+            "name": "combining para cols40-noprefix",
+            "body": "Café society, résumé writing and the naïve exécution\nof a long line of text that will need to wrap somewhere.\n\nSecond paragraph.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "Café society, résumé writing and the ",
+                "of a long line of text that will need ",
+                "to wrap somewhere.",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "combining para cols79-noprefix",
+            "body": "Café society, résumé writing and the naïve exécution\nof a long line of text that will need to wrap somewhere.\n\nSecond paragraph.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "Café society, résumé writing and the naïve exécution",
+                "of a long line of text that will need to wrap somewhere.",
+                "",
+                "Second paragraph."
+            ]
+        },
+        {
+            "name": "combining quoted cols40-prefix",
+            "body": " XY> Café society, résumé writing and the naïve exécution\n XY> of a long line of text that will need to wrap somewhere.",
+            "options": {
+                "cols": 40
+            },
+            "expected": [
+                " BA> XY> Café society, résumé writing ",
+                " BA> XY> and the naïve exécution",
+                " BA> XY> of a long line of text that ",
+                " BA> XY> will need to wrap somewhere."
+            ]
+        },
+        {
+            "name": "combining quoted cols79-prefix",
+            "body": " XY> Café society, résumé writing and the naïve exécution\n XY> of a long line of text that will need to wrap somewhere.",
+            "options": {
+                "cols": 79
+            },
+            "expected": [
+                " BA> XY> Café society, résumé writing and the naïve exécution",
+                " BA> XY> of a long line of text that will need to wrap somewhere."
+            ]
+        },
+        {
+            "name": "combining quoted cols40-noprefix",
+            "body": " XY> Café society, résumé writing and the naïve exécution\n XY> of a long line of text that will need to wrap somewhere.",
+            "options": {
+                "cols": 40,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> Café society, résumé writing and ",
+                "XY> the naïve exécution",
+                "XY> of a long line of text that will ",
+                "XY> need to wrap somewhere."
+            ]
+        },
+        {
+            "name": "combining quoted cols79-noprefix",
+            "body": " XY> Café society, résumé writing and the naïve exécution\n XY> of a long line of text that will need to wrap somewhere.",
+            "options": {
+                "cols": 79,
+                "includePrefix": false
+            },
+            "expected": [
+                "XY> Café society, résumé writing and the naïve exécution",
+                "XY> of a long line of text that will need to wrap somewhere."
+            ]
+        }
+    ]
+}
