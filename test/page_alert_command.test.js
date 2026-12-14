@@ -109,11 +109,25 @@ function waitForFile(file, ms, cb) {
     check();
 }
 
+//  only a real process id: 0 or a negative one would signal a group,
+//  this test runner's among them
 function killQuietly(pid) {
+    if (!Number.isInteger(pid) || pid <= 0) {
+        return;
+    }
     try {
         process.kill(pid, 'SIGKILL');
     } catch (e) {
         //  already gone
+    }
+}
+
+//  the background process |file|'s script left, if it got that far
+function backgroundPidOf(file) {
+    try {
+        return Number(fs.readFileSync(file + '.pid', 'utf8'));
+    } catch (e) {
+        return 0;
     }
 }
 
@@ -610,9 +624,9 @@ describe('page_sysop: running the page alert command', function () {
             }
             if (err) {
                 failed = true;
-                if (bgPid) {
-                    killQuietly(bgPid);
-                }
+                //  a failure before its pid was read leaves it running, and
+                //  holding the guard, into the next test: look it up
+                killQuietly(bgPid || backgroundPidOf(out));
                 return done(err);
             }
             if (0 === --pending) {
@@ -687,8 +701,13 @@ describe('page_sysop: running the page alert command', function () {
         const fail = err => {
             if (!failed) {
                 failed = true;
-                if (bgPid) {
-                    killQuietly(bgPid);
+                killQuietly(bgPid || backgroundPidOf(outA));
+                //  B, if it is waiting, ends rather than holding the guard
+                //  into the next test
+                try {
+                    releaseB();
+                } catch (e) {
+                    //  the temp dir is gone
                 }
                 return done(err);
             }
