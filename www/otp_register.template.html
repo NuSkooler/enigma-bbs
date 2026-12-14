@@ -10,10 +10,10 @@
 	<body>
         <p>
             Your OTP secret:<br>
-            <b>%SECRET%</b>
+            <b>%SECRET_BASE32%</b>
         </p>
         <script>
-            if('googleAuth' == '%OTP_TYPE%') {
+            if('%QR_IMG_DATA%' != '') {
                 document.write('QR Code:<br>');
                 document.write('<img src="%QR_IMG_DATA%"/>');
             }

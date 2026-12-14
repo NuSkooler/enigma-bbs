@@ -11,6 +11,14 @@ The `user_2fa_otp_config` module provides opt-in, configuration, and viewing of 
 By default, the 2FA/OTP configuration menu may only be accessed by users connected securely (ACS `SC`). It is highly recommended to leave this default as accessing these settings over a plain-text connection could expose private secrets!
 :::
 
+### Choosing an OTP type
+* `googleAuth`: works with every authenticator app. Use it unless you have a reason not to.
+* `rfc6238_TOTP` (time-based) and `rfc4266_HOTP` (counter-based) use SHA-256. Some apps, Google Authenticator among them, ignore the algorithm in the QR code and always use SHA-1, so their codes will never be accepted. Use an app that supports SHA-256 (for example Aegis, 2FAS or FreeOTP), or the `googleAuth` type.
+
+For these two types the QR code and the secret shown to type into an app are the board's secret written in base32, which is what apps expect. The secret stored for the account is not changed by this.
+
+The in-BBS screen draws the QR code with text characters. If it would be taller than the caller's terminal, the screen shows the secret to type in instead (for HOTP with the counter to start from), since a code with its top scrolled away cannot be scanned. A long board name makes the code taller.
+
 ## Configuration
 
 ### Config Block
@@ -46,6 +54,7 @@ Overrides default status text for various conditions. Available keys:
 * `saveEmailSent`
 * `saveError`
 * `qrNotAvail`
+* `qrTooTall`: Shown above the secret when the QR code would not fit on the caller's terminal.
 * `emailRequired`
 
 ## Theming
@@ -74,4 +83,5 @@ The landing page template is pointed to by `users.twoFactorAuth.otp.registerPage
 * `%OTP_TYPE%`: OTP type such as `googleAuth`.
 * `%POST_URL%`: URL to POST form to.
 * `%QR_IMG_DATA%`: QR code in URL image data format. Not always available depending on OTP type and will be set to blank in these cases.
-* `%SECRET%`: Secret for manual entry.
+* `%SECRET_BASE32%`: Secret for manual entry into an authenticator app, in base32. Show this one to the user. For `googleAuth` it is the same as `%SECRET%`.
+* `%SECRET%`: The secret as the board stores and checks it. Keep it in the form's hidden `secret` field, which is posted back to confirm the registration. For `rfc6238_TOTP` and `rfc4266_HOTP` it is not what an app takes: show `%SECRET_BASE32%` instead.
