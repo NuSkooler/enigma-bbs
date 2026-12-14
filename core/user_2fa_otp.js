@@ -33,6 +33,14 @@ const OTPTypes = (exports.OTPTypes = {
 
 const Base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
+//  logged when it is up (this module can load before it)
+function logWarn(obj, msg) {
+    const log = require('./logger.js').log;
+    if (log) {
+        log.warn(obj, msg);
+    }
+}
+
 //
 //  otplib 13, loaded on first use: modules that only need OTPTypes (config
 //  checks, oputil) load this one without it. Its TOTP and HOTP packages,
@@ -99,6 +107,8 @@ function otpFromType(otpType) {
     try {
         otplibModule();
     } catch (e) {
+        //  no OTP type works, so every 2FA login fails: say why
+        logWarn({ error: e.message }, 'Failed to load the one-time password library');
         return;
     }
 
@@ -157,7 +167,7 @@ function base32Decode(str) {
 
 //  The HMAC key |secret| stands for, the bytes codes are made with
 function keyOf(otp, secret) {
-    if ('string' !== typeof secret) {
+    if ('string' !== typeof secret || '' === secret) {
         throw Errors.Invalid('OTP secret is not text');
     }
     if (otp.base32Secret) {
@@ -216,11 +226,21 @@ function verifyCode(otp, token, secret, options) {
     if (code.length !== otp.digits || !/^\d+$/.test(code)) {
         return null;
     }
+    let key;
     try {
-        const { lib, opts } = otplibFor(otp, secret);
-        const result = lib.verifySync(Object.assign(opts, options, { token: code }));
+        key = otplibFor(otp, secret);
+    } catch (e) {
+        //  a secret that makes no key (not base32, empty): no code is its
+        return null;
+    }
+    try {
+        const result = key.lib.verifySync(
+            Object.assign(key.opts, options, { token: code })
+        );
         return result && result.valid ? result : null;
     } catch (e) {
+        //  refused, but a fault here would refuse every code: say so
+        logWarn({ error: e.message, otpType: otp.type }, 'OTP verification failed');
         return null;
     }
 }
@@ -338,12 +358,16 @@ function hotpCounterOf(otp, token, secret, next) {
     if (otp.timeBased) {
         return null;
     }
+    const from = Number(next);
+    if (!Number.isSafeInteger(from) || from < 0) {
+        return null;
+    }
     //  from |next| up, the first counter whose code it is
     const result = verifyCode(otp, token, secret, {
-        counter: next,
+        counter: from,
         counterTolerance: [0, HotpLookAhead],
     });
-    return result ? next + result.delta : null;
+    return result ? from + result.delta : null;
 }
 
 //

@@ -77,6 +77,60 @@ const GoogleAuth = {
             2000000000: '279037',
         },
     },
+    //  '=' padding is the end of the secret
+    'JBSWY3DPEHPK3PXP====': {
+        codes: {
+            59: '996554',
+            1111111109: '071271',
+            1111111111: '358462',
+            1234567890: '742275',
+            1797120017: '590881',
+            2000000000: '890699',
+        },
+    },
+    //  an odd length: the bits that make no whole byte are dropped
+    JBSWY3DPEHPK3PX: {
+        codes: {
+            59: '168059',
+            1111111109: '393783',
+            1111111111: '691038',
+            1234567890: '865301',
+            1797120017: '297574',
+            2000000000: '559346',
+        },
+    },
+    //  9 bytes, padded; 10 bytes ('abcdefghij'), not
+    MFRGGZDFMZTWQ2I: {
+        codes: {
+            59: '404053',
+            1111111109: '559505',
+            1111111111: '123553',
+            1234567890: '413990',
+            1797120017: '812920',
+            2000000000: '460789',
+        },
+    },
+    MFRGGZDFMZTWQ2LK: {
+        codes: {
+            59: '765705',
+            1111111109: '319116',
+            1111111111: '100631',
+            1234567890: '434900',
+            1797120017: '681107',
+            2000000000: '443123',
+        },
+    },
+    //  one character: no whole byte, so an empty key
+    A: {
+        codes: {
+            59: '812658',
+            1111111109: '743009',
+            1111111111: '762433',
+            1234567890: '712049',
+            1797120017: '219849',
+            2000000000: '543824',
+        },
+    },
     //  6 bytes ('foobar'): padded as the board always has
     MZXW6YTBOI: {
         codes: {
@@ -381,6 +435,44 @@ describe('2FA OTP golden vectors', () => {
             });
         }
 
+        it('a code given as a number is its digits', () => {
+            const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+            const otp = otpMod.otpFromType('googleAuth');
+            at(59, () => {
+                assert.equal(otpMod.totpTimeStepOf(otp, 287082, secret), 1);
+            });
+            //  a leading zero lost is a code too short
+            at(1234567890, () => {
+                assert.equal(otpMod.totpTimeStepOf(otp, 5924, secret), null);
+                assert.equal(
+                    otpMod.totpTimeStepOf(otp, '005924', secret),
+                    step(1234567890)
+                );
+            });
+        });
+
+        it('no code is accepted for an empty secret, or a googleAuth one that is not base32', () => {
+            for (const type of ['googleAuth', 'rfc6238_TOTP', 'rfc4266_HOTP']) {
+                const otp = otpMod.otpFromType(type);
+                assert.throws(() => otp.generate('', 0));
+                //  the code an all-zero key makes
+                const zeroKey = at(59, () =>
+                    otpMod.otpFromType('googleAuth').generate('A')
+                );
+                at(59, () => {
+                    assert.equal(otpMod.totpTimeStepOf(otp, zeroKey, ''), null, type);
+                    assert.equal(otpMod.hotpCounterOf(otp, zeroKey, '', 0), null, type);
+                });
+            }
+            const otp = otpMod.otpFromType('googleAuth');
+            for (const secret of ['AB CD', 'CB--', '0u', 'JBSWY3DPEHPK3PX1']) {
+                assert.throws(() => otp.generate(secret), secret);
+                at(59, () => {
+                    assert.equal(otpMod.totpTimeStepOf(otp, '000000', secret), null);
+                });
+            }
+        });
+
         it('a code for one type is not accepted by another', () => {
             const secret = 'Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFi';
             const totpCode = Totp[secret].codes[1111111111];
@@ -428,6 +520,10 @@ describe('2FA OTP golden vectors', () => {
                 assert.equal(counterOf(0, 2), null, 'well behind');
                 assert.equal(counterOf(5, 12), null, 'behind, used or skipped');
                 assert.equal(counterOf(12, 12), 12);
+                //  the counter is a number, however the next one was given
+                assert.strictEqual(counterOf(3, '0'), 3);
+                assert.equal(counterOf(3, -1), null, 'no counter is negative');
+                assert.equal(counterOf(3, 'x'), null);
             });
 
             it(`${secret}: only the six digits themselves`, () => {
