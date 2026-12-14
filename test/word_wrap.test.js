@@ -270,4 +270,20 @@ describe('wordWrapText', () => {
             });
         });
     });
+
+    it("reports each line's length as shown, trailing spaces included", () => {
+        const { ansiRenderStringLength } = require('../core/string_util.js');
+        ['ab ', 'ab   ', '   ', 'abcd efgh ', 'the quick brown fox ', '日本 語 '].forEach(
+            text => {
+                [3, 5, 9, 20].forEach(width => {
+                    const { wrapped, renderLen } = wordWrapText(text, { width });
+                    assert.deepEqual(
+                        renderLen,
+                        wrapped.map(l => ansiRenderStringLength(l)),
+                        `${width}: "${text}"`
+                    );
+                });
+            }
+        );
+    });
 });

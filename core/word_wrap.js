@@ -249,6 +249,7 @@ function wordWrapText(text, options) {
         appendWord(word, wordStart);
     } else if (pending && result.renderLen[i] + pendingLen <= options.width) {
         result.wrapped[i] += pending; //  spaces that end the text, if they fit
+        result.renderLen[i] += pendingLen;
     }
 
     return result;
