@@ -51,7 +51,8 @@ function makeLog() {
 //  file named by its first argument. It reads stdin to its end first, so it
 //  hangs if stdin is left open. It is run through its #! line.
 //    --slow        take 500ms over it
-//    --hold        take 1500ms over it
+//    --until       wait until a file named like the output file plus ".go"
+//                  exists, so the test decides when it finishes
 //    --background  leave a process behind holding stdout/stderr open; its pid
 //                  is written next to the output file
 function writeRecorderScript(dir) {
@@ -77,11 +78,15 @@ process.stdin.on('end', () => {
         fs.writeFileSync(out + '.pid', String(bg.pid));
         bg.unref();
     }
-    const delay = args.includes('--hold') ? 1500 : args.includes('--slow') ? 500 : 0;
-    setTimeout(() => {
+    const finish = () => {
         fs.writeFileSync(out + '.tmp', JSON.stringify({ args, env }));
         fs.renameSync(out + '.tmp', out);
-    }, delay);
+    };
+    if (args.includes('--until')) {
+        const poll = () => (fs.existsSync(out + '.go') ? finish() : setTimeout(poll, 20));
+        return poll();
+    }
+    setTimeout(finish, args.includes('--slow') ? 500 : 0);
 });
 `,
         { mode: 0o755 }
@@ -102,6 +107,14 @@ function waitForFile(file, ms, cb) {
         setTimeout(check, 20);
     };
     check();
+}
+
+function killQuietly(pid) {
+    try {
+        process.kill(pid, 'SIGKILL');
+    } catch (e) {
+        //  already gone
+    }
 }
 
 //  untrusted message text that would run a command if a shell ever saw it
@@ -573,77 +586,64 @@ describe('page_sysop: running the page alert command', function () {
         });
     });
 
-    it('a process left in the background does not hold the guard', done => {
+    //  Every test here waits for each command it starts to finish: the guard
+    //  is module state, and a run left going would make the next test's first
+    //  page be skipped.
+    //
+    //  The background process lives 20s; if the guard were held until its
+    //  output closed, nothing would be released for that long. The 10s waits
+    //  below (for a process to start, and for the guard) are generous for a
+    //  loaded machine and stay well inside that, so they still catch it.
+    const GuardWaitMs = 10000;
+
+    it('a process left in the background does not hold the guard', function (done) {
+        this.timeout(30000);
         const out = outFile();
+        const out2 = outFile();
         const page = { userName: 'bob', nodeId: 1, message: 'x', sessionId: 's' };
         let bgPid;
+        let pending = 2; //  the first command's callback, and the second's
+        let failed = false;
+        const finish = err => {
+            if (failed) {
+                return;
+            }
+            if (err) {
+                failed = true;
+                if (bgPid) {
+                    killQuietly(bgPid);
+                }
+                return done(err);
+            }
+            if (0 === --pending) {
+                return done();
+            }
+        };
+
         runPageAlertCommand(
             `${q(script)} ${q(out)} --background`,
             page,
             makeLog(),
-            () => {
+            (err, result) => {
+                if (result && result.skipped) {
+                    return finish(new Error('the first command was skipped'));
+                }
                 //  only once the background process is gone: its stdout closes
-                return done();
+                return finish();
             }
         );
-        waitForFile(out, 5000, err => {
-            assert.ifError(err);
+
+        waitForFile(out, GuardWaitMs, err => {
+            if (err) {
+                return finish(err);
+            }
             bgPid = Number(fs.readFileSync(out + '.pid', 'utf8'));
             //  the script has exited (or is about to): a new page runs
             const start = Date.now();
             const tryAgain = () => {
-                const out2 = outFile();
-                runPageAlertCommand(`${q(script)} ${q(out2)}`, page, makeLog(), () => {});
-                waitForFile(out2, 300, err2 => {
-                    if (err2 && Date.now() - start < 3000) {
-                        return tryAgain();
-                    }
-                    assert.ifError(err2);
-                    process.kill(bgPid, 'SIGKILL');
-                });
-            };
-            tryAgain();
-        });
-    });
-
-    it("an earlier run's late callback does not release a newer run's guard", done => {
-        const page = { userName: 'bob', nodeId: 1, message: 'x', sessionId: 's' };
-        const outA = outFile();
-        const outB = outFile();
-        let bgPid;
-        let bDone = false;
-
-        //  A exits at once but leaves a process holding its output, so its
-        //  callback comes only when that process is killed below
-        runPageAlertCommand(
-            `${q(script)} ${q(outA)} --background`,
-            page,
-            makeLog(),
-            () => {
-                //  B still holds the guard: a new page must be skipped
-                assert.equal(bDone, false);
-                runPageAlertCommand(
-                    `${q(script)} ${q(outFile())}`,
-                    page,
-                    makeLog(),
-                    (err, result) => {
-                        assert.ifError(err);
-                        assert.deepEqual(result, { skipped: true });
-                    }
-                );
-            }
-        );
-
-        waitForFile(outA, 5000, err => {
-            assert.ifError(err);
-            bgPid = Number(fs.readFileSync(outA + '.pid', 'utf8'));
-
-            //  B starts once A has exited, and holds the guard for 1.5s
-            const start = Date.now();
-            const startB = () => {
                 let skipped = false;
                 runPageAlertCommand(
-                    `${q(script)} ${q(outB)} --hold`,
+                    `${q(script)} ${q(out2)}`,
                     page,
                     makeLog(),
                     (err2, result) => {
@@ -651,13 +651,120 @@ describe('page_sysop: running the page alert command', function () {
                             skipped = true;
                             return;
                         }
-                        assert.ifError(err2);
-                        bDone = true;
+                        killQuietly(bgPid);
+                        if (err2) {
+                            return finish(err2);
+                        }
+                        if (!fs.existsSync(out2)) {
+                            return finish(new Error('the second command did not run'));
+                        }
+                        return finish();
+                    }
+                );
+                if (skipped) {
+                    if (Date.now() - start > GuardWaitMs) {
+                        return finish(
+                            new Error('the first command never released the guard')
+                        );
+                    }
+                    return setTimeout(tryAgain, 20);
+                }
+            };
+            tryAgain();
+        });
+    });
+
+    it("an earlier run's late callback does not release a newer run's guard", function (done) {
+        this.timeout(30000);
+        const page = { userName: 'bob', nodeId: 1, message: 'x', sessionId: 's' };
+        const outA = outFile();
+        const outB = outFile();
+        const releaseB = () => fs.writeFileSync(outB + '.go', '');
+        let bgPid;
+        let aCalledBack = false;
+        let probeError = null;
+        let failed = false;
+        const fail = err => {
+            if (!failed) {
+                failed = true;
+                if (bgPid) {
+                    killQuietly(bgPid);
+                }
+                return done(err);
+            }
+        };
+
+        //  A exits at once but leaves a process holding its output, so its
+        //  callback comes only when that process is killed below
+        runPageAlertCommand(
+            `${q(script)} ${q(outA)} --background`,
+            page,
+            makeLog(),
+            (err, result) => {
+                if (result && result.skipped) {
+                    return fail(
+                        new Error('A was skipped: an earlier run still holds the guard')
+                    );
+                }
+                aCalledBack = true;
+                //  B still holds the guard (it waits for releaseB): a new page
+                //  must be skipped, and is reported at once
+                let probe;
+                runPageAlertCommand(
+                    `${q(script)} ${q(outFile())}`,
+                    page,
+                    makeLog(),
+                    (err2, result2) => {
+                        if (!probe) {
+                            probe = { err: err2, result: result2 };
+                        }
+                    }
+                );
+                if (!probe || probe.err || !probe.result || !probe.result.skipped) {
+                    probeError = new Error(
+                        "A's callback released B's guard: a new page was not skipped"
+                    );
+                }
+                return releaseB();
+            }
+        );
+
+        waitForFile(outA, GuardWaitMs, err => {
+            if (err) {
+                return fail(err);
+            }
+            bgPid = Number(fs.readFileSync(outA + '.pid', 'utf8'));
+
+            //  B starts once A has exited, and holds the guard until A's
+            //  callback has been checked
+            const start = Date.now();
+            const startB = () => {
+                let skipped = false;
+                runPageAlertCommand(
+                    `${q(script)} ${q(outB)} --until`,
+                    page,
+                    makeLog(),
+                    (err2, result) => {
+                        if (result && result.skipped) {
+                            skipped = true;
+                            return;
+                        }
+                        if (failed) {
+                            return;
+                        }
+                        if (err2 || probeError) {
+                            return fail(err2 || probeError);
+                        }
+                        if (!aCalledBack) {
+                            return fail(new Error("B finished before A's callback"));
+                        }
                         return done();
                     }
                 );
                 if (skipped) {
-                    assert.ok(Date.now() - start < 3000, 'A never released the guard');
+                    if (Date.now() - start > GuardWaitMs) {
+                        return fail(new Error('A never released the guard'));
+                    }
                     return setTimeout(startB, 20);
                 }
                 //  B is running: now let A's callback arrive
