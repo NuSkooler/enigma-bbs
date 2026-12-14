@@ -843,7 +843,13 @@
             "options": {
                 "cols": 40
             },
-            "expected": [" BA> Great to see everyone here 👋🏽 the"]
+            "expected": [
+                " BA> Great to see everyone here 👋🏽 ",
+                " BA> the whole family 👨‍👩‍👧‍👦 joined ",
+                " BA> in 🎉 and we had pizza 🍕🍕 and ",
+                " BA> the cat 🐈‍⬛ watched from the ",
+                " BA> window 🪟 all night long 🌙"
+            ]
         },
         {
             "name": "emoji line cols79-prefix",
@@ -852,7 +858,9 @@
                 "cols": 79
             },
             "expected": [
-                " BA> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 "
+                " BA> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 ",
+                " BA> and we had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all ",
+                " BA> night long 🌙"
             ]
         },
         {
@@ -862,7 +870,13 @@
                 "cols": 40,
                 "includePrefix": false
             },
-            "expected": ["Great to see everyone here 👋🏽 the whol"]
+            "expected": [
+                "Great to see everyone here 👋🏽 the ",
+                "whole family 👨‍👩‍👧‍👦 joined in 🎉 and ",
+                "we had pizza 🍕🍕 and the cat 🐈‍⬛ ",
+                "watched from the window 🪟 all night ",
+                "long 🌙"
+            ]
         },
         {
             "name": "emoji line cols79-noprefix",
@@ -872,7 +886,8 @@
                 "includePrefix": false
             },
             "expected": [
-                "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and w"
+                "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we ",
+                "had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙"
             ]
         },
         {
@@ -882,8 +897,11 @@
                 "cols": 40
             },
             "expected": [
-                " BA> Great to see everyone here 👋🏽 the",
-                " BA> had pizza 🍕🍕 and the cat 🐈‍⬛ wat",
+                " BA> Great to see everyone here 👋🏽 ",
+                " BA> the whole family 👨‍👩‍👧‍👦 joined ",
+                " BA> in 🎉 and we had pizza 🍕🍕 and ",
+                " BA> the cat 🐈‍⬛ watched from the ",
+                " BA> window 🪟 all night long 🌙",
                 " BA> ",
                 " BA> Second paragraph."
             ]
@@ -896,7 +914,8 @@
             },
             "expected": [
                 " BA> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 ",
-                " BA> had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long ",
+                " BA> and we had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all ",
+                " BA> night long 🌙",
                 " BA> ",
                 " BA> Second paragraph."
             ]
@@ -909,8 +928,11 @@
                 "includePrefix": false
             },
             "expected": [
-                "Great to see everyone here 👋🏽 the whol",
-                "had pizza 🍕🍕 and the cat 🐈‍⬛ watched ",
+                "Great to see everyone here 👋🏽 the ",
+                "whole family 👨‍👩‍👧‍👦 joined in 🎉 and ",
+                "we had pizza 🍕🍕 and the cat 🐈‍⬛ ",
+                "watched from the window 🪟 all night ",
+                "long 🌙",
                 "",
                 "Second paragraph."
             ]
@@ -923,7 +945,7 @@
                 "includePrefix": false
             },
             "expected": [
-                "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and w",
+                "Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and we ",
                 "had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙",
                 "",
                 "Second paragraph."
@@ -938,10 +960,10 @@
             "expected": [
                 " BA> XY> Great to see everyone here ",
                 " BA> XY> 👋🏽 the whole family 👨‍👩‍👧‍👦 ",
-                " BA> XY> joined in 🎉 and we",
-                " BA> XY> had pizza 🍕🍕 and the cat 🐈‍⬛ ",
-                " BA> XY> watched from the window 🪟 all ",
-                " BA> XY> night long 🌙"
+                " BA> XY> joined in 🎉 and we had pizza ",
+                " BA> XY> 🍕🍕 and the cat 🐈‍⬛ watched ",
+                " BA> XY> from the window 🪟 all night ",
+                " BA> XY> long 🌙"
             ]
         },
         {
@@ -952,9 +974,8 @@
             },
             "expected": [
                 " BA> XY> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in ",
-                " BA> XY> 🎉 and we",
-                " BA> XY> had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night ",
-                " BA> XY> long 🌙"
+                " BA> XY> 🎉 and we had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 ",
+                " BA> XY> all night long 🌙"
             ]
         },
         {
@@ -967,9 +988,8 @@
             "expected": [
                 "XY> Great to see everyone here 👋🏽 the ",
                 "XY> whole family 👨‍👩‍👧‍👦 joined in 🎉 ",
-                "XY> and we",
-                "XY> had pizza 🍕🍕 and the cat 🐈‍⬛ ",
-                "XY> watched from the window 🪟 all ",
+                "XY> and we had pizza 🍕🍕 and the cat ",
+                "XY> 🐈‍⬛ watched from the window 🪟 all ",
                 "XY> night long 🌙"
             ]
         },
@@ -982,8 +1002,8 @@
             },
             "expected": [
                 "XY> Great to see everyone here 👋🏽 the whole family 👨‍👩‍👧‍👦 joined in 🎉 and ",
-                "XY> we",
-                "XY> had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night long 🌙"
+                "XY> we had pizza 🍕🍕 and the cat 🐈‍⬛ watched from the window 🪟 all night ",
+                "XY> long 🌙"
             ]
         },
         {
@@ -1634,7 +1654,11 @@
             "options": {
                 "cols": 40
             },
-            "expected": [" BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว"]
+            "expected": [
+                " BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ",
+                " BA> ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก ",
+                " BA> และตอบคำถามต่างๆ ด้วยความสนุกสนาน"
+            ]
         },
         {
             "name": "thai line cols79-prefix",
@@ -1643,7 +1667,8 @@
                 "cols": 79
             },
             "expected": [
-                " BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโ"
+                " BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก ",
+                " BA> และตอบคำถามต่างๆ ด้วยความสนุกสนาน"
             ]
         },
         {
@@ -1653,7 +1678,11 @@
                 "cols": 40,
                 "includePrefix": false
             },
-            "expected": ["เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกค"]
+            "expected": [
+                "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ",
+                "ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก ",
+                "และตอบคำถามต่างๆ ด้วยความสนุกสนาน"
+            ]
         },
         {
             "name": "thai line cols79-noprefix",
@@ -1663,7 +1692,8 @@
                 "includePrefix": false
             },
             "expected": [
-                "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก แล"
+                "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก และตอบคำถามต่างๆ ",
+                "ด้วยความสนุกสนาน"
             ]
         },
         {
@@ -1673,7 +1703,8 @@
                 "cols": 40
             },
             "expected": [
-                " BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว",
+                " BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ",
+                " BA> ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก ",
                 " BA> และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
                 " BA> ",
                 " BA> Second paragraph."
@@ -1686,7 +1717,7 @@
                 "cols": 79
             },
             "expected": [
-                " BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโ",
+                " BA> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก ",
                 " BA> และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
                 " BA> ",
                 " BA> Second paragraph."
@@ -1700,7 +1731,8 @@
                 "includePrefix": false
             },
             "expected": [
-                "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกค",
+                "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ",
+                "ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก ",
                 "และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
                 "",
                 "Second paragraph."
@@ -1714,8 +1746,8 @@
                 "includePrefix": false
             },
             "expected": [
-                "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก",
-                "และตอบคำถามต่างๆ ด้วยความสนุกสนาน",
+                "เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก และตอบคำถามต่างๆ ",
+                "ด้วยความสนุกสนาน",
                 "",
                 "Second paragraph."
             ]
@@ -1752,7 +1784,7 @@
             },
             "expected": [
                 "XY> เราใช้ระบบกระดานข่าวนี้มาหลายปีแล้ว ",
-                "XY> ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก",
+                "XY> ทุกคืนเราอ่านข้อความใหม่จากเพื่อนทั่วโลก ",
                 "XY> และตอบคำถามต่างๆ ด้วยความสนุกสนาน"
             ]
         },
@@ -1774,7 +1806,12 @@
             "options": {
                 "cols": 40
             },
-            "expected": [" BA> Café society, résumé writing and"]
+            "expected": [
+                " BA> Café society, résumé writing and ",
+                " BA> the naïve exécution of a long line ",
+                " BA> of text that will need to wrap ",
+                " BA> somewhere."
+            ]
         },
         {
             "name": "combining line cols79-prefix",
@@ -1783,7 +1820,8 @@
                 "cols": 79
             },
             "expected": [
-                " BA> Café society, résumé writing and the naïve exécution of a long line o"
+                " BA> Café society, résumé writing and the naïve exécution of a long line of ",
+                " BA> text that will need to wrap somewhere."
             ]
         },
         {
@@ -1793,7 +1831,11 @@
                 "cols": 40,
                 "includePrefix": false
             },
-            "expected": ["Café society, résumé writing and the "]
+            "expected": [
+                "Café society, résumé writing and the ",
+                "naïve exécution of a long line of text ",
+                "that will need to wrap somewhere."
+            ]
         },
         {
             "name": "combining line cols79-noprefix",
@@ -1803,7 +1845,8 @@
                 "includePrefix": false
             },
             "expected": [
-                "Café society, résumé writing and the naïve exécution of a long line of tex"
+                "Café society, résumé writing and the naïve exécution of a long line of text ",
+                "that will need to wrap somewhere."
             ]
         },
         {
@@ -1813,9 +1856,10 @@
                 "cols": 40
             },
             "expected": [
-                " BA> Café society, résumé writing and",
-                " BA> of a long line of text that will ",
-                " BA> need to wrap somewhere.",
+                " BA> Café society, résumé writing and ",
+                " BA> the naïve exécution of a long line ",
+                " BA> of text that will need to wrap ",
+                " BA> somewhere.",
                 " BA> ",
                 " BA> Second paragraph."
             ]
@@ -1827,8 +1871,8 @@
                 "cols": 79
             },
             "expected": [
-                " BA> Café society, résumé writing and the naïve exécution",
-                " BA> of a long line of text that will need to wrap somewhere.",
+                " BA> Café society, résumé writing and the naïve exécution of a long line of ",
+                " BA> text that will need to wrap somewhere.",
                 " BA> ",
                 " BA> Second paragraph."
             ]
@@ -1842,8 +1886,8 @@
             },
             "expected": [
                 "Café society, résumé writing and the ",
-                "of a long line of text that will need ",
-                "to wrap somewhere.",
+                "naïve exécution of a long line of text ",
+                "that will need to wrap somewhere.",
                 "",
                 "Second paragraph."
             ]
@@ -1856,8 +1900,8 @@
                 "includePrefix": false
             },
             "expected": [
-                "Café society, résumé writing and the naïve exécution",
-                "of a long line of text that will need to wrap somewhere.",
+                "Café society, résumé writing and the naïve exécution of a long line of text ",
+                "that will need to wrap somewhere.",
                 "",
                 "Second paragraph."
             ]
@@ -1870,9 +1914,9 @@
             },
             "expected": [
                 " BA> XY> Café society, résumé writing ",
-                " BA> XY> and the naïve exécution",
-                " BA> XY> of a long line of text that ",
-                " BA> XY> will need to wrap somewhere."
+                " BA> XY> and the naïve exécution of a ",
+                " BA> XY> long line of text that will ",
+                " BA> XY> need to wrap somewhere."
             ]
         },
         {
@@ -1895,9 +1939,9 @@
             },
             "expected": [
                 "XY> Café society, résumé writing and ",
-                "XY> the naïve exécution",
-                "XY> of a long line of text that will ",
-                "XY> need to wrap somewhere."
+                "XY> the naïve exécution of a long line ",
+                "XY> of text that will need to wrap ",
+                "XY> somewhere."
             ]
         },
         {
