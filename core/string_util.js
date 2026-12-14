@@ -1688,11 +1688,17 @@ function isFormattedLine(line) {
     return null !== formattedLineKind(line);
 }
 
-//  Control characters (C0, tab included, and C1), and the box drawing, block
-//  element and geometric shape characters CP437 art decodes to. Accented
-//  Latin-1 letters are prose.
+//  Control characters: C0 (tab included) and C1. Accented Latin-1 letters
+//  are prose.
 // eslint-disable-next-line no-control-regex
-const FORMAT_CHARS_RE = /[\x00-\x1f\x80-\x9f\u2500-\u25ff]/;
+const CONTROL_CHARS_RE = /[\x00-\x1f\x80-\x9f]/;
+//  The box drawing, block element and geometric shape characters CP437 art
+//  decodes to make a line art when two or more are in a row (borders,
+//  separators, shading, "■■■"), or when a box drawing or block character
+//  starts or ends its text (a bordered row: "│ text │", "└ text"). One on
+//  its own in prose (a bullet: ►, ■, ●; a dash: "word ─ word") does not.
+const ART_RUN_RE = /[\u2500-\u25ff]{2,}/;
+const ART_EDGE_RE = /^[\u2500-\u259f]|[\u2500-\u259f]$/;
 const LEADING_WS_RE = /^[ \t]*/;
 const SPACE_RUN_RE = / {3,}/;
 
@@ -1724,9 +1730,9 @@ function withoutBodyCodes(line) {
 //  * 'codes'   prose that is pre-formatted only because it has pipe, ANSI or
 //              legacy colour codes
 //  * 'art'     anything else: control characters, a tab after the text has
-//              started, box drawing / block / geometric characters, a run of
-//              3 or more spaces inside the text (columns, ASCII art), or codes
-//              on an indented line
+//              started, box drawing / block / geometric characters as above,
+//              a run of 3 or more spaces inside the text (columns, ASCII
+//              art), or codes on an indented line
 //
 function formattedLineKind(line) {
     const text = withoutBodyCodes(line).trimEnd();
@@ -1734,7 +1740,12 @@ function formattedLineKind(line) {
     const lead = LEADING_WS_RE.exec(text)[0];
     const rest = text.slice(lead.length);
 
-    if (FORMAT_CHARS_RE.test(rest) || SPACE_RUN_RE.test(rest)) {
+    if (
+        CONTROL_CHARS_RE.test(rest) ||
+        SPACE_RUN_RE.test(rest) ||
+        ART_RUN_RE.test(rest) ||
+        ART_EDGE_RE.test(rest)
+    ) {
         return 'art';
     }
 

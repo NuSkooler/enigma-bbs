@@ -81,7 +81,23 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
             assert.equal(formattedLineKind('┌──────┐'), 'art');
             assert.equal(formattedLineKind('────────────'), 'art');
             assert.equal(formattedLineKind('text ▀▄█▌▐░▒▓ text'), 'art');
-            assert.equal(formattedLineKind('■ item ● item ◆'), 'art');
+            assert.equal(formattedLineKind('■■■■■■'), 'art');
+            assert.equal(formattedLineKind('▲▼ up and down'), 'art');
+            assert.equal(formattedLineKind('──── Heading ────'), 'art');
+            assert.equal(formattedLineKind('│ boxed text │'), 'art');
+            assert.equal(formattedLineKind('└ text'), 'art');
+            assert.equal(formattedLineKind('text ┘'), 'art');
+            assert.equal(formattedLineKind('└──┘'), 'art');
+        });
+
+        it('takes one bullet or box character on its own in prose as prose', () => {
+            assert.equal(formattedLineKind('■ item ● item ◆'), null);
+            assert.equal(
+                formattedLineKind('The notes say ► new editor, ► new quoting'),
+                null
+            );
+            assert.equal(formattedLineKind('word ─ word'), null);
+            assert.equal(formattedLineKind('    ► an indented bullet item'), 'indent');
         });
 
         it('takes control characters, inner tabs and inner space runs as art', () => {
@@ -174,6 +190,25 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
             ]);
         });
 
+        it('keeps runs of block characters and separators on their own lines', () => {
+            const body = 'Some text\n■■■■■■\nmore text\n────────\nlast text';
+            assert.deepEqual(quote(body, { cols: 40 }), [
+                ' BA> Some text',
+                ' BA> ■■■■■■',
+                ' BA> more text',
+                ' BA> ────────',
+                ' BA> last text',
+            ]);
+        });
+
+        it('crops an overlong bordered row by display width', () => {
+            const body = '│ boxed text that goes on well past the edge of the quote │';
+            const lines = quote(body, { cols: 30 });
+            assert.deepEqual(lines, [' BA> │ boxed text that goes on']);
+            assert.equal(renderStringLength(lines[0], BODY), 30);
+            assert.deepEqual(quote('└──┘', { cols: 30 }), [' BA> └──┘']);
+        });
+
         it('keeps a separator below prose off the paragraph', () => {
             const body = 'First paragraph text\n────────────────────\nnext text';
             assert.deepEqual(quote(body, { cols: 40 }), [
@@ -222,6 +257,36 @@ describe('Message.getQuoteLines: pre-formatted plain text lines (#1273)', () => 
         it('keeps a combining mark with its letter when cropping', () => {
             assert.deepEqual(quote('│ Café │ more │ and more │', { cols: 11 }), [
                 ' BA> │ Café',
+            ]);
+        });
+    });
+
+    describe('one bullet or box character on its own in prose', () => {
+        it('wraps a long line with bullets, every word kept', () => {
+            const body =
+                'The release notes say ► new editor, ► new quoting, ► faster ' +
+                'scanning, and ► many other things that go past the edge';
+            const lines = quote(body);
+            assert.deepEqual(lines, [
+                ' BA> The release notes say ► new editor, ► new quoting, ► ',
+                ' BA> faster scanning, and ► many other things that go past ',
+                ' BA> the edge',
+            ]);
+            assert.deepEqual(charCounts(lines), charCounts([body]));
+        });
+
+        it('wraps a long line with a marker, every word kept', () => {
+            const body =
+                'Notes: this has a ■ marker and then a very long tail of words ' +
+                'that keeps going past the edge of the quote';
+            const lines = quote(body);
+            assert.ok(lines.length > 1);
+            assert.deepEqual(charCounts(lines), charCounts([body]));
+        });
+
+        it('joins prose with a box character used as a dash into its paragraph', () => {
+            assert.deepEqual(quote('first line of text\nword ─ word\nlast line'), [
+                ' BA> first line of text word ─ word last line',
             ]);
         });
     });
