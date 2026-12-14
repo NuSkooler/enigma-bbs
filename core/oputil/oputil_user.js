@@ -661,7 +661,7 @@ function twoFactorAuthOTP(user) {
             } else {
                 console.info(`OTP enabled for  : ${user.username}`);
                 //  what an app takes; the stored one only differs for TOTP/HOTP
-                console.info(`Secret (for app)  : ${otpInfo.secretForApp}`);
+                console.info(`Secret (for app) : ${otpInfo.secretForApp}`);
                 if (otpInfo.secretForApp !== otpInfo.secret) {
                     console.info(`Secret (stored)  : ${otpInfo.secret}`);
                 }
