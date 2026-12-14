@@ -44,19 +44,24 @@ describe('2FA OTP enrollment display (#1368)', () => {
     let otpMod;
     let Config;
 
-    before(() => {
-        otpMod = require('../core/user_2fa_otp.js');
-        Config = require('../core/config.js');
-    });
-
-    let boardNameBefore;
+    //  core/user_2fa_otp.js keeps the config getter it was loaded with, and
+    //  other suites swap config.get for mocks (some return a new object on
+    //  every call): give it a getter of this test's own, and load it again
+    //  so it takes that one
+    let getBefore;
     beforeEach(() => {
-        const conf = Config.get();
-        boardNameBefore = conf.general.boardName;
-        conf.general.boardName = 'Test BBS';
+        Config = require('../core/config.js');
+        getBefore = Config.get;
+        const conf = Object.assign({}, getBefore(), {
+            general: Object.assign({}, getBefore()?.general, { boardName: 'Test BBS' }),
+        });
+        Config.get = () => conf;
+        delete require.cache[require.resolve('../core/user_2fa_otp.js')];
+        otpMod = require('../core/user_2fa_otp.js');
     });
     afterEach(() => {
-        Config.get().general.boardName = boardNameBefore;
+        Config.get = getBefore;
+        delete require.cache[require.resolve('../core/user_2fa_otp.js')];
     });
 
     const uriOf = (type, secret, counter) => {

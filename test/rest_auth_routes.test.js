@@ -842,40 +842,44 @@ describe('REST auth routes: refresh cookie lifecycle', () => {
                 const conf = configModule.get();
                 const contentServersBefore = conf.contentServers;
                 conf.contentServers = { web: { overrideUrlPrefix: 'http://bbs.test' } };
-                for (const type of ['rfc6238_TOTP', 'rfc4266_HOTP', 'googleAuth']) {
-                    const page = (await get(type, 'p4ge' + type.length)).body;
-                    const shown = /<b>([^<]*)<\/b>/.exec(page)[1];
-                    const posted = /value="([^"]*)" name="secret"/.exec(page)[1];
-                    assert.match(shown, /^[A-Z2-7]+$/, `${type} shows base32`);
-                    assert.ok(!page.includes('%SECRET'), 'no token left unreplaced');
-                    if ('googleAuth' === type) {
-                        assert.equal(shown, posted);
-                    } else {
-                        assert.notEqual(shown, posted);
-                        assert.equal(
-                            shown,
-                            require('../core/user_2fa_otp').base32Encode(
-                                Buffer.from(posted, 'ascii')
-                            )
-                        );
+                try {
+                    for (const type of ['rfc6238_TOTP', 'rfc4266_HOTP', 'googleAuth']) {
+                        const page = (await get(type, 'p4ge' + type.length)).body;
+                        const shown = /<b>([^<]*)<\/b>/.exec(page)[1];
+                        const posted = /value="([^"]*)" name="secret"/.exec(page)[1];
+                        assert.match(shown, /^[A-Z2-7]+$/, `${type} shows base32`);
+                        assert.ok(!page.includes('%SECRET'), 'no token left unreplaced');
+                        if ('googleAuth' === type) {
+                            assert.equal(shown, posted);
+                        } else {
+                            assert.notEqual(shown, posted);
+                            assert.equal(
+                                shown,
+                                require('../core/user_2fa_otp').base32Encode(
+                                    Buffer.from(posted, 'ascii')
+                                )
+                            );
+                        }
+                        assert.match(page, /<img src="data:image/);
                     }
-                    assert.match(page, /<img src="data:image/);
-                }
 
-                //  what the form posts is what is stored and checked
-                const hotp = require('../core/user_2fa_otp').otpFromType('rfc4266_HOTP');
-                const newSecret = 'counter-based-secret-0123456789ab';
-                const reg = await post(
-                    {
-                        otpType: 'rfc4266_HOTP',
-                        otp: hotp.generate(newSecret, 0),
-                        secret: newSecret,
-                    },
-                    'ba5e32'
-                );
-                assert.equal(reg.status, 200);
-                assert.equal(prop('auth_factor2_otp_secret'), newSecret);
-                conf.contentServers = contentServersBefore;
+                    //  what the form posts is what is stored and checked
+                    const hotp =
+                        require('../core/user_2fa_otp').otpFromType('rfc4266_HOTP');
+                    const newSecret = 'counter-based-secret-0123456789ab';
+                    const reg = await post(
+                        {
+                            otpType: 'rfc4266_HOTP',
+                            otp: hotp.generate(newSecret, 0),
+                            secret: newSecret,
+                        },
+                        'ba5e32'
+                    );
+                    assert.equal(reg.status, 200);
+                    assert.equal(prop('auth_factor2_otp_secret'), newSecret);
+                } finally {
+                    conf.contentServers = contentServersBefore;
+                }
             });
 
             it('logs in an enrollment made before #1368 (raw secret stored) with an app code', async () => {
