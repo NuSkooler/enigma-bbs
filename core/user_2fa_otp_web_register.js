@@ -204,6 +204,7 @@ module.exports = class User2FA_OTPWebRegister {
                             .replace(/%OTP_TYPE%/g, otpType)
                             .replace(/%POST_URL%/g, postUrl)
                             .replace(/%QR_IMG_DATA%/g, otpInfo.qr || '')
+                            .replace(/%SECRET_BASE32%/g, otpInfo.secretForApp)
                             .replace(/%SECRET%/g, otpInfo.secret);
                         return next(null, finalPage);
                     },

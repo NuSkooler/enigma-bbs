@@ -8,6 +8,7 @@ const {
     OTPTypes,
     otpFromType,
     createQRCode,
+    secretForApp,
     createBackupCodes,
 } = require('./user_2fa_otp.js');
 const { Errors } = require('./enig_error.js');
@@ -190,6 +191,7 @@ exports.getModule = class User2FA_OTPConfigModule extends MenuModule {
             const qrOptions = {
                 username: this.client.user.username,
                 qrType: 'ascii',
+                counter: this.hotpCounter(),
             };
 
             qrCode = createQRCode(
@@ -208,9 +210,20 @@ exports.getModule = class User2FA_OTPConfigModule extends MenuModule {
         return this.displayDetails(qrCode, cb);
     }
 
+    //  the next HOTP counter expected, for the QR code (0 if none yet)
+    hotpCounter() {
+        return (
+            parseInt(this.client.user.getProperty(UserProps.AuthFactor2OTPCounter), 10) ||
+            0
+        );
+    }
+
+    //  shown as an app takes it (base32 for TOTP/HOTP); the stored one is unchanged
     showSecret(cb) {
+        const secret = this.client.user.getProperty(UserProps.AuthFactor2OTPSecret);
+        const otp = otpFromType(this.client.user.getProperty(UserProps.AuthFactor2OTP));
         const info =
-            this.client.user.getProperty(UserProps.AuthFactor2OTPSecret) ||
+            (secret && otp ? secretForApp(otp, secret) : secret) ||
             this.getStatusText('otpNotEnabled');
         return this.displayDetails(info, cb);
     }

@@ -16,6 +16,9 @@ const qrGen = require('qrcode-generator');
 exports.prepareOTP = prepareOTP;
 exports.createBackupCodes = createBackupCodes;
 exports.createQRCode = createQRCode;
+exports.base32Encode = base32Encode;
+exports.secretForApp = secretForApp;
+exports.otpauthUri = otpauthUri;
 exports.otpFromType = otpFromType;
 exports.loginFactor2_OTP = loginFactor2_OTP;
 exports.verifyFactor2_OTP = verifyFactor2_OTP;
@@ -187,12 +190,84 @@ function latestTotpTimeStep(otp) {
     return Math.floor(Date.now() / 1000 / step) + (parseInt(ahead, 10) || 0);
 }
 
+const Base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+//  RFC 4648 base32 of |buf|, upper case, without padding
+function base32Encode(buf) {
+    let bits = 0;
+    let value = 0;
+    let out = '';
+    for (const byte of buf) {
+        value = (value << 8) | byte;
+        bits += 8;
+        while (bits >= 5) {
+            out += Base32Alphabet[(value >>> (bits - 5)) & 31];
+            bits -= 5;
+        }
+        value &= (1 << bits) - 1;
+    }
+    if (bits > 0) {
+        out += Base32Alphabet[(value << (5 - bits)) & 31];
+    }
+    return out;
+}
+
+//  An authenticator module (googleAuth) has keyuri() and takes base32 secrets
+function isAuthenticator(otp) {
+    return 'function' === typeof otp.keyuri;
+}
+
+//
+//  The secret as an authenticator app wants it typed in. googleAuth secrets
+//  already are base32. The TOTP and HOTP secrets are random text that is
+//  used as bytes, so they are written as the base32 of those very bytes: the
+//  ones otplib feeds to the HMAC, padded as it does. Only for display: the
+//  secret that is stored and checked is unchanged.
+//
+function secretForApp(otp, secret) {
+    if (isAuthenticator(otp)) {
+        return secret;
+    }
+    const opts = otp.optionsAll;
+    return base32Encode(opts.createHmacSecret(secret, opts));
+}
+
+//
+//  The otpauth:// URI for |secret| (Key Uri Format). For TOTP and HOTP it is
+//  built here, as otplib 11 has keyuri() on authenticator only. |counter| is
+//  the next counter expected, for HOTP.
+//
+function otpauthUri(otp, username, issuer, secret, counter) {
+    if (isAuthenticator(otp)) {
+        return otp.keyuri(username, issuer, secret);
+    }
+
+    const opts = otp.optionsAll;
+    const isTotp = 'function' === typeof otp.checkDelta;
+    const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(username)}`;
+    const params = [
+        `secret=${secretForApp(otp, secret)}`,
+        `issuer=${encodeURIComponent(issuer)}`,
+        `algorithm=${String(opts.algorithm).toUpperCase().replace('-', '')}`,
+        `digits=${opts.digits}`,
+    ];
+    if (isTotp) {
+        params.push(`period=${opts.step}`);
+    } else {
+        params.push(`counter=${parseInt(counter, 10) || 0}`);
+    }
+    return `otpauth://${isTotp ? 'totp' : 'hotp'}/${label}?${params.join('&')}`;
+}
+
+//  options.counter: the next HOTP counter expected (default 0, a new secret)
 function createQRCode(otp, options, secret) {
     try {
-        const uri = otp.keyuri(
+        const uri = otpauthUri(
+            otp,
             options.username || 'user',
             Config().general.boardName,
-            secret
+            secret,
+            options.counter
         );
         const qrCode = qrGen(0, 'L');
         qrCode.addData(uri);
@@ -228,7 +303,7 @@ function prepareOTP(otpType, options, cb) {
 
     const qr = createQRCode(otp, options, secret);
 
-    return cb(null, { secret, qr });
+    return cb(null, { secret, secretForApp: secretForApp(otp, secret), qr });
 }
 
 //
