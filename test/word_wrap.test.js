@@ -10,12 +10,7 @@ describe('wordWrapText', () => {
         const { wrapped } = wordWrapText('the quick brown fox jumps over the lazy dog', {
             width: 15,
         });
-        assert.deepEqual(wrapped, [
-            'the quick ',
-            'brown fox ',
-            'jumps over the ',
-            'lazy dog',
-        ]);
+        assert.deepEqual(wrapped, ['the quick brown', 'fox jumps over', 'the lazy dog']);
     });
 
     it('breaks a word too long for the width', () => {
@@ -71,7 +66,7 @@ describe('wordWrapText', () => {
             width: 26,
             pipeCodeSupport: true,
         });
-        assert.deepEqual(wrapped, ['|07The quick brown fox ', '|07|12jumps|07. Next']);
+        assert.deepEqual(wrapped, ['|07The quick brown fox |12jumps|07.', '|07Next']);
     });
 
     it('breaks a long word with a colour code in it at the full width', () => {
