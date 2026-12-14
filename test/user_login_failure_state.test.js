@@ -395,17 +395,22 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
     }
 
     function otpToken(client, right = true) {
-        const authenticator = require('otplib/authenticator');
-        authenticator.options = { crypto: require('crypto') };
+        //  googleAuth: base32 secret, SHA-1, 30 seconds, 6 digits; here the
+        //  RFC 6238 test key, '12345678901234567890'
+        const totp = require('@otplib/totp');
+        const { crypto } = require('@otplib/plugin-crypto-node');
         const props = client.user.properties;
         if (!props[UserProps.AuthFactor2OTPSecret]) {
             Object.assign(props, {
                 [UserProps.AuthFactor2OTP]: 'googleAuth',
-                [UserProps.AuthFactor2OTPSecret]: authenticator.generateSecret(),
+                [UserProps.AuthFactor2OTPSecret]: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
             });
         }
         return right
-            ? authenticator.generate(props[UserProps.AuthFactor2OTPSecret])
+            ? totp.generateSync({
+                  secret: new Uint8Array(Buffer.from('12345678901234567890')),
+                  crypto,
+              })
             : 'not-a-code';
     }
 

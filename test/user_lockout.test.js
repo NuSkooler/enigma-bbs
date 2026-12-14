@@ -930,31 +930,34 @@ describe('account lockout (users.failedLogin)', function () {
         //  with 2FA, after the password (factor 1) checked out
         //
         describe('the one-time password step', () => {
-            const authenticator = require('otplib/authenticator');
+            //  googleAuth: base32 secret, SHA-1, 30 seconds, 6 digits; here
+            //  the RFC 6238 test key, '12345678901234567890'. Every code
+            //  checked goes through otplib's TOTP verifySync().
+            const totp = require('@otplib/totp');
+            const { crypto: nodeCrypto } = require('@otplib/plugin-crypto-node');
             const BackupCodes = ['bakoda-bikod', 'bokud-bukod'];
-            let secret;
+            const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
             let verifies;
             let savedVerify;
 
-            before(() => {
-                authenticator.options = { crypto: require('crypto') };
-                secret = authenticator.generateSecret();
-            });
-
             beforeEach(() => {
                 verifies = 0;
-                savedVerify = authenticator.verify;
-                authenticator.verify = function (...args) {
+                savedVerify = totp.verifySync;
+                totp.verifySync = function (...args) {
                     ++verifies;
                     return savedVerify.apply(this, args);
                 };
             });
 
             afterEach(() => {
-                authenticator.verify = savedVerify;
+                totp.verifySync = savedVerify;
             });
 
-            const rightCode = () => authenticator.generate(secret);
+            const rightCode = () =>
+                totp.generateSync({
+                    secret: new Uint8Array(Buffer.from('12345678901234567890')),
+                    crypto: nodeCrypto,
+                });
             //  a code that is neither the current one nor a backup code
             const wrongCode = () => (rightCode() === '000000' ? '111111' : '000000');
 
@@ -1020,6 +1023,7 @@ describe('account lockout (users.failedLogin)', function () {
                 const second = await factor2(client, wrongCode());
                 assert.equal(first.reasonCode, ErrorReasons.Invalid2FA);
                 assert.equal(second.reasonCode, ErrorReasons.Invalid2FA);
+                assert.ok(verifies > 0, 'the codes were checked');
                 assert.equal(getProp(userId, UserProps.FailedLoginAttempts), '2');
 
                 const third = await factor2(client, wrongCode());

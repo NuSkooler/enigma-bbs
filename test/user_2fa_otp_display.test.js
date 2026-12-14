@@ -208,10 +208,9 @@ describe('2FA OTP enrollment display (#1368)', () => {
 
         it('gives digits and period when they are not the defaults', () => {
             const otp = otpMod.otpFromType('rfc6238_TOTP');
-            const optionsAll = Object.assign({}, otp.optionsAll, { digits: 8, step: 60 });
             const q = paramsOf(
                 otpMod.otpauthUri(
-                    Object.create(otp, { optionsAll: { value: optionsAll } }),
+                    Object.assign({}, otp, { digits: 8, period: 60 }),
                     'u',
                     'B',
                     secret
@@ -292,12 +291,12 @@ describe('2FA OTP enrollment display (#1368)', () => {
     });
 
     describe('googleAuth is unchanged', () => {
-        it('uses authenticator.keyuri() and the secret as is', () => {
+        it('uses the Key Uri Format it always has, and the secret as is', () => {
             const otp = otpMod.otpFromType('googleAuth');
             const secret = otp.generateSecret();
             assert.equal(
                 otpMod.otpauthUri(otp, 'some user', 'Test BBS', secret),
-                otp.keyuri('some user', 'Test BBS', secret)
+                `otpauth://totp/Test%20BBS:some%20user?secret=${secret}&issuer=Test%20BBS`
             );
             assert.equal(otpMod.secretForApp(otp, secret), secret);
         });

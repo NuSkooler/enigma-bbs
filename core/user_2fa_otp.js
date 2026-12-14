@@ -31,39 +31,212 @@ const OTPTypes = (exports.OTPTypes = {
     GoogleAuthenticator: 'googleAuth', //  Google Authenticator is basically TOTP + quirks
 });
 
-//  How to make the one-time-password module for each type known
-const OTPFactories = {
-    [OTPTypes.RFC6238_TOTP]: () => {
-        const totp = require('otplib/totp');
-        totp.options = { crypto, algorithm: 'sha256' };
-        return totp;
-    },
-    [OTPTypes.RFC4266_HOTP]: () => {
-        const hotp = require('otplib/hotp');
-        hotp.options = { crypto, algorithm: 'sha256' };
-        return hotp;
-    },
-    [OTPTypes.GoogleAuthenticator]: () => {
-        const googleAuth = require('otplib/authenticator');
-        googleAuth.options = { crypto };
-        return googleAuth;
+const Base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+//
+//  otplib 13, loaded on first use: modules that only need OTPTypes (config
+//  checks, oputil) load this one without it. Its TOTP and HOTP packages,
+//  with Node.js's own crypto (@otplib/plugin-crypto-node), as the board
+//  used with otplib 11. Not the 'otplib' package: it loads ES modules
+//  (@noble/hashes, @scure/base), which require() takes only from Node.js
+//  22.12, and this board runs on any 22.
+//
+//  otplib refuses keys shorter than 16 bytes by default (RFC 4226's
+//  recommendation). The board never has: a googleAuth secret of 16 base32
+//  characters is 10 bytes, and an HOTP secret is its text as bytes. Every
+//  secret an enrollment has must keep working, so any length is taken, as
+//  it always was.
+//
+let otplib;
+function otplibModule() {
+    if (!otplib) {
+        otplib = {
+            totp: require('@otplib/totp'),
+            hotp: require('@otplib/hotp'),
+            crypto: require('@otplib/plugin-crypto-node').crypto,
+            guardrails: require('@otplib/core').createGuardrails({
+                MIN_SECRET_BYTES: 1,
+                MAX_SECRET_BYTES: Number.MAX_SAFE_INTEGER,
+            }),
+        };
+    }
+    return otplib;
+}
+
+//
+//  Each type known. The secret stored is text: base32 for googleAuth, used
+//  as ASCII bytes for the others. Codes are 6 digits, and time-based ones
+//  for 30 seconds: the defaults every app assumes.
+//
+const OTPSpecs = {
+    //  a key shorter than the hash (32 bytes) is padded (see padKey())
+    [OTPTypes.RFC6238_TOTP]: { algorithm: 'sha256', timeBased: true, padTo: 32 },
+    //  never padded
+    [OTPTypes.RFC4266_HOTP]: { algorithm: 'sha256', timeBased: false },
+    //  SHA-1, a base32 secret; a key under 10 bytes is padded to 20
+    [OTPTypes.GoogleAuthenticator]: {
+        algorithm: 'sha1',
+        timeBased: true,
+        base32Secret: true,
+        padTo: 20,
     },
 };
 
-//  The module for |otpType|, or undefined for a type that is not one of OTPTypes
+//
+//  The one-time password handling for |otpType|, or undefined for a type
+//  that is not one of OTPTypes. The functions below take it; it has the
+//  type's settings, and generate() for a code: generate(secret) for a
+//  time-based type (now), generate(secret, counter) for HOTP.
+//
 function otpFromType(otpType) {
     if (
         'string' !== typeof otpType ||
-        !Object.prototype.hasOwnProperty.call(OTPFactories, otpType)
+        !Object.prototype.hasOwnProperty.call(OTPSpecs, otpType)
     ) {
         return;
     }
 
     try {
-        return OTPFactories[otpType]();
+        otplibModule();
     } catch (e) {
-        //  nothing
+        return;
     }
+
+    const otp = Object.assign(
+        { type: otpType, digits: 6, period: 30 },
+        OTPSpecs[otpType]
+    );
+    otp.generate = (secret, counter) => generateCode(otp, secret, counter);
+    otp.generateSecret = () => generateSecret(otp);
+    return otp;
+}
+
+//
+//  otplib 11's padding of a key shorter than |size| bytes, kept byte for
+//  byte, as the apps enrolled were given these keys: the key repeated once
+//  for each character it falls short by as text, then cut to |size| bytes.
+//  |length| is that text's length: a character a byte for ASCII, two for
+//  the hex that googleAuth keys were held in (so only a key under 10 bytes
+//  is padded, to 20). So a 1 or 31 byte TOTP key comes out 31 bytes.
+//
+function padKey(key, size, length) {
+    if (length >= size) {
+        return key;
+    }
+    return Buffer.concat(new Array(size - length).fill(key)).subarray(0, size);
+}
+
+//
+//  RFC 4648 base32 |str| to bytes, as otplib 11 read a googleAuth secret:
+//  either case, up to any '=', bits that do not make a whole byte dropped.
+//  Throws for a character that is not base32.
+//
+function base32Decode(str) {
+    let bits = 0;
+    let value = 0;
+    const out = [];
+    for (const c of str) {
+        if ('=' === c) {
+            break;
+        }
+        //  ASCII letters in either case; nothing else upper cased into one
+        const idx = Base32Alphabet.indexOf(c >= 'a' && c <= 'z' ? c.toUpperCase() : c);
+        if (idx < 0) {
+            throw Errors.Invalid('Not a base32 secret');
+        }
+        value = (value << 5) | idx;
+        bits += 5;
+        if (bits >= 8) {
+            out.push((value >>> (bits - 8)) & 0xff);
+            bits -= 8;
+            value &= (1 << bits) - 1;
+        }
+    }
+    return Buffer.from(out);
+}
+
+//  The HMAC key |secret| stands for, the bytes codes are made with
+function keyOf(otp, secret) {
+    if ('string' !== typeof secret) {
+        throw Errors.Invalid('OTP secret is not text');
+    }
+    if (otp.base32Secret) {
+        const key = base32Decode(secret);
+        return otp.padTo ? padKey(key, otp.padTo, key.length * 2) : key;
+    }
+    const key = Buffer.from(secret, 'ascii');
+    return otp.padTo ? padKey(key, otp.padTo, key.length) : key;
+}
+
+//
+//  otplib's TOTP or HOTP package for |otp|, and the options its
+//  generateSync() / verifySync() take for |secret|
+//
+function otplibFor(otp, secret) {
+    let key = keyOf(otp, secret);
+    if (0 === key.length) {
+        //  (a googleAuth secret of one base32 character) otplib takes no
+        //  empty key; HMAC pads a key with zero bytes, so this is the same
+        key = Buffer.alloc(1);
+    }
+    const lib = otplibModule();
+    const opts = {
+        secret: new Uint8Array(key),
+        algorithm: otp.algorithm,
+        digits: otp.digits,
+        crypto: lib.crypto,
+        guardrails: lib.guardrails,
+    };
+    if (otp.timeBased) {
+        opts.period = otp.period;
+    }
+    return { lib: otp.timeBased ? lib.totp : lib.hotp, opts };
+}
+
+//  The code for |secret| now (time-based), or for |counter| (HOTP)
+function generateCode(otp, secret, counter) {
+    const { lib, opts } = otplibFor(otp, secret);
+    if (otp.timeBased) {
+        opts.epoch = Math.floor(Date.now() / 1000);
+    } else {
+        opts.counter = counter;
+    }
+    return lib.generateSync(opts);
+}
+
+//
+//  otplib's verifySync() of |token| for |secret|, with |options| (epoch,
+//  counter, ...): its result if the code is right, else null. Synchronous,
+//  so a caller can check and claim a code in one tick. Only the code's own
+//  digits are taken, as ever (a number or anything else is taken as its
+//  text); a secret that makes no key is no match.
+//
+function verifyCode(otp, token, secret, options) {
+    const code = String(token);
+    if (code.length !== otp.digits || !/^\d+$/.test(code)) {
+        return null;
+    }
+    try {
+        const { lib, opts } = otplibFor(otp, secret);
+        const result = lib.verifySync(Object.assign(opts, options, { token: code }));
+        return result && result.valid ? result : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+//
+//  A new secret, as the board has always made them: for googleAuth, 20
+//  random base64 characters as base32 (32 characters); for the others, 32
+//  random base64 characters, used as bytes.
+//
+function generateSecret(otp) {
+    if (otp.base32Secret) {
+        return base32Encode(
+            Buffer.from(crypto.randomBytes(20).toString('base64').slice(0, 20), 'ascii')
+        );
+    }
+    return crypto.randomBytes(64).toString('base64').substr(0, 32);
 }
 
 function generateOTPBackupCode() {
@@ -136,21 +309,15 @@ function validateAndConsumeBackupCode(user, token, cb) {
 //  counter-based (HOTP) one, which has no time step.
 //
 function totpTimeStepOf(otp, token, secret) {
-    if ('function' !== typeof otp.checkDelta) {
+    if (!otp.timeBased) {
         return null;
     }
-    const nowSeconds = Math.floor(Date.now() / 1000);
-    let delta;
-    try {
-        otp.options = { epoch: nowSeconds };
-        delta = otp.checkDelta(token, secret);
-    } finally {
-        otp.options = { epoch: null };
-    }
-    if (!Number.isInteger(delta)) {
-        return null;
-    }
-    return Math.floor(nowSeconds / otp.optionsAll.step) + delta;
+    //  the current time step only: no tolerance either way
+    const result = verifyCode(otp, token, secret, {
+        epoch: Math.floor(Date.now() / 1000),
+        epochTolerance: 0,
+    });
+    return result ? result.timeStep : null;
 }
 
 //
@@ -168,29 +335,24 @@ const HotpLookAhead = (exports.HotpLookAhead = 10);
 //  it is not one of those. null as well for a time-based code.
 //
 function hotpCounterOf(otp, token, secret, next) {
-    if ('function' === typeof otp.checkDelta) {
+    if (otp.timeBased) {
         return null;
     }
-    for (let counter = next; counter <= next + HotpLookAhead; ++counter) {
-        if (otp.check(token, secret, counter)) {
-            return counter;
-        }
-    }
-    return null;
+    //  from |next| up, the first counter whose code it is
+    const result = verifyCode(otp, token, secret, {
+        counter: next,
+        counterTolerance: [0, HotpLookAhead],
+    });
+    return result ? next + result.delta : null;
 }
 
 //
-//  The latest time step a code can be accepted for now: the current one,
-//  plus the steps ahead the verify window allows (a number, or [past,
-//  future]).
+//  The latest time step a code can be accepted for now: the current one, as
+//  no step ahead is (see totpTimeStepOf()).
 //
 function latestTotpTimeStep(otp) {
-    const { step, window } = otp.optionsAll;
-    const ahead = Array.isArray(window) ? window[1] : window;
-    return Math.floor(Date.now() / 1000 / step) + (parseInt(ahead, 10) || 0);
+    return Math.floor(Date.now() / 1000 / otp.period);
 }
-
-const Base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 //  RFC 4648 base32 of |buf|, upper case, without padding
 function base32Encode(buf) {
@@ -212,59 +374,62 @@ function base32Encode(buf) {
     return out;
 }
 
-//  An authenticator module (googleAuth) has keyuri() and takes base32 secrets
-function isAuthenticator(otp) {
-    return 'function' === typeof otp.keyuri;
-}
-
 //
 //  The secret as an authenticator app wants it typed in. googleAuth secrets
 //  already are base32. The TOTP and HOTP secrets are random text that is
 //  used as bytes, so they are written as the base32 of those very bytes: the
-//  ones otplib feeds to the HMAC, padded as it does. Only for display: the
-//  secret that is stored and checked is unchanged.
+//  ones codes are made with, padded as they are (see keyOf()). Only for
+//  display: the secret that is stored and checked is unchanged.
 //
 function secretForApp(otp, secret) {
-    if (isAuthenticator(otp)) {
+    if (otp.base32Secret) {
         return secret;
     }
-    const opts = otp.optionsAll;
-    return base32Encode(opts.createHmacSecret(secret, opts));
+    return base32Encode(keyOf(otp, secret));
 }
 
 //
-//  The otpauth:// URI for |secret| (Key Uri Format). For TOTP and HOTP it is
-//  built here, as otplib 11 has keyuri() on authenticator only. |counter| is
-//  the next counter expected, for HOTP.
+//  The otpauth:// URI for |secret| (Key Uri Format). |counter| is the next
+//  counter expected, for HOTP.
 //
-//  Kept short, as a longer URI means a taller QR code and a terminal has few
-//  rows: the issuer goes in the issuer parameter only (the label prefix is
-//  optional), and digits and period only when they are not the defaults (6,
-//  30) every app assumes. The algorithm is always given, as it is not SHA-1.
+//  googleAuth's is as it has always been: the issuer in the label as well,
+//  nothing but the secret and the issuer as parameters.
+//
+//  For TOTP and HOTP it is kept short, as a longer URI means a taller QR
+//  code and a terminal has few rows: the issuer goes in the issuer parameter
+//  only (the label prefix is optional), and digits and period only when
+//  they are not the defaults (6, 30) every app assumes. The algorithm is
+//  always given, as it is not SHA-1.
+//
+//  Built here rather than with otplib's generateURI(), which writes neither
+//  of these.
 //
 function otpauthUri(otp, username, issuer, secret, counter) {
-    if (isAuthenticator(otp)) {
-        return otp.keyuri(username, issuer, secret);
+    if (otp.base32Secret) {
+        //  defaults for what is not given, as otplib 11's keyuri() had
+        const service = encodeURIComponent(undefined === issuer ? 'service' : issuer);
+        const account = encodeURIComponent(undefined === username ? 'user' : username);
+        return `otpauth://totp/${service}:${account}?secret=${
+            undefined === secret ? '' : secret
+        }&issuer=${service}`;
     }
 
-    const opts = otp.optionsAll;
-    const isTotp = 'function' === typeof otp.checkDelta;
     const params = [
         `secret=${secretForApp(otp, secret)}`,
         `issuer=${encodeURIComponent(issuer)}`,
-        `algorithm=${String(opts.algorithm).toUpperCase().replace('-', '')}`,
+        `algorithm=${String(otp.algorithm).toUpperCase().replace('-', '')}`,
     ];
-    if (6 !== opts.digits) {
-        params.push(`digits=${opts.digits}`);
+    if (6 !== otp.digits) {
+        params.push(`digits=${otp.digits}`);
     }
-    if (isTotp) {
-        if (30 !== opts.step) {
-            params.push(`period=${opts.step}`);
+    if (otp.timeBased) {
+        if (30 !== otp.period) {
+            params.push(`period=${otp.period}`);
         }
     } else {
         params.push(`counter=${parseInt(counter, 10) || 0}`);
     }
-    return `otpauth://${isTotp ? 'totp' : 'hotp'}/${encodeURIComponent(
+    return `otpauth://${otp.timeBased ? 'totp' : 'hotp'}/${encodeURIComponent(
         username
     )}?${params.join('&')}`;
 }
@@ -326,10 +491,7 @@ function prepareOTP(otpType, options, cb) {
         return cb(Errors.Invalid(`Unknown OTP type: ${otpType}`));
     }
 
-    const secret =
-        OTPTypes.GoogleAuthenticator === otpType
-            ? otp.generateSecret()
-            : crypto.randomBytes(64).toString('base64').substr(0, 32);
+    const secret = otp.generateSecret();
 
     const qr = createQRCode(otp, options, secret);
 
@@ -475,7 +637,7 @@ function verifyFactor2_OTP(user, token, log, cb) {
         //  is refused from then on (RFC 4226 section 7.2). Claimed in one
         //  statement, as a time step is.
         //
-        if ('function' !== typeof otp.checkDelta) {
+        if (!otp.timeBased) {
             let counter;
             let claimed = false;
             try {
