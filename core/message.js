@@ -1321,9 +1321,9 @@ module.exports = class Message {
                 tabWidth: 4,
             };
 
-            //  A word that fills a line exactly leaves the space after it at
-            //  the start of the next one: dropped there (not for a caller's
-            //  own prefix, which is quoted as it always was)
+            //  A tab where a line breaks can leave the spaces it expands to
+            //  at the start of the next one: dropped there (not for a
+            //  caller's own prefix, which is quoted as it always was)
             return wordWrapText(text, wrapOpts).wrapped.map(
                 (w, i) =>
                     `${quotePrefix}${linePrefix}${i > 0 && !skipFormattedCheck ? w.replace(/^ +/, '') : w}`
