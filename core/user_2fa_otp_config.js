@@ -58,6 +58,8 @@ const DefaultMsg = {
             'An 2FA/OTP registration email has been sent with further instructions.',
         saveError: 'Failed to send email. Please contact the system operator.',
         qrNotAvail: 'QR code not available for this OTP type.',
+        qrTooTall:
+            'The QR code is too tall for your terminal. Enter this secret in your authenticator app instead:',
         emailRequired:
             'Your account must have a valid email address set to use this feature.',
     },
@@ -200,14 +202,42 @@ exports.getModule = class User2FA_OTPConfigModule extends MenuModule {
                 this.client.user.getProperty(UserProps.AuthFactor2OTPSecret)
             );
 
-            if (qrCode) {
-                qrCode = qrCode.replace(/\n/g, '\r\n');
-            } else {
+            if (!qrCode) {
                 qrCode = this.getStatusText('qrNotAvail');
+            } else if (!this.qrCodeFits(qrCode)) {
+                //  a code with its top scrolled away cannot be scanned
+                qrCode = `${this.getStatusText('qrTooTall')}\r\n\r\n${this.secretDetails(
+                    otp
+                )}`;
+            } else {
+                qrCode = qrCode.replace(/\n/g, '\r\n');
             }
         }
 
         return this.displayDetails(qrCode, cb);
+    }
+
+    //  The QR code and the pause prompt below it must fit on screen at once.
+    //  An unknown height is not held against it.
+    qrCodeFits(qrCode) {
+        const termHeight = parseInt(_.get(this.client, 'term.termHeight'), 10);
+        if (!(termHeight > 0)) {
+            return true;
+        }
+        return qrCode.split('\n').length + 1 <= termHeight;
+    }
+
+    //  The secret as an app takes it, and for HOTP the counter to start from
+    secretDetails(otp) {
+        const secret = this.client.user.getProperty(UserProps.AuthFactor2OTPSecret);
+        let details = secretForApp(otp, secret);
+        if (
+            OTPTypes.RFC4266_HOTP ===
+            this.client.user.getProperty(UserProps.AuthFactor2OTP)
+        ) {
+            details += `\r\nCounter: ${this.hotpCounter()}`;
+        }
+        return details;
     }
 
     //  the next HOTP counter expected, for the QR code (0 if none yet)
@@ -223,7 +253,7 @@ exports.getModule = class User2FA_OTPConfigModule extends MenuModule {
         const secret = this.client.user.getProperty(UserProps.AuthFactor2OTPSecret);
         const otp = otpFromType(this.client.user.getProperty(UserProps.AuthFactor2OTP));
         const info =
-            (secret && otp ? secretForApp(otp, secret) : secret) ||
+            (secret && otp ? this.secretDetails(otp) : secret) ||
             this.getStatusText('otpNotEnabled');
         return this.displayDetails(info, cb);
     }

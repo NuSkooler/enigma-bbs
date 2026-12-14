@@ -237,6 +237,11 @@ function secretForApp(otp, secret) {
 //  built here, as otplib 11 has keyuri() on authenticator only. |counter| is
 //  the next counter expected, for HOTP.
 //
+//  Kept short, as a longer URI means a taller QR code and a terminal has few
+//  rows: the issuer goes in the issuer parameter only (the label prefix is
+//  optional), and digits and period only when they are not the defaults (6,
+//  30) every app assumes. The algorithm is always given, as it is not SHA-1.
+//
 function otpauthUri(otp, username, issuer, secret, counter) {
     if (isAuthenticator(otp)) {
         return otp.keyuri(username, issuer, secret);
@@ -244,19 +249,44 @@ function otpauthUri(otp, username, issuer, secret, counter) {
 
     const opts = otp.optionsAll;
     const isTotp = 'function' === typeof otp.checkDelta;
-    const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(username)}`;
     const params = [
         `secret=${secretForApp(otp, secret)}`,
         `issuer=${encodeURIComponent(issuer)}`,
         `algorithm=${String(opts.algorithm).toUpperCase().replace('-', '')}`,
-        `digits=${opts.digits}`,
     ];
+    if (6 !== opts.digits) {
+        params.push(`digits=${opts.digits}`);
+    }
     if (isTotp) {
-        params.push(`period=${opts.step}`);
+        if (30 !== opts.step) {
+            params.push(`period=${opts.step}`);
+        }
     } else {
         params.push(`counter=${parseInt(counter, 10) || 0}`);
     }
-    return `otpauth://${isTotp ? 'totp' : 'hotp'}/${label}?${params.join('&')}`;
+    return `otpauth://${isTotp ? 'totp' : 'hotp'}/${encodeURIComponent(
+        username
+    )}?${params.join('&')}`;
+}
+
+//
+//  Adds |uri| to |qrCode|, its base32 secret in QR alphanumeric mode: 5.5
+//  bits a character rather than 8, for a smaller code, which matters most on
+//  a terminal. The rest is bytes. Readers take mixed modes; the text they
+//  read is the same.
+//
+function addUriData(qrCode, uri) {
+    const m = /([?&]secret=)([A-Z2-7]+)(?=&|$)/.exec(uri);
+    if (!m) {
+        return qrCode.addData(uri);
+    }
+    const start = m.index + m[1].length;
+    const end = start + m[2].length;
+    qrCode.addData(uri.slice(0, start));
+    qrCode.addData(m[2], 'Alphanumeric');
+    if (end < uri.length) {
+        qrCode.addData(uri.slice(end));
+    }
 }
 
 //  options.counter: the next HOTP counter expected (default 0, a new secret)
@@ -270,7 +300,7 @@ function createQRCode(otp, options, secret) {
             options.counter
         );
         const qrCode = qrGen(0, 'L');
-        qrCode.addData(uri);
+        addUriData(qrCode, uri);
         qrCode.make();
 
         options.qrType = options.qrType || 'ascii';

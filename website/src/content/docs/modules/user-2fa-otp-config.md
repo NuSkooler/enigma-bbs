@@ -17,6 +17,8 @@ By default, the 2FA/OTP configuration menu may only be accessed by users connect
 
 For these two types the QR code and the secret shown to type into an app are the board's secret written in base32, which is what apps expect. The secret stored for the account is not changed by this.
 
+The in-BBS screen draws the QR code with text characters. If it would be taller than the caller's terminal, the screen shows the secret to type in instead (for HOTP with the counter to start from), since a code with its top scrolled away cannot be scanned. A long board name makes the code taller.
+
 ## Configuration
 
 ### Config Block
@@ -52,6 +54,7 @@ Overrides default status text for various conditions. Available keys:
 * `saveEmailSent`
 * `saveError`
 * `qrNotAvail`
+* `qrTooTall`: Shown above the secret when the QR code would not fit on the caller's terminal.
 * `emailRequired`
 
 ## Theming
