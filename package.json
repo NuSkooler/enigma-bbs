@@ -37,6 +37,10 @@
     ],
     "dependencies": {
         "@breejs/later": "4.2.0",
+        "@otplib/core": "13.6.0",
+        "@otplib/hotp": "13.6.0",
+        "@otplib/plugin-crypto-node": "13.6.0",
+        "@otplib/totp": "13.6.0",
         "add": "^2.0.6",
         "async": "3.2.6",
         "avatar-generator": "^2.0.4",
@@ -73,7 +77,6 @@
         "nntp-server": "3.1.0",
         "node-pty": "1.1.0",
         "nodemailer": "^10.1.4",
-        "otplib": "11.0.1",
         "postal-mime": "^2.7.4",
         "qrcode-generator": "2.0.4",
         "rlogin": "^1.0.0",

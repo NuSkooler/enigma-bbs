@@ -220,16 +220,20 @@ describe('userLogin(): a login whose setup fails (#1182)', () => {
 
     //  the second factor, with a right code
     function factor2(client) {
-        const authenticator = require('otplib/authenticator');
-        authenticator.options = { crypto: require('crypto') };
-        const secret = authenticator.generateSecret();
+        //  googleAuth: base32 secret, SHA-1, 30 seconds, 6 digits; here the
+        //  RFC 6238 test key, '12345678901234567890'
+        const totp = require('@otplib/totp');
+        const { crypto } = require('@otplib/plugin-crypto-node');
+        const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+        const code = totp.generateSync({
+            secret: new Uint8Array(Buffer.from('12345678901234567890')),
+            crypto,
+        });
         Object.assign(client.user.properties, {
             [UserProps.AuthFactor2OTP]: 'googleAuth',
             [UserProps.AuthFactor2OTPSecret]: secret,
         });
-        return new Promise(resolve =>
-            loginFactor2_OTP(client, authenticator.generate(secret), resolve)
-        );
+        return new Promise(resolve => loginFactor2_OTP(client, code, resolve));
     }
 
     it('sends no UserLogin, and leaves the same User reset to nobody', async () => {
