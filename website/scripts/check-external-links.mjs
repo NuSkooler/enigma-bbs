@@ -52,6 +52,8 @@ const UA =
 const SKIP = [
     /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)/i,
     /example\.(com|org|net)/i,
+    //  RFC 2606 / RFC 6761 reserved TLDs never resolve, by design.
+    /^https?:\/\/[^/?#]*\.(example|test|invalid|localhost)(?=[/:?#]|$)/i,
     /your-?(domain|bbs|hostname)/i,
     /\{[^}]*\}/, //  URLs containing a template placeholder
     /^https?:\/\/[^/]*\byourbbs\b/i,
@@ -60,7 +62,6 @@ const SKIP = [
     //  citations and were never meant to resolve.
     /^https?:\/\/(some\.host|somewhere\.com|some\.website\.com|someethingsomething)\b/i,
     /^https?:\/\/host\//i,
-    /^https?:\/\/good\.example\b/i,
     /^https?:\/\/[^/]*\/users\/(alice|victim)\b/i,
     /^https?:\/\/mastodon\.social\/(@|users\/)alice\b/i,
     /^https?:\/\/xibalba\.vip:\d+/i, //  web_util.js, illustrating URL construction
