@@ -27,7 +27,7 @@ The build tools are only needed where there is no prebuilt binary to use: on 32-
 22 is the last release with 32-bit Windows builds), and when `better-sqlite3` cannot download its binary
 (no access to github.com) or is installed on a Node.js major newer than it has binaries for. There, install
 [Python 3](https://www.python.org/downloads/) and the
-[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the
+[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) (under *Tools for Visual Studio*) with the
 **"Desktop development with C++"** workload before running `npm ci`. See
 [Troubleshooting](#troubleshooting-node-gyp--visual-studio-not-found) below if node-gyp does not find them.
 
