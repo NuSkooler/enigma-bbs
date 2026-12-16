@@ -167,12 +167,32 @@ describe('wordWrapText', () => {
             ]);
         });
 
-        it('keeps other spaces it breaks at (NBSP, em space, zero width space)', () => {
+        it('keeps other spaces it breaks at (em space, zero width space)', () => {
             //  these were dropped from the text before
-            assert.deepEqual(wrap('a\u00a0b c', { width: 10 }), ['a\u00a0b c']);
             assert.deepEqual(wrap('a\u2003b c', { width: 10 }), ['a\u2003b c']);
             assert.deepEqual(wrap('a\u200bb c', { width: 10 }), ['a\u200bb c']);
-            assert.deepEqual(wrap('abcd\u00a0efgh', { width: 4 }), ['abcd', 'efgh']);
+            assert.deepEqual(wrap('abcd\u2003efgh', { width: 4 }), ['abcd', 'efgh']);
+        });
+
+        it('does not break at a no-break space', () => {
+            //  no-break space, figure space, narrow no-break space
+            ['\u00a0', '\u2007', '\u202f'].forEach(nbsp => {
+                assert.deepEqual(wrap(`Total 10${nbsp}km`, { width: 8 }), [
+                    'Total',
+                    `10${nbsp}km`,
+                ]);
+                assert.deepEqual(wrap(`a${nbsp}b c`, { width: 10 }), [`a${nbsp}b c`]);
+                //  part of the word, so a word too long for the width keeps it
+                assert.deepEqual(wrap(`abcd${nbsp}efgh`, { width: 4 }), [
+                    'abcd',
+                    `${nbsp}efg`,
+                    'h',
+                ]);
+            });
+        });
+
+        it('does not break at a Mongolian vowel separator, which is not a space', () => {
+            assert.deepEqual(wrap('ab cd\u180eef', { width: 5 }), ['ab', 'cd\u180eef']);
         });
 
         it('drops line terminators, breaking there if it must', () => {
