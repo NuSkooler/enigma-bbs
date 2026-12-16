@@ -13,16 +13,15 @@ exports.wordWrapText = wordWrapText;
 //  Where a line may break. Each is kept where it falls within a line and
 //  dropped where the line breaks at it. Line terminators among them are
 //  never drawn: they are dropped wherever they are. Tabs are handled on
-//  their own (see below).
+//  their own (see below). The no-break spaces (U+00A0, U+2007, U+202F) are
+//  left out on purpose: they are part of the word they hold together.
 const SPACE_CHARS = [
     ' ',
     '\f',
     '\n',
     '\r',
     '\v',
-    '\u00a0',
     '\u1680',
-    '\u180e',
     '\u2000',
     '\u2001',
     '\u2002',
@@ -30,14 +29,12 @@ const SPACE_CHARS = [
     '\u2004',
     '\u2005',
     '\u2006',
-    '\u2007',
     '\u2008',
     '\u2009',
     '\u200a',
     '\u200b',
     '\u2028',
     '\u2029',
-    '\u202f',
     '\u205f',
     '\u3000',
 ];
