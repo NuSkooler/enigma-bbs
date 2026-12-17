@@ -14,7 +14,8 @@ exports.wordWrapText = wordWrapText;
 //  dropped where the line breaks at it. Line terminators among them are
 //  never drawn: they are dropped wherever they are. Tabs are handled on
 //  their own (see below). The no-break spaces (U+00A0, U+2007, U+202F) are
-//  left out on purpose: they are part of the word they hold together.
+//  left out on purpose: they are part of the word they hold together. At the
+//  end of the text they hold nothing together, and are spaces like the rest.
 const SPACE_CHARS = [
     ' ',
     '\f',
@@ -39,8 +40,15 @@ const SPACE_CHARS = [
     '\u3000',
 ];
 
-//  A tab, or a run of break spaces
-const REGEXP_WORD_WRAP = new RegExp(`\t|[${SPACE_CHARS.join('')}]+`, 'g');
+const BREAK_SPACES = SPACE_CHARS.join('');
+const ALL_SPACES = `${BREAK_SPACES}\u00a0\u2007\u202f`;
+
+//  A tab, the spaces that end the text, or a run of break spaces. The
+//  lookbehind tries each run for the end of the text once, not once per space.
+const REGEXP_WORD_WRAP = new RegExp(
+    `\t|(?<![${ALL_SPACES}])[${ALL_SPACES}]+$|[${BREAK_SPACES}]+`,
+    'g'
+);
 const REGEXP_LINE_TERM = /[\n\r\u2028\u2029]/g;
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
