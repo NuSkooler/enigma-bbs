@@ -19,7 +19,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const paths = require('path');
-const { spawn } = require('child_process');
+const { fork } = require('child_process');
 const { freePort, writeInstance } = require('./instance');
 
 const REPO_ROOT = paths.join(__dirname, '..', '..');
@@ -46,15 +46,14 @@ function probe(port) {
     });
 }
 
-//  Start ./main.js, wait for "System started!", send |signal|, and resolve
-//  with what it printed, how it exited, and how long that took. As soon as
-//  it says it is shutting down, a new caller tries to connect: |probe| is
-//  what that caller got.
+//  Start ./main.js through shutdown_instance.js. Wait for "System started!",
+//  send |signal|, and report the output, exit status and elapsed time.
+//  The child asks for a new caller once it has stopped listening.
 function startAndStop(configDir, signal, port) {
     return new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ['main.js', '--config', configDir], {
+        const child = fork('test/live/shutdown_instance.js', ['--config', configDir], {
             cwd: REPO_ROOT,
-            stdio: ['ignore', 'pipe', 'pipe'],
+            silent: true,
         });
         let output = '';
         let signalledAt = null;
@@ -71,10 +70,11 @@ function startAndStop(configDir, signal, port) {
                 signalledAt = Date.now();
                 child.kill(signal);
             }
-            if (probed === null && output.includes('Shutting down...')) {
-                probed = probe(port);
-            }
         };
+        child.once('message', async () => {
+            probed = await probe(port);
+            child.send('done');
+        });
         child.stdout.setEncoding('utf8').on('data', onData);
         child.stderr.setEncoding('utf8').on('data', onData);
 
@@ -82,9 +82,7 @@ function startAndStop(configDir, signal, port) {
         child.on('exit', (code, sig) => {
             clearTimeout(giveUp);
             const ms = signalledAt === null ? null : Date.now() - signalledAt;
-            Promise.resolve(probed).then(probe => {
-                resolve({ output, code, signal: sig, ms, probe });
-            });
+            resolve({ output, code, signal: sig, ms, probe: probed });
         });
     });
 }
@@ -161,11 +159,6 @@ describe('shutdown on a signal (live)', function () {
             });
 
             it('turns away a caller who connects once the shutdown has begun', () => {
-                //  The listener closes in the same tick that prints "Shutting
-                //  down...". The kernel may still complete the caller's
-                //  handshake just before that and then reset it, so what
-                //  shows the caller was never taken on is that the server
-                //  sent nothing
                 assert.ok(result.probe, 'never probed');
                 const { how, bytes } = result.probe;
                 assert.equal(bytes, 0, `the server took the caller on (${how})`);
