@@ -16,7 +16,6 @@ const FormState = require('../core/form_state.js');
 const { TextView } = require('../core/text_view.js');
 const { Errors, ErrorReasons } = require('../core/enig_error.js');
 const { validateMessageSubject } = require('../core/system_view_validate.js');
-const fs = require('fs');
 
 //
 //  The full screen editor and the form states (F3b). The header, body and
@@ -932,13 +931,6 @@ describe('FSE form states (F3b)', () => {
                     done();
                 } catch (e) {
                     done(e);
-                } finally {
-                    if (inst._pendingTempUploadDir) {
-                        fs.rmSync(inst._pendingTempUploadDir, {
-                            recursive: true,
-                            force: true,
-                        });
-                    }
                 }
             });
         });

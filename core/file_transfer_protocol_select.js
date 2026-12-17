@@ -131,6 +131,8 @@ exports.getModule = class FileTransferProtocolSelectModule extends MenuModule {
                 //  to the originating module.  Otherwise route to the file-base upload
                 //  pipeline as usual.
                 if (this.extraArgs && this.extraArgs.returnToCaller) {
+                    //  The caller still needs the directory after leave().
+                    this.handedOff = true;
                     return this.prevMenu();
                 }
 
