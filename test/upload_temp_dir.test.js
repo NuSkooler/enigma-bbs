@@ -221,6 +221,12 @@ describe('Upload receive directory lifecycle', () => {
                 select.recvFilePaths = [paths.join(dir, 'body.txt')];
                 select.prevMenu = () => {
                     select.leave();
+                    const UploadTempDir = require('../core/upload_temp_dir.js');
+                    assert.equal(
+                        UploadTempDir.wasReleased(client, dir),
+                        false,
+                        'released when protocol selection returned to the editor'
+                    );
                     const { FullScreenEditorModule } = require('../core/fse.js');
                     const editor = Object.create(FullScreenEditorModule.prototype);
                     let body;
