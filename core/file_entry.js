@@ -1262,6 +1262,22 @@ module.exports = class FileEntry {
                     }
 
                     unlink(srcFileEntry.filePath, err => {
+                        if (err && 'ENOENT' === err.code) {
+                            //  Already gone, which is what was asked for.
+                            //  oputil runs without the logger until it has
+                            //  initialized it.
+                            const Log = require('./logger.js').log;
+                            if (Log) {
+                                Log.debug(
+                                    {
+                                        fileId: srcFileEntry.fileId,
+                                        path: srcFileEntry.filePath,
+                                    },
+                                    'Physical file of removed entry was already gone'
+                                );
+                            }
+                            return callback(null);
+                        }
                         return callback(err);
                     });
                 },
