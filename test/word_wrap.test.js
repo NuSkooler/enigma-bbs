@@ -191,6 +191,27 @@ describe('wordWrapText', () => {
             });
         });
 
+        it('treats no-break spaces at the end of the text as trailing spaces (#1383)', () => {
+            ['\u00a0', '\u2007', '\u202f'].forEach(nbsp => {
+                //  dropped if they do not fit
+                assert.deepEqual(wrap(`hello world${nbsp}`, { width: 11 }), [
+                    'hello world',
+                ]);
+                assert.deepEqual(wrap(`abcd${nbsp}`, { width: 4 }), ['abcd']);
+                //  mixed with other spaces and line terminators
+                assert.deepEqual(wrap(`abcd${nbsp} ${nbsp}`, { width: 4 }), ['abcd']);
+                assert.deepEqual(wrap(`abcd ${nbsp}\r\n`, { width: 4 }), ['abcd']);
+                //  kept if they fit
+                assert.deepEqual(wrap(`ab ${nbsp}`, { width: 4 }), [`ab ${nbsp}`]);
+                assert.deepEqual(wrap(`ab${nbsp}\r\n`, { width: 4 }), [`ab${nbsp}`]);
+                //  nothing else in the text: an indent, as with other spaces
+                assert.deepEqual(wrap(nbsp.repeat(3), { width: 2 }), [
+                    nbsp.repeat(2),
+                    nbsp,
+                ]);
+            });
+        });
+
         it('does not break at a Mongolian vowel separator, which is not a space', () => {
             assert.deepEqual(wrap('ab cd\u180eef', { width: 5 }), ['ab', 'cd\u180eef']);
         });
