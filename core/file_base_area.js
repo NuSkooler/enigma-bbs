@@ -17,7 +17,7 @@ const StatLog = require('./stat_log.js');
 const SysProps = require('./system_property.js');
 const SAUCE = require('./sauce.js');
 const { decodeDescFile } = require('./desc_file.js');
-const { wildcardMatch } = require('./string_util');
+const { splitTextAtTerms, wildcardMatch } = require('./string_util');
 const FileScanner = require('./file_scanner.js');
 
 //  deps
@@ -860,9 +860,14 @@ function populateFileEntryInfoFromFile(fileEntry, filePath, cb) {
                             //
                             //  See http://www.textfiles.com/computers/fileid.txt
                             //
-                            stdout = (
-                                wordWrapText(stdout, { width: 45 }).wrapped || []
-                            ).join('\n');
+                            //  Line by line: wordWrapText() drops line
+                            //  terminators, joining the text around them
+                            //
+                            stdout = splitTextAtTerms(stdout)
+                                .flatMap(
+                                    line => wordWrapText(line, { width: 45 }).wrapped
+                                )
+                                .join('\n');
                         }
 
                         fileEntry[key] = stdout;

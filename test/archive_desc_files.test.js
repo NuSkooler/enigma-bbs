@@ -394,6 +394,27 @@ describe('Description files in uploaded archives', function () {
             });
         });
 
+        it('keeps the line breaks of a multi-line description from an info tool (#1376)', done => {
+            const data = [
+                'Line one',
+                'Line two',
+                '',
+                'A longer line that does not fit in forty-five columns',
+                'The end',
+            ].join('\r\n');
+            const archive = writeFlat([{ name: 'docs/manual.pdf', data: `${data}\r\n` }]);
+            scan(archive, done, fileEntry => {
+                assert.deepEqual(fileEntry.desc.split('\n'), [
+                    'Line one',
+                    'Line two',
+                    '',
+                    'A longer line that does not fit in forty-five',
+                    'columns',
+                    'The end',
+                ]);
+            });
+        });
+
         //  any other lone entry still goes to its file type's info extractor
         ['7z', 'rar', 'zip', 'tar.gz'].forEach(ext => {
             it(`finds a lone docs/manual.pdf in a ${ext}`, function (done) {
