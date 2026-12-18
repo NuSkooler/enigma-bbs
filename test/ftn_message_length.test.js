@@ -204,13 +204,15 @@ describe('FTN BSO packet import — maxMessageLength', () => {
     //  the tosser's own pass over an inbound directory, archiving included
     function importDirectory(packets) {
         const inbound = paths.join(dir, 'inbound');
+        const buffers = {};
         fs.mkdirSync(inbound, { recursive: true });
         for (const [name, messages] of Object.entries(packets)) {
-            fs.writeFileSync(paths.join(inbound, name), packetBuffer(messages));
+            buffers[name] = packetBuffer(messages);
+            fs.writeFileSync(paths.join(inbound, name), buffers[name]);
         }
         return new Promise(resolve => {
             inst.importPacketFilesFromDirectory(inbound, '', null, err =>
-                resolve({ err, inbound })
+                resolve({ err, inbound, buffers })
             );
         });
     }
@@ -354,7 +356,7 @@ describe('FTN BSO packet import — maxMessageLength', () => {
     });
 
     it('keeps a copy of a packet with a skipped message in the reject directory', async () => {
-        const { err, inbound } = await importDirectory({
+        const { err, inbound, buffers } = await importDirectory({
             'abcd0001.pkt': [SHORT_A, LONG, SHORT_B],
             'abcd0002.pkt': [SHORT_A, SHORT_B],
         });
@@ -370,7 +372,7 @@ describe('FTN BSO packet import — maxMessageLength', () => {
         assert.match(kept[0], /^toolong-pkt--.*-abcd0001\.pkt$/);
         assert.deepEqual(
             fs.readFileSync(paths.join(rejectDir, kept[0])),
-            packetBuffer([SHORT_A, LONG, SHORT_B])
+            buffers['abcd0001.pkt']
         );
 
         const warning = warnings.find(w => /kept a copy/.test(w.msg));
