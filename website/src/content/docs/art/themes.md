@@ -74,6 +74,7 @@ The `customization` block in is itself broken up into major parts:
 | `defaults` | Default values to use when this theme is active. These values override system defaults, but can still be overridden themselves in specific areas of your theme. |
 | `menus` | The bulk of what you theme in the system will be here. Any menu (that is, anything you find in `menu.hjson`) can be tweaked. |
 | `prompts` | Similar to `menus`, this section themes `prompts`. |
+| `achievements` | Colours and layout for achievement notifications, and the words of any achievement tier in this theme's language. See [Theme Customization](../configuration/achievements.md#theme-customization) in Achievements. |
 
 #### Defaults
 Override system defaults.

@@ -859,5 +859,16 @@ describe('Theme emulation binding (#593)', function () {
                 );
             }
         });
+
+        it('getUserTheme() is that whole theme, as currentTheme will hold it (#1390)', () => {
+            installWithHelpers(MIXED);
+            const client = makeClient({ themeId: 'ansi_two' });
+            theme.setClientTheme(client, 'ansi_one'); //  pre-login
+            const userTheme = theme.getUserTheme(client);
+            assert.equal(userTheme.info.themeId, 'ansi_two');
+            assert.equal(userTheme.helpers, theme.getUserThemeHelpers(client));
+            theme.setClientTheme(client, 'ansi_two');
+            assert.equal(theme.getUserTheme(client), client.currentTheme);
+        });
     });
 });
