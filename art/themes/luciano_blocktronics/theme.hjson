@@ -2013,13 +2013,24 @@
 				achievedValueSGR: "|15"
 			}
 
+			//
+			//	Per achievement tier: the achievement's tag and the tier's key
+			//	from achievements.hjson. You may override title, text,
+			//	globalText and dateTimeFormat here, for example to carry them
+			//	in this theme's language; points, art and the rest stay as
+			//	achievements.hjson has them. globalText replaces a tier's
+			//	announcement to other callers but does not add one to a tier
+			//	without it, and is shown to them as the earner's theme has
+			//	it. dateTimeFormat (for {timestamp}) wins over one set in
+			//	achievements.hjson.
+			//
 			overrides: {
 				user_login_count: {
 					match: {
 						2: {
-							//
-							//	You may override title, text, and globalText here
-							//
+							//	title: "Return Caller"
+							//	text: "You've returned to {boardName}!"
+							//	dateTimeFormat: "MMM Do YYYY h:mm a"
 						}
 					}
 				}

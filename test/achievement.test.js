@@ -803,17 +803,17 @@ describe('Achievements earned at login, before the theme is applied (#1311)', fu
 
     //  A ThemeManager another test file left installed must not supply the
     //  user's theme here: each test sets the lookup it wants (#1326).
-    const realGetUserThemeHelpers = Theme.getUserThemeHelpers;
+    const realGetUserTheme = Theme.getUserTheme;
 
     before(done => applySchema(_testDb, done));
     beforeEach(() => {
         _testDb.exec('DELETE FROM user_achievement;');
         rejections = [];
         process.on('unhandledRejection', onRejection);
-        Theme.getUserThemeHelpers = () => undefined;
+        Theme.getUserTheme = () => undefined;
     });
     afterEach(() => {
-        Theme.getUserThemeHelpers = realGetUserThemeHelpers;
+        Theme.getUserTheme = realGetUserTheme;
         process.removeListener('unhandledRejection', onRejection);
         ClientConnections.clientConnections.length = 0;
     });
@@ -883,8 +883,8 @@ describe('Achievements earned at login, before the theme is applied (#1311)', fu
     });
 
     it("formats the timestamp with the user's theme while the login is applied (#1326)", done => {
-        Theme.getUserThemeHelpers = () => ({
-            getDateTimeFormat: () => 'DD.MM.YYYY HH:mm',
+        Theme.getUserTheme = () => ({
+            helpers: { getDateTimeFormat: () => 'DD.MM.YYYY HH:mm' },
         });
         const user = makeLoginUser(34);
         const instance = makeAchievements();
@@ -980,7 +980,7 @@ describe('Achievements earned after the caller has disconnected', function () {
     const UserProps = require('../core/user_property.js');
     const Log = require('../core/logger.js').log;
 
-    const realGetUserThemeHelpers = Theme.getUserThemeHelpers;
+    const realGetUserTheme = Theme.getUserTheme;
     const realQueue = UserInterruptQueue.queue;
     const realWarn = Log.warn;
 
@@ -997,7 +997,7 @@ describe('Achievements earned after the caller has disconnected', function () {
         queueCalls = [];
         warnings = [];
         process.on('unhandledRejection', onRejection);
-        Theme.getUserThemeHelpers = () => undefined;
+        Theme.getUserTheme = () => undefined;
         //  what the caller asked for: queue() fills in |opts.clients| itself
         UserInterruptQueue.queue = function (item, opts) {
             queueCalls.push({ item, clients: opts ? opts.clients : undefined });
@@ -1006,7 +1006,7 @@ describe('Achievements earned after the caller has disconnected', function () {
         Log.warn = (...args) => warnings.push(args);
     });
     afterEach(() => {
-        Theme.getUserThemeHelpers = realGetUserThemeHelpers;
+        Theme.getUserTheme = realGetUserTheme;
         UserInterruptQueue.queue = realQueue;
         Log.warn = realWarn;
         process.removeListener('unhandledRejection', onRejection);
@@ -1201,6 +1201,489 @@ describe('Achievements earned after the caller has disconnected', function () {
                     done();
                 });
             });
+        });
+    });
+});
+
+// ─── theme overrides (#1390) ─────────────────────────────────────────────────
+//
+//  theme.hjson's customization.achievements.overrides.<tag>.match.<tier> may
+//  replace a tier's title, text and globalText, so a theme can carry them in
+//  its own language. They come from the same theme as achievements.defaults
+//  and the date format: the user's, as the login will apply it.
+//
+
+describe('Achievements: theme overrides (#1390)', function () {
+    const Theme = require('../core/theme.js');
+    const { stripMciColorCodes } = require('../core/color_codes.js');
+
+    const realGetUserTheme = Theme.getUserTheme;
+
+    before(done => applySchema(_testDb, done));
+    beforeEach(() => {
+        _testDb.exec('DELETE FROM user_achievement;');
+        //  the session's own theme unless a test says otherwise
+        Theme.getUserTheme = () => undefined;
+    });
+    afterEach(() => {
+        Theme.getUserTheme = realGetUserTheme;
+    });
+
+    //  user_login_count, tier 2, with a global announcement
+    const fileDetails = () =>
+        makeDetails({
+            title: 'Return Caller',
+            text: 'You are a {title}!',
+            globalText: '{userName} came back',
+            points: 5,
+        });
+
+    //  a session whose theme has |achievements| (or none at all)
+    function infoWithTheme(userId, achievements, overrides = {}) {
+        const user = makeUser(userId);
+        const client = makeClient(user);
+        if (undefined === achievements) {
+            delete client.currentTheme.achievements;
+        } else {
+            client.currentTheme.achievements = achievements;
+        }
+        return makeRecordInfo(
+            user,
+            Object.assign({ client, details: fileDetails() }, overrides)
+        );
+    }
+
+    //  the interrupt items, with colour codes taken out
+    function build(info, cb) {
+        makeAchievements().createAchievementInterruptItems(info, (err, items) => {
+            if (err) {
+                return cb(err);
+            }
+            const clean = item =>
+                item && {
+                    title: stripMciColorCodes(item.title),
+                    text: stripMciColorCodes(item.achievText),
+                };
+            return cb(null, { local: clean(items.local), global: clean(items.global) });
+        });
+    }
+
+    const germanTier2 = {
+        title: 'Wiederkehrer',
+        text: 'Du bist ein {title}!',
+        globalText: '{userName} ist zurück',
+    };
+
+    it("uses the achievements file's words when the theme has no overrides", done => {
+        const info = infoWithTheme(60, { defaults: {} });
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, 'Return Caller');
+            assert.equal(items.local.text, 'You are a Return Caller!');
+            assert.equal(items.global.text, 'testuser came back');
+            done();
+        });
+    });
+
+    it('uses the theme title and text for the tier, matching the HJSON string key', done => {
+        const info = infoWithTheme(61, {
+            defaults: {},
+            overrides: {
+                user_login_count: {
+                    match: { 2: { title: germanTier2.title, text: germanTier2.text } },
+                },
+            },
+        });
+        assert.equal(typeof info.matchField, 'number');
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, 'Wiederkehrer');
+            //  {title} in the text is the theme's title too
+            assert.equal(items.local.text, 'Du bist ein Wiederkehrer!');
+            //  not overridden: the file's
+            assert.equal(items.global.text, 'testuser came back');
+            assert.equal(items.global.title, 'Wiederkehrer');
+            //  the points stay the file's
+            assert.equal(info.details.points, 5);
+            done();
+        });
+    });
+
+    it('records the words the user was shown', done => {
+        const info = infoWithTheme(49, {
+            overrides: { user_login_count: { match: { 2: germanTier2 } } },
+        });
+        const instance = makeAchievements();
+        instance.createAchievementInterruptItems(info, (err, items) => {
+            assert.ifError(err);
+            instance.record(info, items.local, err => {
+                assert.ifError(err);
+                const row = _testDb
+                    .prepare(
+                        'SELECT title, text, points FROM user_achievement WHERE user_id = ?;'
+                    )
+                    .get(49);
+                assert.deepEqual(
+                    { ...row },
+                    {
+                        title: 'Wiederkehrer',
+                        text: 'Du bist ein Wiederkehrer!',
+                        points: 5,
+                    }
+                );
+                done();
+            });
+        });
+    });
+
+    it('uses the theme globalText for the announcement to everyone else', done => {
+        const info = infoWithTheme(63, {
+            overrides: { user_login_count: { match: { 2: germanTier2 } } },
+        });
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.global.text, 'testuser ist zurück');
+            done();
+        });
+    });
+
+    it('does not add an announcement the achievements file does not have', done => {
+        const details = fileDetails();
+        delete details.globalText;
+        const info = infoWithTheme(
+            64,
+            { overrides: { user_login_count: { match: { 2: germanTier2 } } } },
+            { details }
+        );
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, 'Wiederkehrer');
+            assert.equal(items.global, undefined);
+            done();
+        });
+    });
+
+    it('leaves a tier the theme does not override alone', done => {
+        const info = infoWithTheme(65, {
+            overrides: {
+                //  another tier, and another achievement's tier 2
+                user_login_count: { match: { 10: germanTier2 } },
+                user_post_count: { match: { 2: germanTier2 } },
+            },
+        });
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, 'Return Caller');
+            assert.equal(items.global.text, 'testuser came back');
+            done();
+        });
+    });
+
+    it('works with a theme that has no achievements block', done => {
+        const info = infoWithTheme(66, undefined);
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, 'Return Caller');
+            assert.equal(items.local.text, 'You are a Return Caller!');
+            done();
+        });
+    });
+
+    it('ignores an override that is not a string, and an empty match entry', done => {
+        const info = infoWithTheme(67, {
+            overrides: {
+                user_login_count: {
+                    match: { 2: { title: 42, text: { de: 'nein' } } },
+                },
+            },
+        });
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, 'Return Caller');
+            assert.equal(items.local.text, 'You are a Return Caller!');
+            done();
+        });
+    });
+
+    it("never changes the achievements file's own tier", () => {
+        const details = fileDetails();
+        const theme = {
+            achievements: { overrides: { tag: { match: { 2: germanTier2 } } } },
+        };
+        const instance = makeAchievements();
+        const themed = instance.getThemedMatchDetails(details, theme, 'tag', 2);
+        assert.equal(themed.title, 'Wiederkehrer');
+        assert.equal(details.title, 'Return Caller');
+        //  nothing to apply: the same object back
+        assert.equal(instance.getThemedMatchDetails(details, theme, 'tag', 10), details);
+        assert.equal(
+            instance.getThemedMatchDetails(details, undefined, 'tag', 2),
+            details
+        );
+    });
+
+    it("comes from the user's theme while the login is applied, with its defaults (#1326)", done => {
+        //  the session is still on the pre-login theme, English
+        const info = infoWithTheme(68, {
+            defaults: { titleSGR: '|09' },
+            overrides: {
+                user_login_count: { match: { 2: { title: 'Old Theme Title' } } },
+            },
+        });
+        //  the user's own theme, German, which the login is about to apply
+        Theme.getUserTheme = () => ({
+            helpers: { getDateTimeFormat: () => 'DD.MM.YYYY' },
+            achievements: {
+                defaults: { titleSGR: '|14' },
+                overrides: { user_login_count: { match: { 2: germanTier2 } } },
+            },
+        });
+        makeAchievements().createAchievementInterruptItems(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, '|14Wiederkehrer');
+            assert.equal(info.dateTimeFormat, 'DD.MM.YYYY');
+            done();
+        });
+    });
+
+    it('ignores an empty or whitespace-only override', done => {
+        const info = infoWithTheme(70, {
+            overrides: {
+                user_login_count: {
+                    match: { 2: { title: '', text: '   ', globalText: '' } },
+                },
+            },
+        });
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, 'Return Caller');
+            assert.equal(items.local.text, 'You are a Return Caller!');
+            //  the announcement is still made, in the file's words
+            assert.ok(items.global, 'global item still built');
+            assert.equal(items.global.text, 'testuser came back');
+            done();
+        });
+    });
+
+    //  An instance listening for stat events, as the #1311 tests use, with
+    //  what it emits collected
+    function listeningAchievements() {
+        const Events = require('../core/events.js');
+        let listener;
+        const emitted = [];
+        const events = {
+            addMultipleEventListener: (_names, l) => {
+                listener = l;
+                return [];
+            },
+            removeMultipleEventListener: () => {},
+            emit: (name, data) => emitted.push({ name, data }),
+        };
+        const instance = new Achievements(events);
+        instance.config = {
+            get: () =>
+                Object.assign({}, TEST_CONFIG, {
+                    enabled: true,
+                    achievements: { user_login_count: makeAchievementData() },
+                }),
+        };
+        instance._buildAchievementIndex();
+        instance.monitorUserStatEvents();
+        return {
+            emitted,
+            emit: e => listener(e, Events.getSystemEvents().UserStatSet),
+        };
+    }
+
+    const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
+    it('gives each tier of a retroactive award its own words', async () => {
+        const ClientConnections = require('../core/client_connections.js');
+        const user = makeLoginUser(48);
+        const queued = [];
+        const client = makeLoginClient(user, queued);
+        client.currentTheme = {
+            achievements: {
+                overrides: {
+                    user_login_count: {
+                        match: {
+                            2: { title: 'Wiederkehrer', text: 'Zweimal da' },
+                            10: { title: 'Neugieriger Anrufer', text: 'Zehnmal da' },
+                        },
+                    },
+                },
+            },
+        };
+        ClientConnections.clientConnections.push(client);
+        try {
+            const { emitted, emit } = listeningAchievements();
+            //  10 and, retroactively, 2
+            emit({ user, statName: 'login_count', statValue: 10 });
+            await settle();
+
+            assert.deepEqual(
+                queued.map(item => [
+                    stripMciColorCodes(item.title),
+                    stripMciColorCodes(item.achievText),
+                ]),
+                [
+                    ['Wiederkehrer', 'Zweimal da'],
+                    ['Neugieriger Anrufer', 'Zehnmal da'],
+                ]
+            );
+            const rows = _testDb
+                .prepare(
+                    'SELECT match, title, text FROM user_achievement WHERE user_id = ? ORDER BY CAST(match AS INTEGER);'
+                )
+                .all(48)
+                .map(r => ({ ...r }));
+            assert.deepEqual(rows, [
+                { match: '2', title: 'Wiederkehrer', text: 'Zweimal da' },
+                { match: '10', title: 'Neugieriger Anrufer', text: 'Zehnmal da' },
+            ]);
+            const Events = require('../core/events.js');
+            assert.deepEqual(
+                emitted
+                    .filter(
+                        ({ name }) =>
+                            Events.getSystemEvents().UserAchievementEarned === name
+                    )
+                    .map(({ data }) => data.title),
+                ['Wiederkehrer', 'Neugieriger Anrufer']
+            );
+        } finally {
+            ClientConnections.clientConnections.length = 0;
+        }
+    });
+
+    it("comes from the user's saved theme when the session is on another", done => {
+        //  Theme.getUserTheme() as the #1326 tests stub it: resolved from the
+        //  user's saved theme id, never from currentTheme. (Its real
+        //  resolution is covered in theme_emulation.test.js.)
+        const UserProps = require('../core/user_property.js');
+        const themes = {
+            german: {
+                achievements: {
+                    overrides: { user_login_count: { match: { 2: germanTier2 } } },
+                },
+            },
+        };
+        Theme.getUserTheme = client => themes[client.user.properties[UserProps.ThemeId]];
+
+        //  the session is on an English theme with its own override
+        const info = infoWithTheme(71, {
+            overrides: {
+                user_login_count: { match: { 2: { title: 'Session Theme Title' } } },
+            },
+        });
+        info.user.properties[UserProps.ThemeId] = 'german';
+        assert.notEqual(info.client.currentTheme, themes.german);
+
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, 'Wiederkehrer');
+            assert.equal(items.global.text, 'testuser ist zurück');
+            done();
+        });
+    });
+
+    describe('dateTimeFormat', function () {
+        const ts = new Date(Date.UTC(2026, 11, 18, 13, 5));
+
+        //  the file sets a format on the tier and the whole achievement;
+        //  the session's theme helpers give 'YYYY-MM-DD' (makeClient())
+        function infoWithFormats(userId, tierOverride) {
+            const details = Object.assign(fileDetails(), {
+                text: 'on {timestamp}',
+                dateTimeFormat: 'MM/DD/YYYY',
+            });
+            const overrides =
+                undefined === tierOverride
+                    ? undefined
+                    : { user_login_count: { match: { 2: tierOverride } } };
+            return infoWithTheme(
+                userId,
+                { overrides },
+                {
+                    details,
+                    timestamp: ts,
+                    achievement: Achievement.factory(
+                        makeAchievementData({ dateTimeFormat: 'YYYY/MM/DD' })
+                    ),
+                }
+            );
+        }
+
+        it("wins over the file's tier and achievement formats", done => {
+            const info = infoWithFormats(72, { dateTimeFormat: 'DD.MM.YYYY' });
+            build(info, (err, items) => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'DD.MM.YYYY');
+                //  13:05 UTC: the 18th in any zone a test runs in
+                assert.equal(items.local.text, 'on 18.12.2026');
+                //  the words are the file's: only the format was overridden
+                assert.equal(items.local.title, 'Return Caller');
+                done();
+            });
+        });
+
+        it('wins over the achievement-wide format when the tier has none', done => {
+            const info = infoWithFormats(73, { dateTimeFormat: 'DD.MM.YYYY' });
+            delete info.details.dateTimeFormat;
+            build(info, err => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'DD.MM.YYYY');
+                done();
+            });
+        });
+
+        it('ignores a blank override', done => {
+            const info = infoWithFormats(74, { dateTimeFormat: '  ' });
+            build(info, err => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'MM/DD/YYYY');
+                done();
+            });
+        });
+
+        it("leaves the file's format with no override", done => {
+            const info = infoWithFormats(75, undefined);
+            build(info, err => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'MM/DD/YYYY');
+                done();
+            });
+        });
+
+        it("beats the theme's own format when the file sets none", done => {
+            const info = infoWithTheme(76, {
+                overrides: {
+                    user_login_count: { match: { 2: { dateTimeFormat: 'DD.MM.YYYY' } } },
+                },
+            });
+            build(info, err => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'DD.MM.YYYY');
+                done();
+            });
+        });
+
+        it("uses the theme's own format with no override and none in the file", done => {
+            const info = infoWithTheme(77, {});
+            build(info, err => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'YYYY-MM-DD');
+                done();
+            });
+        });
+    });
+
+    it('uses no overrides with no session to take a theme from', done => {
+        const info = infoWithTheme(69, {}, { client: null });
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, 'Return Caller');
+            done();
         });
     });
 });

@@ -113,6 +113,48 @@ Art files support the same [format variables](#format-variables) as text fields,
 
 ---
 
+## Theme Customization
+
+A theme styles achievements, and may reword them, in the `customization.achievements` block of its `theme.hjson`.
+
+`defaults` sets the colours and layout:
+
+| Key | Description |
+|-----|-------------|
+| `format` | Layout of the private notification inside its header and footer art. `{title}` and `{message}` (the formatted `text`), plus any [format variable](#format-variables). Default: `{title}\r\n{message}` |
+| `globalFormat` | The same, for the global notification (`{message}` is the formatted `globalText`) |
+| `titleSGR`, `textSGR`, `globalTextSGR` | [Pipe colour codes](../art/colour-codes.md) for the title, the text and the global text. Default: `\|07` |
+| `<variable>SGR` | Colour for one format variable wherever it appears, e.g. `userNameSGR` or `pointsSGR` |
+
+`overrides` replaces the words of a tier, for example to carry them in the theme's language. Under the achievement's tag and the tier's key, as they are in `achievements.hjson`, set any of `title`, `text`, `globalText` and `dateTimeFormat`; anything not set there, and everything else about the tier (its points and art among them), stays as `achievements.hjson` has it. A value that is not a string, or is empty or only spaces, is ignored, so an override cannot blank a title or text or silence an announcement. A `globalText` override replaces an announcement the tier has; a tier without `globalText` gets none. `dateTimeFormat` is the [moment.js](https://momentjs.com/docs/#/displaying/) format for `{timestamp}`: a tier's override wins over a `dateTimeFormat` set on the tier or the whole achievement in `achievements.hjson`, which otherwise win over the theme's own `dateTimeFormat` default. There is no override for a whole achievement; override each tier that needs it.
+
+```hjson
+customization: {
+    achievements: {
+        defaults: {
+            titleSGR: "|10"
+            textSGR: "|03"
+        }
+        overrides: {
+            user_login_count: {
+                match: {
+                    2: {
+                        title: "Wiederkehrer"
+                        text: "Du bist zurück auf {boardName}!"
+                        globalText: "{userName} ist zurück auf {boardName}!"
+                        dateTimeFormat: "DD.MM.YYYY HH:mm"
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+The theme used is the earning user's own. The global notification is shown to everyone else online as the earning user's theme has it (its words, `globalFormat` and art), not in each caller's theme. An achievement earned while the user is not online, such as door time counted after a dropped carrier, has no theme to take them from and uses the words in `achievements.hjson`. The overridden title and text, in the earning user's theme's language, are also what is written to the log, sent with the `UserAchievementEarned` event (and so to the WFC and its notifications), and stored with the user's earned achievement and listed later.
+
+---
+
 ## Built-in Achievements
 
 The default `config/achievements.hjson` ships with the following achievement categories. All can be customized, extended with additional tiers, or removed entirely.
