@@ -270,7 +270,7 @@ describe('zmachine_door terminal I/O', () => {
             output(m, lines.join(''));
             const page = lines
                 .slice(0, 10)
-                .map(l => l.replace('\n', '\r\n'))
+                .map(l => l.replace(/\n/g, '\r\n'))
                 .join('');
             const MORE = `\r\n${ESC}[7m  -- More --  Press any key to continue  ${ESC}[0m`;
             assert.equal(wire(client).toString('latin1'), SPINNER_ERASE + page + MORE);
