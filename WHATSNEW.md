@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **Quitting a v86 door returns to the menu as soon as FreeDOS powers off** ([#1389](https://github.com/NuSkooler/enigma-bbs/issues/1389)). A caller who quit from inside the door waited about 10 more seconds on a frozen screen after `FDAPM POWEROFF`, because the powered-off guest was only noticed by checking every 5 seconds. ENiGMA½ now acts on the halt at once; the check stays as a fallback. `FDAPM POWEROFF` itself still spends about 10 seconds spinning down disks before it powers off; `FDAPM PUREOFF` skips that, and the v86 docs and the doors template now use it. To get the shorter wait, change `FDAPM POWEROFF` to `FDAPM PUREOFF` in your image's `AUTOEXEC.BAT` or `FDAUTO.BAT` (or in a `runBatch`). Optional. Thanks to Panxatony for the report.
+
 * **Hanging up during a message body upload no longer leaves temporary files behind** ([#1205](https://github.com/NuSkooler/enigma-bbs/issues/1205)). The full screen editor removes the receive directory once the transfer stops. No action needed. Thanks to khoipn21 for the fix.
 
 * **`oputil fb rm` carries on past an entry that fails** ([#1131](https://github.com/NuSkooler/enigma-bbs/issues/1131)). Removing several files stopped at the first one that failed and left the rest. With `--phys-file`, a file already gone from disk was such a failure, although its entry had been removed. A missing file now counts as removed, every entry is tried, and a last line says how many were removed and how many failed. The exit code is still non-zero if any failed. No action needed. Thanks to RdvnUmt for the fix.
