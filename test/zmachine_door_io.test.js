@@ -812,15 +812,78 @@ describe('zmachine_door terminal I/O', () => {
             assert.deepEqual(m.worker.posted, [], 'no key for an overlong sequence');
         });
 
-        it('char mode: a character beyond Latin-1 is not sent; line mode keeps it', () => {
+        it('char mode: characters beyond Latin-1 are sent as typed', () => {
+            //  the VM asks for Unicode character input and maps to ZSCII
             const client = ioClient('utf8');
             const m = startDoor(client);
-            type(client, Buffer.from('řü\r', 'utf8'));
-            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'řü\n' }]);
-            m.worker.posted.length = 0;
             inputMode(m, 'char');
-            type(client, Buffer.from('řü', 'utf8'));
-            assert.deepEqual(m.worker.posted, [{ type: 'char_input', key: 'ü' }]);
+            type(client, Buffer.from('œж', 'utf8'));
+            assert.deepEqual(m.worker.posted, [
+                { type: 'char_input', key: 'œ' },
+                { type: 'char_input', key: 'ж' },
+            ]);
+        });
+
+        it('a new ESC ends an overlong sequence: the next arrow key works', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            inputMode(m, 'char');
+            type(client, `${ESC}[` + '9'.repeat(100));
+            type(client, `${ESC}[A`);
+            assert.deepEqual(m.worker.posted, [
+                { type: 'char_input', key: '', name: 'up' },
+            ]);
+        });
+    });
+
+    describe('input: the decoder around MORE and the end of a run (#1391)', () => {
+        const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+        it('half an escape sequence typed before MORE does not leak after it', () => {
+            const client = ioClient('cp437', { rows: 12 });
+            const m = startDoor(client);
+            type(client, `a${ESC}[`);
+            output(m, 'x\n'.repeat(11));
+            type(client, 'q'); //  releases MORE
+            type(client, 'Ab\r');
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'aAb\n' }]);
+        });
+
+        it('half a UTF-8 character typed before MORE does not leak after it', () => {
+            const client = ioClient('utf8', { rows: 12 });
+            const m = startDoor(client);
+            type(client, Buffer.from([0x61, 0xc3]));
+            output(m, 'x\n'.repeat(11));
+            type(client, 'q'); //  releases MORE
+            type(client, Buffer.from([0xbc, 0x62, 0x0d]));
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'ab\n' }]);
+        });
+
+        it('ATASCII: an Escape pressed before MORE does not release it later', async () => {
+            const client = ioClient('atascii', { rows: 12 });
+            const m = startDoor(client);
+            type(client, Buffer.from([0x1b])); //  held by the decoder's timer
+            output(m, 'x\n'.repeat(11));
+            clearWire(client);
+            await sleep(250);
+            assert.equal(wire(client).length, 0, 'MORE still up');
+            type(client, Buffer.from([0x20])); //  a key pressed now releases it
+            assert.ok(wire(client).length > 0);
+            type(client, Buffer.from([0x61, 0x9b]));
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'a\n' }]);
+        });
+
+        it('ATASCII: an Escape pending at the end of a run is never posted', async () => {
+            const client = ioClient('atascii');
+            const m = startDoor(client);
+            const input = client.term.output;
+            inputMode(m, 'char');
+            type(client, Buffer.from([0x1b])); //  held by the decoder's timer
+            client.term.output = null;
+            Events.emit(ClientDisconnected, { client });
+            await sleep(250);
+            assert.deepEqual(m.worker.posted, []);
+            assert.equal(input.listenerCount('data'), 0, 'no input listener left');
         });
     });
 

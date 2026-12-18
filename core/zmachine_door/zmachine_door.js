@@ -702,6 +702,15 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
         let lineChars = [];
         let currentInputMode = 'line'; //  default; worker will announce on init
 
+        //  A fresh caller input decoder: whatever the last one held (half a
+        //  UTF-8 character, an escape sequence, a timed Escape) is dropped
+        function resetCallerInput() {
+            if (run.callerInput) {
+                run.callerInput.dispose();
+                run.callerInput = createCallerInput(self.client.term);
+            }
+        }
+
         //  ── Pagination ('--MORE--' pauses) ────────────────────────────────
         //
         //  Z-machine games (especially IF) typically emit entire scenes as one
@@ -751,6 +760,10 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                     //  Pause point
                     safeWrite(MORE_PROMPT);
                     _paused = true;
+                    //  Only a key pressed from here on releases it: one the
+                    //  decoder still holds (ATASCII's Escape, on a timer)
+                    //  was pressed before the prompt was there to be read
+                    resetCallerInput();
                     if (pos < data.length) {
                         _pausedQueue.push(data.slice(pos));
                     }
@@ -822,12 +835,9 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                     prev = ch;
                     if ('\n' === ch && afterCr) continue;
                     //  C0 controls go as they always have; beyond ASCII,
-                    //  only what can be typed
-                    //  Glk takes a key as Latin-1 (glkapi keeps the low 8
-                    //  bits): anything above U+00FF would arrive as another
-                    //  character, so it is not sent
-                    const cp = ch.codePointAt(0);
-                    if (cp >= 0x80 && (cp > 0xff || !isTypeable(ch))) continue;
+                    //  only what can be typed. The VM asks for Unicode
+                    //  character input and maps the key to ZSCII itself.
+                    if (ch.codePointAt(0) >= 0x80 && !isTypeable(ch)) continue;
                     try {
                         worker.postMessage({ type: 'char_input', key: ch });
                     } catch (e) {
@@ -902,12 +912,10 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
         run.onClientData = data => {
             //  If we're paused waiting for MORE, any keystroke releases.
             //  Consume the keystroke entirely — don't forward it to the game.
-            //  The decoder starts afresh after it, so that nothing it held
-            //  (half a UTF-8 character, an Escape on a timer) is typed later.
+            //  It is not decoded: the decoder was reset as the prompt went
+            //  up, and starts after it with nothing held from before.
             if (_paused) {
                 releasePause();
-                run.callerInput.dispose();
-                run.callerInput = createCallerInput(self.client.term);
                 return;
             }
             run.callerInput.decode(data, callerSink);
