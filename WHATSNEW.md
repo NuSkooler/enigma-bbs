@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **The Z-Machine door shows accented text correctly on CP437 terminals** ([#1391](https://github.com/NuSkooler/enigma-bbs/issues/1391)). Game text, the More prompt and the loading line were always sent as UTF-8, so a German game's "Hölle" arrived on SyncTERM or NetRunner as "H├╢lle". They are now sent in the caller's own encoding; UTF-8, PETSCII and ATASCII callers see exactly what they did before. No action needed. Thanks to MiDrei for the report.
+
 * **Hanging up during a message body upload no longer leaves temporary files behind** ([#1205](https://github.com/NuSkooler/enigma-bbs/issues/1205)). The full screen editor removes the receive directory once the transfer stops. No action needed. Thanks to khoipn21 for the fix.
 
 * **`oputil fb rm` carries on past an entry that fails** ([#1131](https://github.com/NuSkooler/enigma-bbs/issues/1131)). Removing several files stopped at the first one that failed and left the rest. With `--phys-file`, a file already gone from disk was such a failure, although its entry had been removed. A missing file now counts as removed, every entry is tried, and a last line says how many were removed and how many failed. The exit code is still non-zero if any failed. No action needed. Thanks to RdvnUmt for the fix.

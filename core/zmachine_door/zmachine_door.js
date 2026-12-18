@@ -351,6 +351,37 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
         }
         run.worker = worker;
 
+        //  Write to the client only if the terminal is still attached.
+        //  `client.term.output` can be null after a disconnect has started.
+        const safeRawWrite = buf => {
+            if (self.client && self.client.term && self.client.term.output) {
+                try {
+                    self.client.term.rawWrite(buf);
+                } catch (e) {
+                    //  terminal may be tearing down — swallow
+                }
+            }
+        };
+
+        //  Text for the caller (game output, the MORE prompt, the spinner),
+        //  encoded for the session (#1391): CP437 for a CP437 terminal,
+        //  UTF-8 for a UTF-8 one, and for PETSCII / ATASCII what their
+        //  output translators expect. Line feeds are left alone: the
+        //  paginator has made them CRLF already.
+        //
+        //  write(), not writeDoorOutput(): the text is the game's (and
+        //  echoes what the caller typed), not a RIP-aware program's, so a
+        //  RIP session keeps the output filter it has always had here.
+        const safeWrite = text => {
+            if (self.client && self.client.term && self.client.term.output) {
+                try {
+                    self.client.term.write(text, false);
+                } catch (e) {
+                    //  terminal may be tearing down — swallow
+                }
+            }
+        };
+
         //  Loading spinner — shown until the first game byte arrives.
         //
         //  We keep the spinner visually minimal: clear screen once at the
@@ -368,9 +399,7 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
 
         run.spinner = setInterval(() => {
             spinnerIdx = (spinnerIdx + 1) % SPINNER_FRAMES.length;
-            self.client.term.rawWrite(
-                Buffer.from(`\r  Loading ${doorName}... ${SPINNER_FRAMES[spinnerIdx]}`)
-            );
+            safeWrite(`\r  Loading ${doorName}... ${SPINNER_FRAMES[spinnerIdx]}`);
         }, 150);
 
         const stopSpinner = () => {
@@ -399,18 +428,6 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
         //
         let lineBuffer = '';
         let currentInputMode = 'line'; //  default; worker will announce on init
-
-        //  Write to the client only if the terminal is still attached.
-        //  `client.term.output` can be null after a disconnect has started.
-        const safeRawWrite = buf => {
-            if (self.client && self.client.term && self.client.term.output) {
-                try {
-                    self.client.term.rawWrite(buf);
-                } catch (e) {
-                    //  terminal may be tearing down — swallow
-                }
-            }
-        };
 
         //  ── Pagination ('--MORE--' pauses) ────────────────────────────────
         //
@@ -449,17 +466,17 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                 const nl = data.indexOf('\n', pos);
                 if (nl === -1) {
                     //  No more newlines in this chunk — write the rest and return
-                    safeRawWrite(Buffer.from(data.slice(pos), 'utf8'));
+                    safeWrite(data.slice(pos));
                     return;
                 }
                 //  Write up to and including the newline
-                safeRawWrite(Buffer.from(data.slice(pos, nl + 1), 'utf8'));
+                safeWrite(data.slice(pos, nl + 1));
                 pos = nl + 1;
                 _lineCount++;
 
                 if (_lineCount >= PAGE_ROWS) {
                     //  Pause point
-                    safeRawWrite(Buffer.from(MORE_PROMPT, 'utf8'));
+                    safeWrite(MORE_PROMPT);
                     _paused = true;
                     if (pos < data.length) {
                         _pausedQueue.push(data.slice(pos));
@@ -474,7 +491,7 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
             if (!_paused) return;
             _paused = false;
             _lineCount = 0;
-            safeRawWrite(Buffer.from(CLEAR_MORE, 'utf8'));
+            safeWrite(CLEAR_MORE);
             //  Drain queue. Each emitToClient call may repause.
             const queued = _pausedQueue;
             _pausedQueue = [];

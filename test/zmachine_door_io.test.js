@@ -404,6 +404,72 @@ describe('zmachine_door terminal I/O', () => {
             assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'c\n' }]);
         });
     });
+    describe('output in the session encoding (#1391)', () => {
+        it('CP437: umlauts are CP437 bytes, not UTF-8', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            output(m, 'Hölle\nÄÖÜäöüß é\n');
+            assert.equal(
+                wire(client).toString('hex'),
+                Buffer.concat([
+                    Buffer.from(SPINNER_ERASE, 'latin1'),
+                    Buffer.from([0x48, 0x94, 0x6c, 0x6c, 0x65, 0x0d, 0x0a]),
+                    Buffer.from([0x8e, 0x99, 0x9a, 0x84, 0x94, 0x81, 0xe1, 0x20, 0x82]),
+                    Buffer.from([0x0d, 0x0a]),
+                ]).toString('hex')
+            );
+        });
+
+        it('CP437: a character CP437 lacks is what the codec makes it ("?")', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            output(m, '“Küche” – € 🐉\n');
+            //  one '?' per UTF-16 unit: the dragon is two
+            assert.equal(
+                wire(client).toString('latin1'),
+                SPINNER_ERASE + '?K\x81che? ? ? ??\r\n'
+            );
+        });
+
+        it('CP437: the MORE prompt and its clearing are unchanged', () => {
+            const client = ioClient('cp437', { rows: 12 });
+            const m = startDoor(client);
+            output(m, 'ü\n'.repeat(11));
+            const MORE = `\r\n${ESC}[7m  -- More --  Press any key to continue  ${ESC}[0m`;
+            assert.ok(
+                wire(client)
+                    .toString('latin1')
+                    .endsWith('\x81\r\n' + MORE),
+                JSON.stringify(wire(client).toString('latin1'))
+            );
+            clearWire(client);
+            type(client, ' ');
+            assert.equal(
+                wire(client).toString('latin1'),
+                `\r${ESC}[K${ESC}[1A${ESC}[K` + '\x81\r\n'
+            );
+        });
+
+        it('CP437: a non-ASCII door name in the spinner frames', async () => {
+            const client = ioClient('cp437');
+            startDoor(client, { name: 'Höhle', keepStart: true });
+            await new Promise(resolve => setTimeout(resolve, 170));
+            assert.ok(
+                wire(client).toString('latin1').endsWith('\r  Loading H\x94hle... /'),
+                JSON.stringify(wire(client).toString('latin1'))
+            );
+        });
+
+        it('UTF-8: a non-ASCII door name in the spinner frames is UTF-8', async () => {
+            const client = ioClient('utf8');
+            startDoor(client, { name: 'Höhle', keepStart: true });
+            await new Promise(resolve => setTimeout(resolve, 170));
+            assert.ok(
+                wire(client).toString('utf8').endsWith('\r  Loading Höhle... /'),
+                JSON.stringify(wire(client).toString('utf8'))
+            );
+        });
+    });
 });
 
 //  Today's wire bytes for the PETSCII and ATASCII output tests
