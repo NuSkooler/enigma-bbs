@@ -38,6 +38,9 @@ const DoorUtil = require('../door_util.js');
 const Events = require('../events.js');
 const theme = require('../theme.js');
 const ansi = require('../ansi_term.js');
+const { isPrintable } = require('../string_util.js');
+const PetsciiEmulation = require('../term/petscii');
+const AtasciiEmulation = require('../term/atascii');
 //  zmachine_db.js is intentionally not required yet — it will be wired up
 //  when Phase 2 persistence lands. Schema + helpers already exist.
 const zmDb = require('./zmachine_db.js');
@@ -48,11 +51,156 @@ const _ = require('lodash');
 const paths = require('path');
 const { existsSync, openSync, readSync, closeSync } = require('fs');
 const { Worker } = require('worker_threads');
+const { StringDecoder } = require('string_decoder');
+const iconv = require('iconv-lite');
 
 const WORKER_PATH = paths.join(__dirname, 'zmachine_worker.js');
 
 //  Track active instances per door name (mirrors v86_door / abracadabra pattern)
 const activeDoorInstances = {};
+
+//
+//  ── Caller input as text (#1391) ─────────────────────────────────────────
+//
+//  What the caller types arrives as bytes in the session's encoding. It is
+//  decoded here, in the door, into the characters the VM is given (the VM
+//  maps them onto the game's own character set):
+//
+//  *   ANSI: by the session's output encoding, statefully: a UTF-8 character
+//      split across two packets is still one character. CP437 uses the
+//      stock table. CSI and SS3 sequences (arrow and function keys, cursor
+//      reports) are dropped rather than typed as "[D". A lone ESC is kept as
+//      one: line mode drops it as it always has, char mode sends it.
+//  *   PETSCII and ATASCII: by the emulation's own input decoder (a private
+//      instance), the one every menu and view on such a session goes by.
+//      Return, backspace and Escape become CR, BS and ESC; a key with no
+//      character (arrows, function keys) is dropped.
+//
+//  ASCII on an ANSI session decodes to itself, so plain typing is unchanged.
+//
+const INPUT_ESC = 'esc';
+const INPUT_CSI = 'csi';
+const INPUT_SS3 = 'ss3';
+
+function createAnsiInput(encoding) {
+    const text =
+        'utf8' === encoding
+            ? new StringDecoder('utf8')
+            : iconv.getDecoder(iconv.encodingExists(encoding) ? encoding : 'cp437', {
+                  stripBOM: false,
+              });
+    let seq = null;
+
+    return {
+        decode(data, onText) {
+            let out = '';
+            for (const ch of text.write(data)) {
+                const cp = ch.codePointAt(0);
+                if (INPUT_ESC === seq) {
+                    seq = null;
+                    if ('[' === ch) {
+                        seq = INPUT_CSI;
+                        continue;
+                    }
+                    if ('O' === ch) {
+                        seq = INPUT_SS3;
+                        continue;
+                    }
+                    out += '\x1b'; //  a lone ESC; |ch| is read on its own
+                } else if (INPUT_CSI === seq) {
+                    if (cp >= 0x20 && cp <= 0x3f) {
+                        continue; //  parameter or intermediate
+                    }
+                    seq = null;
+                    if (cp >= 0x40 && cp <= 0x7e) {
+                        continue; //  the final byte
+                    }
+                    //  anything else ends it, and is read on its own
+                } else if (INPUT_SS3 === seq) {
+                    seq = null;
+                    if (cp >= 0x20 && cp <= 0x7e) {
+                        continue;
+                    }
+                }
+
+                if (0x1b === cp) {
+                    seq = INPUT_ESC;
+                    continue;
+                }
+                out += ch;
+            }
+
+            //  ESC [ and ESC O arrive with what follows them; an ESC that ends
+            //  a packet is the Escape key
+            if (INPUT_ESC === seq) {
+                seq = null;
+                out += '\x1b';
+            }
+            return onText(out);
+        },
+        dispose() {},
+    };
+}
+
+//  The text a key press from a PETSCII / ATASCII input decoder stands for
+function nativeKeyText(ch, key) {
+    const name = key && key.name;
+    if ('return' === name) {
+        return '\r';
+    }
+    if ('backspace' === name) {
+        return '\b';
+    }
+    if ('escape' === name) {
+        return '\x1b';
+    }
+    if (key && key.meta) {
+        return '';
+    }
+    return 'string' === typeof ch ? ch : '';
+}
+
+function createNativeInput(definition) {
+    const decoder = definition.createInputDecoder();
+    return {
+        //  |onText| may be called later too: ATASCII holds a lone ESC on a
+        //  timer, and reports it to the |onText| of the call that brought it
+        decode(data, onText) {
+            decoder.decode(data, null, (event, ch, key) => {
+                if ('key press' === event) {
+                    onText(nativeKeyText(ch, key));
+                }
+            });
+        },
+        dispose() {
+            //  the PETSCII decoder holds nothing and has none
+            if ('function' === typeof decoder.dispose) {
+                decoder.dispose();
+            }
+        },
+    };
+}
+
+function createCallerInput(term) {
+    const name = term && term.emulation && term.emulation.name;
+    if (PetsciiEmulation.name === name) {
+        return createNativeInput(PetsciiEmulation);
+    }
+    if (AtasciiEmulation.name === name) {
+        return createNativeInput(AtasciiEmulation);
+    }
+    return createAnsiInput(term && term.outputEncoding);
+}
+
+//  A character the caller may type into a command: printable, and not one
+//  of the C0 / C1 controls, DEL or U+FFFD (bytes that did not decode)
+function isTypeable(ch) {
+    const cp = ch.codePointAt(0);
+    if (cp < 0x80) {
+        return cp >= 0x20 && cp < 0x7f;
+    }
+    return 0xfffd !== cp && isPrintable(ch);
+}
 
 exports.moduleInfo = {
     name: 'Z-Machine Door',
@@ -212,6 +360,7 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
             spinner: null,
             inputSource: null,
             onClientData: null,
+            callerInput: null,
             doorTracking: null,
         };
         this._run = run;
@@ -276,6 +425,9 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
         clearInterval(run.spinner);
         if (run.inputSource) {
             run.inputSource.removeListener('data', run.onClientData);
+        }
+        if (run.callerInput) {
+            run.callerInput.dispose();
         }
 
         if (run.worker) {
@@ -353,18 +505,10 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
 
         //  Write to the client only if the terminal is still attached.
         //  `client.term.output` can be null after a disconnect has started.
-        const safeRawWrite = buf => {
-            if (self.client && self.client.term && self.client.term.output) {
-                try {
-                    self.client.term.rawWrite(buf);
-                } catch (e) {
-                    //  terminal may be tearing down — swallow
-                }
-            }
-        };
-
-        //  Text for the caller (game output, the MORE prompt, the spinner),
-        //  encoded for the session (#1391): CP437 for a CP437 terminal,
+        //
+        //  Text for the caller (game output, the MORE prompt, the spinner,
+        //  the echo of what they type), encoded for the session (#1391):
+        //  CP437 for a CP437 terminal,
         //  UTF-8 for a UTF-8 one, and for PETSCII / ATASCII what their
         //  output translators expect. Line feeds are left alone: the
         //  paginator has made them CRLF already.
@@ -525,28 +669,34 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
             }
         };
 
-        run.onClientData = data => {
-            //  If we're paused waiting for MORE, any keystroke releases.
-            //  Consume the keystroke entirely — don't forward it to the game.
+        //  What the caller typed, as text (see createCallerInput()). In
+        //  character mode every key is its own event: forwarded alone, with
+        //  no echo (the game handles display). In line mode the line is
+        //  buffered, echoed and edited here.
+        const onCallerText = text => {
+            if (!text) {
+                return;
+            }
+
+            //  a key that comes on its own (ATASCII's Escape, on a timer)
+            //  while MORE is up releases it, as any key does
             if (_paused) {
                 releasePause();
                 return;
             }
 
-            //  In character mode, every keystroke is its own event — we
-            //  forward one byte at a time with no echo (the game handles
-            //  display). In line mode, we buffer and echo as before.
+            let prev = '';
             if (currentInputMode === 'char') {
-                //  Send each byte as a char_input message.
-                for (let i = 0; i < data.length; i++) {
-                    const byte = data[i];
+                for (const ch of text) {
                     //  Skip the LF after a CR (telnet CRLF pair)
-                    if (byte === 0x0a && i > 0 && data[i - 1] === 0x0d) continue;
+                    const afterCr = '\r' === prev;
+                    prev = ch;
+                    if ('\n' === ch && afterCr) continue;
+                    //  C0 controls go as they always have; beyond ASCII,
+                    //  only what can be typed
+                    if (ch.codePointAt(0) >= 0x80 && !isTypeable(ch)) continue;
                     try {
-                        worker.postMessage({
-                            type: 'char_input',
-                            key: String.fromCharCode(byte),
-                        });
+                        worker.postMessage({ type: 'char_input', key: ch });
                     } catch (e) {
                         //  worker gone
                     }
@@ -555,23 +705,24 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
             }
 
             //  Line mode
-            const echoBytes = [];
-            for (let i = 0; i < data.length; i++) {
-                const byte = data[i];
+            let echo = '';
+            for (const ch of text) {
+                const afterCr = '\r' === prev;
+                prev = ch;
 
-                if (byte === 0x08 || byte === 0x7f) {
-                    //  Backspace / DEL — erase on screen + drop from buffer
+                if ('\b' === ch || '\x7f' === ch) {
+                    //  Backspace / DEL — erase one character on screen and
+                    //  in the buffer (one code point, not one UTF-16 unit)
                     if (lineBuffer.length > 0) {
-                        lineBuffer = lineBuffer.slice(0, -1);
-                        echoBytes.push(0x08, 0x20, 0x08);
+                        lineBuffer = Array.from(lineBuffer).slice(0, -1).join('');
+                        echo += '\b \b';
                     }
-                } else if (byte === 0x0d || byte === 0x0a) {
+                } else if ('\r' === ch || '\n' === ch) {
+                    //  Skip paired LF after a CR (telnet CRLF pairs)
+                    if ('\n' === ch && afterCr) continue;
                     //  Enter — echo CRLF, send completed line to worker
-                    echoBytes.push(0x0d, 0x0a);
-                    if (echoBytes.length > 0) {
-                        safeRawWrite(Buffer.from(echoBytes));
-                        echoBytes.length = 0;
-                    }
+                    safeWrite(echo + '\r\n');
+                    echo = '';
                     try {
                         worker.postMessage({
                             type: 'input',
@@ -581,20 +732,32 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                         //  worker gone — ignore
                     }
                     lineBuffer = '';
-                    //  Skip paired LF after a CR (telnet CRLF pairs)
-                    if (byte === 0x0d && i + 1 < data.length && data[i + 1] === 0x0a) {
-                        i++;
-                    }
-                } else if (byte >= 0x20 && byte < 0x7f) {
-                    //  Printable ASCII — buffer + echo
-                    lineBuffer += String.fromCharCode(byte);
-                    echoBytes.push(byte);
+                } else if (isTypeable(ch)) {
+                    //  Printable — buffer + echo
+                    lineBuffer += ch;
+                    echo += ch;
                 }
                 //  Everything else silently dropped
             }
-            if (echoBytes.length > 0) {
-                safeRawWrite(Buffer.from(echoBytes));
+            if (echo) {
+                safeWrite(echo);
             }
+        };
+
+        run.callerInput = createCallerInput(self.client.term);
+
+        run.onClientData = data => {
+            //  If we're paused waiting for MORE, any keystroke releases.
+            //  Consume the keystroke entirely — don't forward it to the game.
+            //  The decoder starts afresh after it, so that nothing it held
+            //  (half a UTF-8 character, an Escape on a timer) is typed later.
+            if (_paused) {
+                releasePause();
+                run.callerInput.dispose();
+                run.callerInput = createCallerInput(self.client.term);
+                return;
+            }
+            run.callerInput.decode(data, onCallerText);
         };
 
         //  Attach input listener only if term.output exists (it may not if

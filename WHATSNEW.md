@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **The Z-Machine door takes accented letters as typed** ([#1391](https://github.com/NuSkooler/enigma-bbs/issues/1391)). Anything beyond plain ASCII was dropped, so "öffne den Kühlschrank" reached a German game as "ffne den Khlschrank". What a caller types is now read in their session's encoding (CP437, UTF-8, PETSCII or ATASCII). Arrow and function keys are no longer typed as "[D" and the like, backspace erases a whole character, Return on an Atari and Delete on a Commodore work, and plain ASCII typing is unchanged. No action needed. Thanks to MiDrei for the report.
+
 * **The Z-Machine door shows accented text correctly on CP437 terminals** ([#1391](https://github.com/NuSkooler/enigma-bbs/issues/1391)). Game text, the More prompt and the loading line were always sent as UTF-8, so a German game's "Hölle" arrived on SyncTERM or NetRunner as "H├╢lle". They are now sent in the caller's own encoding; UTF-8, PETSCII and ATASCII callers see exactly what they did before. No action needed. Thanks to MiDrei for the report.
 
 * **Doors get the bytes a caller types, unchanged** ([#1398](https://github.com/NuSkooler/enigma-bbs/issues/1398)). When a key above ASCII arrived on its own, as a CP437 umlaut typed on SyncTERM or NetRunner does, ENiGMA½'s key decoder changed it in place before a door read it: "ö" (`0x94`) reached a DOS, Amiga or v86 door as a control character (`0x14`), and a UTF-8 character split across two packets as two ASCII letters. Doors now receive exactly what was sent; menus read keys as before. No action needed. Thanks to MiDrei for the report that led to it.

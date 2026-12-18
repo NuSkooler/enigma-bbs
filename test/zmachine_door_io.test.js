@@ -470,6 +470,177 @@ describe('zmachine_door terminal I/O', () => {
             );
         });
     });
+    describe('input in the session encoding (#1391)', () => {
+        it('CP437: 0x81 is typed as "ü", echoed as 0x81', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            type(client, Buffer.from([0x54, 0x81, 0x72, 0x0d]));
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'Tür\n' }]);
+            assert.equal(wire(client).toString('hex'), '5481720d0a');
+        });
+
+        it('CP437: the high half decodes by the stock table', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            //  ö Ä ß é, then box drawing (printable, kept), then the line
+            type(client, Buffer.from([0x94, 0x8e, 0xe1, 0x82, 0xc4, 0x0d]));
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'öÄßé─\n' }]);
+        });
+
+        it('UTF-8: "ü" split across two packets is one character', () => {
+            const client = ioClient('utf8');
+            const m = startDoor(client);
+            type(client, Buffer.from([0x54, 0xc3]));
+            type(client, Buffer.from([0xbc, 0x72, 0x0d]));
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'Tür\n' }]);
+            assert.equal(wire(client).toString('utf8'), 'Tür\r\n');
+        });
+
+        it('UTF-8: bytes that do not decode are dropped, the ASCII after them kept', () => {
+            const client = ioClient('utf8');
+            const m = startDoor(client);
+            type(client, Buffer.from([0x61, 0x81, 0xc3, 0x62, 0x0d]));
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'ab\n' }]);
+        });
+
+        for (const kind of ['cp437', 'utf8']) {
+            it(`${kind}: arrow keys, F-keys and cursor reports are not typed`, () => {
+                const client = ioClient(kind);
+                const m = startDoor(client);
+                type(client, 'go');
+                type(client, `${ESC}[D${ESC}[A${ESC}OP${ESC}[24;80R${ESC}[1;5C`);
+                type(client, ' n\r');
+                assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'go n\n' }]);
+                assert.equal(wire(client).toString('latin1'), 'go n\r\n');
+            });
+        }
+
+        it('an escape sequence split across packets is still dropped', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            type(client, `a${ESC}[`);
+            type(client, '1;5');
+            type(client, 'Cb\r');
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'ab\n' }]);
+        });
+
+        it('a lone ESC is dropped in line mode; the key after it is typed', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            type(client, ESC);
+            type(client, 'Open\r');
+            type(client, `${ESC}x\r`);
+            assert.deepEqual(m.worker.posted, [
+                { type: 'input', data: 'Open\n' },
+                { type: 'input', data: 'x\n' },
+            ]);
+        });
+
+        it('a CR inside an unfinished sequence still ends the line', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            type(client, `a${ESC}[1\r`);
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'a\n' }]);
+        });
+
+        it('CP437: backspace erases a whole umlaut: one BS SP BS', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            type(client, Buffer.from([0x61, 0x81]));
+            clearWire(client);
+            type(client, '\x08');
+            assert.equal(wire(client).toString('latin1'), '\x08 \x08');
+            type(client, 'b\r');
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'ab\n' }]);
+        });
+
+        it('UTF-8: backspace erases a two-byte character: one BS SP BS', () => {
+            const client = ioClient('utf8');
+            const m = startDoor(client);
+            type(client, Buffer.from('aü', 'utf8'));
+            clearWire(client);
+            type(client, '\x7f');
+            assert.equal(wire(client).toString('latin1'), '\x08 \x08');
+            type(client, '\r');
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'a\n' }]);
+        });
+
+        it('char mode: an umlaut is one key, in either encoding', () => {
+            const cp = ioClient('cp437');
+            const a = startDoor(cp);
+            inputMode(a, 'char');
+            type(cp, Buffer.from([0x81]));
+            assert.deepEqual(a.worker.posted, [{ type: 'char_input', key: 'ü' }]);
+
+            const u = ioClient('utf8');
+            const b = startDoor(u);
+            inputMode(b, 'char');
+            type(u, Buffer.from([0xc3]));
+            type(u, Buffer.from([0xbc]));
+            assert.deepEqual(b.worker.posted, [{ type: 'char_input', key: 'ü' }]);
+        });
+
+        it('char mode: an arrow key sends nothing; a lone ESC is sent', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            inputMode(m, 'char');
+            type(client, `${ESC}[A`);
+            type(client, ESC);
+            assert.deepEqual(m.worker.posted, [{ type: 'char_input', key: ESC }]);
+        });
+
+        it('a key that releases MORE does not leave half a character behind', () => {
+            const client = ioClient('utf8', { rows: 12 });
+            const m = startDoor(client);
+            output(m, 'x\n'.repeat(11));
+            type(client, Buffer.from([0xc3])); //  releases MORE
+            type(client, Buffer.from([0xbc, 0x61, 0x0d]));
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'a\n' }]);
+        });
+
+        it('ATASCII: Return (0x9B) ends the line; backspace (0x7E) erases', () => {
+            const client = ioClient('atascii');
+            const m = startDoor(client);
+            type(client, Buffer.from([0x6c, 0x6f, 0x6f, 0x6f, 0x7e, 0x6b, 0x9b]));
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'look\n' }]);
+            //  echo: 'looo', cursor left / space / cursor left, 'k', EOL
+            assert.equal(wire(client).toString('hex'), '6c6f6f6f1e201e6b9b');
+        });
+
+        it('ATASCII: char mode Return is CR', () => {
+            const client = ioClient('atascii');
+            const m = startDoor(client);
+            inputMode(m, 'char');
+            type(client, Buffer.from([0x9b, 0x79]));
+            assert.deepEqual(m.worker.posted, [
+                { type: 'char_input', key: '\r' },
+                { type: 'char_input', key: 'y' },
+            ]);
+        });
+
+        it('PETSCII: delete (0x14) erases; letters are as the C64 types them', () => {
+            const client = ioClient('petscii');
+            const m = startDoor(client);
+            //  unshifted L O O O, DEL, K, shifted N, Return
+            type(
+                client,
+                Buffer.from([0x4c, 0x4f, 0x4f, 0x4f, 0x14, 0x4b, 0x20, 0xce, 0x0d])
+            );
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'look N\n' }]);
+            //  the erase is echoed as cursor left, space, cursor left
+            assert.ok(
+                wire(client).toString('hex').includes('9d209d'),
+                wire(client).toString('hex')
+            );
+        });
+
+        it('PETSCII: cursor keys are not typed', () => {
+            const client = ioClient('petscii');
+            const m = startDoor(client);
+            type(client, Buffer.from([0x41, 0x1d, 0x91, 0x9d, 0x11, 0x42, 0x0d]));
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'ab\n' }]);
+        });
+    });
 });
 
 //  Today's wire bytes for the PETSCII and ATASCII output tests
