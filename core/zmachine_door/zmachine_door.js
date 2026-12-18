@@ -41,6 +41,7 @@ const ansi = require('../ansi_term.js');
 const { isPrintable } = require('../string_util.js');
 const PetsciiEmulation = require('../term/petscii');
 const AtasciiEmulation = require('../term/atascii');
+const AnsiInputDecoder = require('../term/ansi/input_decoder.js');
 //  zmachine_db.js is intentionally not required yet — it will be wired up
 //  when Phase 2 persistence lands. Schema + helpers already exist.
 const zmDb = require('./zmachine_db.js');
@@ -64,23 +65,74 @@ const activeDoorInstances = {};
 //
 //  What the caller types arrives as bytes in the session's encoding. It is
 //  decoded here, in the door, into the characters the VM is given (the VM
-//  maps them onto the game's own character set):
+//  maps them onto the game's own character set), and into named keys:
 //
 //  *   ANSI: by the session's output encoding, statefully: a UTF-8 character
 //      split across two packets is still one character. CP437 uses the
 //      stock table. CSI and SS3 sequences (arrow and function keys, cursor
-//      reports) are dropped rather than typed as "[D". A lone ESC is kept as
-//      one: line mode drops it as it always has, char mode sends it.
+//      reports) are never typed as "[D": a complete one is named by the
+//      ANSI input decoder, as for every menu, and is otherwise dropped. A
+//      lone ESC is kept as one: line mode drops it as it always has, char
+//      mode sends it.
 //  *   PETSCII and ATASCII: by the emulation's own input decoder (a private
 //      instance), the one every menu and view on such a session goes by.
-//      Return, backspace and Escape become CR, BS and ESC; a key with no
-//      character (arrows, function keys) is dropped.
+//      Return, backspace and Escape become CR, BS and ESC; other keys with
+//      no character (arrows, function keys) are named keys.
+//
+//  A named key reaches the game in character mode only, as a Glk key (see
+//  GLK_KEY_NAMES); line mode has no use for one and drops it.
 //
 //  ASCII on an ANSI session decodes to itself, so plain typing is unchanged.
+//
+//  |sink| is { text(str), key(glkName) }, called in the order typed.
 //
 const INPUT_ESC = 'esc';
 const INPUT_CSI = 'csi';
 const INPUT_SS3 = 'ss3';
+
+//  Key names as the input decoders give them -> Glk key names (glkote's
+//  KeystrokeNameMap, which the VM turns into the Z-machine's cursor and
+//  function keys). A key with a modifier (ctrl + ..., shift + ...) has none.
+const GLK_KEY_NAMES = {
+    'up arrow': 'up',
+    'down arrow': 'down',
+    'left arrow': 'left',
+    'right arrow': 'right',
+    home: 'home',
+    end: 'end',
+    'page up': 'pageup',
+    'page down': 'pagedown',
+    delete: 'delete',
+};
+for (let n = 1; n <= 12; n++) {
+    GLK_KEY_NAMES[`f${n}`] = `func${n}`;
+}
+
+const glkKeyName = name =>
+    Object.prototype.hasOwnProperty.call(GLK_KEY_NAMES, name)
+        ? GLK_KEY_NAMES[name]
+        : undefined;
+
+//  The Glk key a complete CSI / SS3 sequence is, by the ANSI input decoder's
+//  own table; undefined for anything else (a cursor report, say)
+const ANSI_KEY_HOST = { isNixTerm: () => false };
+function ansiSequenceKey(seq) {
+    let name;
+    try {
+        AnsiInputDecoder.decode(
+            Buffer.from(seq, 'latin1'),
+            ANSI_KEY_HOST,
+            (event, ch, key) => {
+                if ('key press' === event && key && undefined === name) {
+                    name = key.name;
+                }
+            }
+        );
+    } catch (e) {
+        return undefined; //  not a key, then
+    }
+    return glkKeyName(name);
+}
 
 function createAnsiInput(encoding) {
     const text =
@@ -90,41 +142,62 @@ function createAnsiInput(encoding) {
                   stripBOM: false,
               });
     let seq = null;
+    let seqText = ''; //  the sequence so far, from its ESC
 
     return {
-        decode(data, onText) {
+        decode(data, sink) {
             let out = '';
+            const key = name => {
+                if (name) {
+                    if (out) {
+                        sink.text(out);
+                        out = '';
+                    }
+                    sink.key(name);
+                }
+            };
+
             for (const ch of text.write(data)) {
                 const cp = ch.codePointAt(0);
                 if (INPUT_ESC === seq) {
                     seq = null;
                     if ('[' === ch) {
                         seq = INPUT_CSI;
+                        seqText += ch;
                         continue;
                     }
                     if ('O' === ch) {
                         seq = INPUT_SS3;
+                        seqText += ch;
                         continue;
                     }
                     out += '\x1b'; //  a lone ESC; |ch| is read on its own
                 } else if (INPUT_CSI === seq) {
                     if (cp >= 0x20 && cp <= 0x3f) {
+                        seqText += ch;
                         continue; //  parameter or intermediate
+                    }
+                    if ('[' === ch && '\x1b[' === seqText) {
+                        seqText += ch;
+                        continue; //  the Linux console's F1-F5: ESC [ [ A
                     }
                     seq = null;
                     if (cp >= 0x40 && cp <= 0x7e) {
+                        key(ansiSequenceKey(seqText + ch));
                         continue; //  the final byte
                     }
                     //  anything else ends it, and is read on its own
                 } else if (INPUT_SS3 === seq) {
                     seq = null;
                     if (cp >= 0x20 && cp <= 0x7e) {
+                        key(ansiSequenceKey(seqText + ch));
                         continue;
                     }
                 }
 
                 if (0x1b === cp) {
                     seq = INPUT_ESC;
+                    seqText = ch;
                     continue;
                 }
                 out += ch;
@@ -136,39 +209,47 @@ function createAnsiInput(encoding) {
                 seq = null;
                 out += '\x1b';
             }
-            return onText(out);
+            if (out) {
+                sink.text(out);
+            }
         },
         dispose() {},
     };
 }
 
-//  The text a key press from a PETSCII / ATASCII input decoder stands for
-function nativeKeyText(ch, key) {
+//  A key press from a PETSCII / ATASCII input decoder, given to |sink|
+function nativeKey(ch, key, sink) {
     const name = key && key.name;
     if ('return' === name) {
-        return '\r';
+        return sink.text('\r');
     }
     if ('backspace' === name) {
-        return '\b';
+        return sink.text('\b');
     }
     if ('escape' === name) {
-        return '\x1b';
+        return sink.text('\x1b');
     }
     if (key && key.meta) {
-        return '';
+        return;
     }
-    return 'string' === typeof ch ? ch : '';
+    if ('string' === typeof ch) {
+        return ch && sink.text(ch);
+    }
+    const glkName = glkKeyName(name);
+    if (glkName) {
+        return sink.key(glkName);
+    }
 }
 
 function createNativeInput(definition) {
     const decoder = definition.createInputDecoder();
     return {
-        //  |onText| may be called later too: ATASCII holds a lone ESC on a
-        //  timer, and reports it to the |onText| of the call that brought it
-        decode(data, onText) {
+        //  |sink| may be called later too: ATASCII holds a lone ESC on a
+        //  timer, and reports it to the |sink| of the call that brought it
+        decode(data, sink) {
             decoder.decode(data, null, (event, ch, key) => {
                 if ('key press' === event) {
-                    onText(nativeKeyText(ch, key));
+                    nativeKey(ch, key, sink);
                 }
             });
         },
@@ -744,6 +825,25 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
             }
         };
 
+        //  A named key (an arrow, a function key: see GLK_KEY_NAMES). Only
+        //  character mode takes one, as a Glk key with no character; line
+        //  mode does no cursor editing and drops it.
+        const onCallerKey = name => {
+            if (_paused) {
+                releasePause();
+                return;
+            }
+            if (currentInputMode !== 'char') {
+                return;
+            }
+            try {
+                worker.postMessage({ type: 'char_input', key: '', name });
+            } catch (e) {
+                //  worker gone
+            }
+        };
+
+        const callerSink = { text: onCallerText, key: onCallerKey };
         run.callerInput = createCallerInput(self.client.term);
 
         run.onClientData = data => {
@@ -757,7 +857,7 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                 run.callerInput = createCallerInput(self.client.term);
                 return;
             }
-            run.callerInput.decode(data, onCallerText);
+            run.callerInput.decode(data, callerSink);
         };
 
         //  Attach input listener only if term.output exists (it may not if

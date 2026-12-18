@@ -580,13 +580,104 @@ describe('zmachine_door terminal I/O', () => {
             assert.deepEqual(b.worker.posted, [{ type: 'char_input', key: 'ü' }]);
         });
 
-        it('char mode: an arrow key sends nothing; a lone ESC is sent', () => {
+        const named = name => ({ type: 'char_input', key: '', name });
+
+        for (const kind of ['cp437', 'utf8']) {
+            it(`${kind}: char mode: arrow keys are sent as named Glk keys`, () => {
+                const client = ioClient(kind);
+                const m = startDoor(client);
+                inputMode(m, 'char');
+                type(client, `${ESC}[A`);
+                type(client, `${ESC}[B${ESC}[D`);
+                type(client, `${ESC}OC`);
+                assert.deepEqual(m.worker.posted, [
+                    named('up'),
+                    named('down'),
+                    named('left'),
+                    named('right'),
+                ]);
+                assert.equal(wire(client).length, 0, 'no echo');
+            });
+        }
+
+        it('char mode: home, end, page keys, delete and F-keys are named too', () => {
             const client = ioClient('cp437');
             const m = startDoor(client);
             inputMode(m, 'char');
-            type(client, `${ESC}[A`);
+            type(client, `${ESC}[H${ESC}[F${ESC}[5~${ESC}[6~${ESC}[3~`);
+            type(client, `${ESC}OP${ESC}[24~${ESC}[[A`);
+            assert.deepEqual(m.worker.posted, [
+                named('home'),
+                named('end'),
+                named('pageup'),
+                named('pagedown'),
+                named('delete'),
+                named('func1'),
+                named('func12'),
+                named('func1'),
+            ]);
+        });
+
+        it('char mode: keys and characters stay in the order typed', () => {
+            const client = ioClient('utf8');
+            const m = startDoor(client);
+            inputMode(m, 'char');
+            type(client, Buffer.from(`a${ESC}[Aü`, 'utf8'));
+            assert.deepEqual(m.worker.posted, [
+                { type: 'char_input', key: 'a' },
+                named('up'),
+                { type: 'char_input', key: 'ü' },
+            ]);
+        });
+
+        it('char mode: a modified arrow, a cursor report: nothing; a lone ESC is sent', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            inputMode(m, 'char');
+            type(client, `${ESC}[1;5C${ESC}[24;80R`);
             type(client, ESC);
             assert.deepEqual(m.worker.posted, [{ type: 'char_input', key: ESC }]);
+        });
+
+        it('line mode: a named key is dropped, and releases MORE as any key does', () => {
+            const client = ioClient('cp437', { rows: 12 });
+            const m = startDoor(client);
+            type(client, `a${ESC}[Ab\r`);
+            output(m, 'x\n'.repeat(11));
+            type(client, `${ESC}[A`); //  releases MORE
+            type(client, 'c\r');
+            assert.deepEqual(m.worker.posted, [
+                { type: 'input', data: 'ab\n' },
+                { type: 'input', data: 'c\n' },
+            ]);
+        });
+
+        it('PETSCII and ATASCII: cursor keys in char mode are named keys', () => {
+            const pet = ioClient('petscii');
+            const p = startDoor(pet);
+            inputMode(p, 'char');
+            //  up, down, left, right, home; then a letter
+            type(pet, Buffer.from([0x91, 0x11, 0x9d, 0x1d, 0x13, 0x41]));
+            assert.deepEqual(p.worker.posted, [
+                named('up'),
+                named('down'),
+                named('left'),
+                named('right'),
+                named('home'),
+                { type: 'char_input', key: 'a' },
+            ]);
+
+            const ata = ioClient('atascii');
+            const a = startDoor(ata);
+            inputMode(a, 'char');
+            //  up, down, left, right
+            type(ata, Buffer.from([0x1c, 0x1d, 0x1e, 0x1f]));
+            assert.deepEqual(a.worker.posted, [
+                named('up'),
+                named('down'),
+                named('left'),
+                named('right'),
+            ]);
         });
 
         it('a key that releases MORE does not leave half a character behind', () => {
