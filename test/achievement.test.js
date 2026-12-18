@@ -1446,6 +1446,147 @@ describe('Achievements: theme overrides (#1390)', function () {
         });
     });
 
+    it('ignores an empty or whitespace-only override', done => {
+        const info = infoWithTheme(70, {
+            overrides: {
+                user_login_count: {
+                    match: { 2: { title: '', text: '   ', globalText: '' } },
+                },
+            },
+        });
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, 'Return Caller');
+            assert.equal(items.local.text, 'You are a Return Caller!');
+            //  the announcement is still made, in the file's words
+            assert.ok(items.global, 'global item still built');
+            assert.equal(items.global.text, 'testuser came back');
+            done();
+        });
+    });
+
+    //  An instance listening for stat events, as the #1311 tests use, with
+    //  what it emits collected
+    function listeningAchievements() {
+        const Events = require('../core/events.js');
+        let listener;
+        const emitted = [];
+        const events = {
+            addMultipleEventListener: (_names, l) => {
+                listener = l;
+                return [];
+            },
+            removeMultipleEventListener: () => {},
+            emit: (name, data) => emitted.push({ name, data }),
+        };
+        const instance = new Achievements(events);
+        instance.config = {
+            get: () =>
+                Object.assign({}, TEST_CONFIG, {
+                    enabled: true,
+                    achievements: { user_login_count: makeAchievementData() },
+                }),
+        };
+        instance._buildAchievementIndex();
+        instance.monitorUserStatEvents();
+        return {
+            emitted,
+            emit: e => listener(e, Events.getSystemEvents().UserStatSet),
+        };
+    }
+
+    const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
+    it('gives each tier of a retroactive award its own words', async () => {
+        const ClientConnections = require('../core/client_connections.js');
+        const user = makeLoginUser(48);
+        const queued = [];
+        const client = makeLoginClient(user, queued);
+        client.currentTheme = {
+            achievements: {
+                overrides: {
+                    user_login_count: {
+                        match: {
+                            2: { title: 'Wiederkehrer', text: 'Zweimal da' },
+                            10: { title: 'Neugieriger Anrufer', text: 'Zehnmal da' },
+                        },
+                    },
+                },
+            },
+        };
+        ClientConnections.clientConnections.push(client);
+        try {
+            const { emitted, emit } = listeningAchievements();
+            //  10 and, retroactively, 2
+            emit({ user, statName: 'login_count', statValue: 10 });
+            await settle();
+
+            assert.deepEqual(
+                queued.map(item => [
+                    stripMciColorCodes(item.title),
+                    stripMciColorCodes(item.achievText),
+                ]),
+                [
+                    ['Wiederkehrer', 'Zweimal da'],
+                    ['Neugieriger Anrufer', 'Zehnmal da'],
+                ]
+            );
+            const rows = _testDb
+                .prepare(
+                    'SELECT match, title, text FROM user_achievement WHERE user_id = ? ORDER BY CAST(match AS INTEGER);'
+                )
+                .all(48)
+                .map(r => ({ ...r }));
+            assert.deepEqual(rows, [
+                { match: '2', title: 'Wiederkehrer', text: 'Zweimal da' },
+                { match: '10', title: 'Neugieriger Anrufer', text: 'Zehnmal da' },
+            ]);
+            const Events = require('../core/events.js');
+            assert.deepEqual(
+                emitted
+                    .filter(
+                        ({ name }) =>
+                            Events.getSystemEvents().UserAchievementEarned === name
+                    )
+                    .map(({ data }) => data.title),
+                ['Wiederkehrer', 'Neugieriger Anrufer']
+            );
+        } finally {
+            ClientConnections.clientConnections.length = 0;
+        }
+    });
+
+    it("comes from the user's saved theme when the session is on another", done => {
+        //  Theme.getUserTheme() as the #1326 tests stub it: resolved from the
+        //  user's saved theme id, never from currentTheme. (Its real
+        //  resolution is covered in theme_emulation.test.js.)
+        const UserProps = require('../core/user_property.js');
+        const themes = {
+            german: {
+                achievements: {
+                    overrides: { user_login_count: { match: { 2: germanTier2 } } },
+                },
+            },
+        };
+        Theme.getUserTheme = client => themes[client.user.properties[UserProps.ThemeId]];
+
+        //  the session is on an English theme with its own override
+        const info = infoWithTheme(71, {
+            overrides: {
+                user_login_count: { match: { 2: { title: 'Session Theme Title' } } },
+            },
+        });
+        info.user.properties[UserProps.ThemeId] = 'german';
+        assert.notEqual(info.client.currentTheme, themes.german);
+
+        build(info, (err, items) => {
+            assert.ifError(err);
+            assert.equal(items.local.title, 'Wiederkehrer');
+            assert.equal(items.global.text, 'testuser ist zurück');
+            done();
+        });
+    });
+
     it('uses no overrides with no session to take a theme from', done => {
         const info = infoWithTheme(69, {}, { client: null });
         build(info, (err, items) => {

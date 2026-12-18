@@ -738,7 +738,9 @@ class Achievements {
     //  the same in every theme, art is already looked up in the theme, and
     //  the rest stays the achievements file's. A globalText override replaces
     //  an announcement the file has; it does not add one where the file has
-    //  none. A value that is not a string is ignored.
+    //  none. A value that is not a string, or is empty or only spaces, is
+    //  ignored: an override rewords a tier, it cannot blank its title or
+    //  text, or silence its announcement.
     //
     //  Tier keys are strings in HJSON; |matchField| is the number the tier
     //  was parsed to, so the theme's key is the one achievements.hjson uses.
@@ -760,7 +762,8 @@ class Achievements {
 
         let themed = details;
         THEME_OVERRIDE_FIELDS.forEach(field => {
-            if (!_.isString(overrides[field])) {
+            const value = overrides[field];
+            if (!_.isString(value) || !value.trim()) {
                 return;
             }
             if ('globalText' === field && !details.globalText) {
@@ -769,7 +772,7 @@ class Achievements {
             if (themed === details) {
                 themed = Object.assign({}, details);
             }
-            themed[field] = overrides[field];
+            themed[field] = value;
         });
         return themed;
     }

@@ -126,7 +126,7 @@ A theme styles achievements, and may reword them, in the `customization.achievem
 | `titleSGR`, `textSGR`, `globalTextSGR` | [Pipe colour codes](../art/colour-codes.md) for the title, the text and the global text. Default: `\|07` |
 | `<variable>SGR` | Colour for one format variable wherever it appears, e.g. `userNameSGR` or `pointsSGR` |
 
-`overrides` replaces the words of a tier, for example to carry them in the theme's language. Under the achievement's tag and the tier's key, as they are in `achievements.hjson`, set any of `title`, `text` and `globalText`; anything not set there, and everything else about the tier (its points and art among them), stays as `achievements.hjson` has it. A `globalText` override replaces an announcement the tier has; a tier without `globalText` gets none.
+`overrides` replaces the words of a tier, for example to carry them in the theme's language. Under the achievement's tag and the tier's key, as they are in `achievements.hjson`, set any of `title`, `text` and `globalText`; anything not set there, and everything else about the tier (its points and art among them), stays as `achievements.hjson` has it. A value that is not a string, or is empty or only spaces, is ignored, so an override cannot blank a title or text or silence an announcement. A `globalText` override replaces an announcement the tier has; a tier without `globalText` gets none.
 
 ```hjson
 customization: {
@@ -150,7 +150,7 @@ customization: {
 }
 ```
 
-The theme used is the earning user's own. The global notification is shown to everyone else online as the earning user's theme has it (its words, `globalFormat` and art), not in each caller's theme. An achievement earned while the user is not online, such as door time counted after a dropped carrier, has no theme to take them from and uses the words in `achievements.hjson`. The title and text stored with an earned achievement, and listed later, are the ones the user was shown.
+The theme used is the earning user's own. The global notification is shown to everyone else online as the earning user's theme has it (its words, `globalFormat` and art), not in each caller's theme. An achievement earned while the user is not online, such as door time counted after a dropped carrier, has no theme to take them from and uses the words in `achievements.hjson`. The overridden title and text, in the earning user's theme's language, are also what is written to the log, sent with the `UserAchievementEarned` event (and so to the WFC and its notifications), and stored with the user's earned achievement and listed later.
 
 ---
 
