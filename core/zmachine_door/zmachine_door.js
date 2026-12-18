@@ -86,6 +86,17 @@ const activeDoorInstances = {};
 //
 //  |sink| is { text(str), key(glkName) }, called in the order typed.
 //
+//  The longest command line the door keeps, in characters. A Z-machine game
+//  reads a line into a buffer whose size is one byte of its header (text
+//  buffer byte 0), so no game takes more than 255; anything longer would be
+//  cut by the VM anyway, and an unbounded line costs memory and time.
+const MAX_LINE_CHARS = 255;
+
+//  The longest escape sequence kept while it is read, as the ANSI input
+//  decoder's MAX_HELD_CSI_BYTES. A longer one is still read to its end and
+//  dropped whole, so none of it is typed.
+const MAX_SEQUENCE_CHARS = 64;
+
 const INPUT_ESC = 'esc';
 const INPUT_CSI = 'csi';
 const INPUT_SS3 = 'ss3';
@@ -143,6 +154,7 @@ function createAnsiInput(encoding) {
               });
     let seq = null;
     let seqText = ''; //  the sequence so far, from its ESC
+    let overlong = false; //  it has passed MAX_SEQUENCE_CHARS
 
     return {
         decode(data, sink) {
@@ -174,7 +186,11 @@ function createAnsiInput(encoding) {
                     out += '\x1b'; //  a lone ESC; |ch| is read on its own
                 } else if (INPUT_CSI === seq) {
                     if (cp >= 0x20 && cp <= 0x3f) {
-                        seqText += ch;
+                        if (seqText.length < MAX_SEQUENCE_CHARS) {
+                            seqText += ch;
+                        } else {
+                            overlong = true;
+                        }
                         continue; //  parameter or intermediate
                     }
                     if ('[' === ch && '\x1b[' === seqText) {
@@ -183,7 +199,9 @@ function createAnsiInput(encoding) {
                     }
                     seq = null;
                     if (cp >= 0x40 && cp <= 0x7e) {
-                        key(ansiSequenceKey(seqText + ch));
+                        if (!overlong) {
+                            key(ansiSequenceKey(seqText + ch));
+                        }
                         continue; //  the final byte
                     }
                     //  anything else ends it, and is read on its own
@@ -198,6 +216,7 @@ function createAnsiInput(encoding) {
                 if (0x1b === cp) {
                     seq = INPUT_ESC;
                     seqText = ch;
+                    overlong = false;
                     continue;
                 }
                 out += ch;
@@ -244,14 +263,41 @@ function nativeKey(ch, key, sink) {
 function createNativeInput(definition) {
     const decoder = definition.createInputDecoder();
     return {
-        //  |sink| may be called later too: ATASCII holds a lone ESC on a
-        //  timer, and reports it to the |sink| of the call that brought it
+        //  The text of one call is handed on together, as an ANSI packet's
+        //  is, so a CR LF in it is one line. |sink| may be called later too:
+        //  ATASCII holds a lone ESC on a timer, and reports it to the |sink|
+        //  of the call that brought it.
         decode(data, sink) {
-            decoder.decode(data, null, (event, ch, key) => {
-                if ('key press' === event) {
-                    nativeKey(ch, key, sink);
+            let out = null; //  null: not inside this call any more
+            const batch = {
+                text: str => {
+                    if (null === out) {
+                        return sink.text(str);
+                    }
+                    out += str;
+                },
+                key: name => {
+                    if (out) {
+                        sink.text(out);
+                        out = '';
+                    }
+                    sink.key(name);
+                },
+            };
+            out = '';
+            try {
+                decoder.decode(data, null, (event, ch, key) => {
+                    if ('key press' === event) {
+                        nativeKey(ch, key, batch);
+                    }
+                });
+            } finally {
+                const rest = out;
+                out = null;
+                if (rest) {
+                    sink.text(rest);
                 }
-            });
+            }
         },
         dispose() {
             //  the PETSCII decoder holds nothing and has none
@@ -651,7 +697,9 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
         //  by "press any key to continue" prompts in games like Photopia).
         //  The worker posts an `input_mode` message when it changes mode.
         //
-        let lineBuffer = '';
+        //  The line being typed, one code point an entry: backspace is a
+        //  pop(), and the line never holds more than MAX_LINE_CHARS
+        let lineChars = [];
         let currentInputMode = 'line'; //  default; worker will announce on init
 
         //  ── Pagination ('--MORE--' pauses) ────────────────────────────────
@@ -775,7 +823,11 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                     if ('\n' === ch && afterCr) continue;
                     //  C0 controls go as they always have; beyond ASCII,
                     //  only what can be typed
-                    if (ch.codePointAt(0) >= 0x80 && !isTypeable(ch)) continue;
+                    //  Glk takes a key as Latin-1 (glkapi keeps the low 8
+                    //  bits): anything above U+00FF would arrive as another
+                    //  character, so it is not sent
+                    const cp = ch.codePointAt(0);
+                    if (cp >= 0x80 && (cp > 0xff || !isTypeable(ch))) continue;
                     try {
                         worker.postMessage({ type: 'char_input', key: ch });
                     } catch (e) {
@@ -794,8 +846,8 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                 if ('\b' === ch || '\x7f' === ch) {
                     //  Backspace / DEL — erase one character on screen and
                     //  in the buffer (one code point, not one UTF-16 unit)
-                    if (lineBuffer.length > 0) {
-                        lineBuffer = Array.from(lineBuffer).slice(0, -1).join('');
+                    if (lineChars.length > 0) {
+                        lineChars.pop();
                         echo += '\b \b';
                     }
                 } else if ('\r' === ch || '\n' === ch) {
@@ -807,15 +859,16 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                     try {
                         worker.postMessage({
                             type: 'input',
-                            data: lineBuffer + '\n',
+                            data: lineChars.join('') + '\n',
                         });
                     } catch (e) {
                         //  worker gone — ignore
                     }
-                    lineBuffer = '';
-                } else if (isTypeable(ch)) {
-                    //  Printable — buffer + echo
-                    lineBuffer += ch;
+                    lineChars = [];
+                } else if (isTypeable(ch) && lineChars.length < MAX_LINE_CHARS) {
+                    //  Printable — buffer + echo. Past the cap a character
+                    //  is neither kept nor shown.
+                    lineChars.push(ch);
                     echo += ch;
                 }
                 //  Everything else silently dropped
@@ -903,7 +956,7 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                     if (msg.mode === 'char' || msg.mode === 'line') {
                         currentInputMode = msg.mode;
                         if (msg.mode === 'char') {
-                            lineBuffer = '';
+                            lineChars = [];
                         }
                         resetLineCountForInput();
                     }

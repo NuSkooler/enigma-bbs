@@ -732,6 +732,128 @@ describe('zmachine_door terminal I/O', () => {
             assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'ab\n' }]);
         });
     });
+    describe('input: what reaches the door after the client decoder (#1391)', () => {
+        //  As client.js does it: the session's own input decoder listens on
+        //  the socket first, and is handed the same Buffer the door is
+        function withClientDecoder(client) {
+            const decoder = client.term.emulation.inputDecoder;
+            client.term.output.on('data', data =>
+                decoder.decode(data, { isNixTerm: () => false }, () => {})
+            );
+            return client;
+        }
+
+        //  one packet per byte, as a caller types
+        const typeEach = (client, bytes) =>
+            bytes.forEach(b => type(client, Buffer.from([b])));
+
+        it('CP437, line mode: umlauts typed one key per packet', () => {
+            const client = withClientDecoder(ioClient('cp437'));
+            const m = startDoor(client);
+            typeEach(client, [0x94, 0x66, 0x66, 0x6e, 0x65, 0x20, 0x4b, 0x81, 0x0d]);
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'öffne Kü\n' }]);
+            assert.equal(wire(client).toString('hex'), '9466666e65204b810d0a');
+        });
+
+        it('CP437, char mode: an umlaut alone in its packet', () => {
+            const client = withClientDecoder(ioClient('cp437'));
+            const m = startDoor(client);
+            inputMode(m, 'char');
+            typeEach(client, [0x81, 0x94]);
+            assert.deepEqual(m.worker.posted, [
+                { type: 'char_input', key: 'ü' },
+                { type: 'char_input', key: 'ö' },
+            ]);
+        });
+
+        it('UTF-8, line and char mode: a character split across packets', () => {
+            const client = withClientDecoder(ioClient('utf8'));
+            const m = startDoor(client);
+            typeEach(client, [0x4b, 0xc3, 0xbc, 0x0d]);
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'Kü\n' }]);
+            m.worker.posted.length = 0;
+            inputMode(m, 'char');
+            typeEach(client, [0xc3, 0xb6]);
+            assert.deepEqual(m.worker.posted, [{ type: 'char_input', key: 'ö' }]);
+        });
+    });
+
+    describe('input: limits (#1391)', () => {
+        it('a line holds at most 255 characters; more are neither kept nor echoed', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            type(client, 'a'.repeat(300));
+            assert.equal(wire(client).toString('latin1'), 'a'.repeat(255));
+            type(client, '\x08b\r');
+            assert.deepEqual(m.worker.posted, [
+                { type: 'input', data: 'a'.repeat(254) + 'b\n' },
+            ]);
+        });
+
+        it('a flood of characters and backspaces is quick', () => {
+            const client = ioClient('utf8');
+            const m = startDoor(client);
+            const started = Date.now();
+            type(client, Buffer.from('ü'.repeat(200000) + '\x7f'.repeat(200000), 'utf8'));
+            type(client, 'x\r');
+            assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'x\n' }]);
+        });
+
+        it('an endless escape sequence is dropped whole, and the line goes on', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            type(client, `a${ESC}[` + '1;'.repeat(5000));
+            type(client, '2Ab\r');
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'ab\n' }]);
+            m.worker.posted.length = 0;
+            inputMode(m, 'char');
+            type(client, `${ESC}[` + '9'.repeat(100) + 'A');
+            assert.deepEqual(m.worker.posted, [], 'no key for an overlong sequence');
+        });
+
+        it('char mode: a character beyond Latin-1 is not sent; line mode keeps it', () => {
+            const client = ioClient('utf8');
+            const m = startDoor(client);
+            type(client, Buffer.from('řü\r', 'utf8'));
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'řü\n' }]);
+            m.worker.posted.length = 0;
+            inputMode(m, 'char');
+            type(client, Buffer.from('řü', 'utf8'));
+            assert.deepEqual(m.worker.posted, [{ type: 'char_input', key: 'ü' }]);
+        });
+    });
+
+    describe('input: line ends on PETSCII and ATASCII (#1391)', () => {
+        for (const kind of ['petscii', 'atascii']) {
+            it(`${kind}: CR LF in one packet is one line each`, () => {
+                const client = ioClient(kind);
+                const m = startDoor(client);
+                type(client, Buffer.from([0x31, 0x0d, 0x0a, 0x32, 0x0d, 0x0a]));
+                assert.deepEqual(m.worker.posted, [
+                    { type: 'input', data: '1\n' },
+                    { type: 'input', data: '2\n' },
+                ]);
+            });
+
+            it(`${kind}: CR NUL is one line`, () => {
+                const client = ioClient(kind);
+                const m = startDoor(client);
+                type(client, Buffer.from([0x31, 0x0d, 0x00, 0x32, 0x0d]));
+                assert.deepEqual(m.worker.posted, [
+                    { type: 'input', data: '1\n' },
+                    { type: 'input', data: '2\n' },
+                ]);
+            });
+
+            it(`${kind}: a lone LF ends a line`, () => {
+                const client = ioClient(kind);
+                const m = startDoor(client);
+                type(client, Buffer.from([0x31, 0x0a]));
+                assert.deepEqual(m.worker.posted, [{ type: 'input', data: '1\n' }]);
+            });
+        }
+    });
 });
 
 //  Today's wire bytes for the PETSCII and ATASCII output tests
