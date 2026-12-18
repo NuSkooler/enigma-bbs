@@ -52,7 +52,7 @@ const FORMAT_VAR_KEYS = [
 const FORMAT_VAR_RE = new RegExp(`{(${FORMAT_VAR_KEYS.join('|')})([^}]*)}`, 'g');
 
 //  What a theme may override per tier; see getThemedMatchDetails()
-const THEME_OVERRIDE_FIELDS = ['title', 'text', 'globalText'];
+const THEME_OVERRIDE_FIELDS = ['title', 'text', 'globalText', 'dateTimeFormat'];
 
 exports.getAchievementsEarnedByUser = getAchievementsEarnedByUser;
 
@@ -732,15 +732,17 @@ class Achievements {
     //  |details| (a tier from achievements.hjson) with |theme|'s overrides
     //  for it applied, from the theme's
     //  customization.achievements.overrides.<tag>.match.<tier>: so a theme
-    //  can carry the words in its own language.
+    //  can carry the words, and the way it writes dates, in its own language.
     //
-    //  Only the words: title, text and globalText. Points are the score and
-    //  the same in every theme, art is already looked up in the theme, and
-    //  the rest stays the achievements file's. A globalText override replaces
-    //  an announcement the file has; it does not add one where the file has
-    //  none. A value that is not a string, or is empty or only spaces, is
-    //  ignored: an override rewords a tier, it cannot blank its title or
-    //  text, or silence its announcement.
+    //  Only those: title, text, globalText and dateTimeFormat. Points are the
+    //  score and the same in every theme, art is already looked up in the
+    //  theme, and the rest stays the achievements file's. A globalText
+    //  override replaces an announcement the file has; it does not add one
+    //  where the file has none. A dateTimeFormat override beats the file's,
+    //  the tier's or the achievement's (see createAchievementInterruptItems()).
+    //  A value that is not a string, or is empty or only spaces, is ignored:
+    //  an override rewords a tier, it cannot blank its title or text, or
+    //  silence its announcement.
     //
     //  Tier keys are strings in HJSON; |matchField| is the number the tier
     //  was parsed to, so the theme's key is the one achievements.hjson uses.
@@ -821,8 +823,13 @@ class Achievements {
         //
         //  Everything else the theme gives an achievement comes from that
         //  same theme: its colours and formats (achievements.defaults) and
-        //  the title and text it overrides for this tier
+        //  the title, text and date format it overrides for this tier
         //  (achievements.overrides, #1390).
+        //
+        //  The date format, most specific first: the tier's (the theme's
+        //  override for it, else the file's), the achievement's in the file,
+        //  then the theme's own. A theme overrides an achievement-wide format
+        //  tier by tier; there is no achievement-wide override.
         //
         //  The announcement to everyone else online (globalText) is built
         //  here, once, and so in the earner's theme, as its globalFormat and

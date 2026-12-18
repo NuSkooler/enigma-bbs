@@ -1587,6 +1587,97 @@ describe('Achievements: theme overrides (#1390)', function () {
         });
     });
 
+    describe('dateTimeFormat', function () {
+        const ts = new Date(Date.UTC(2026, 11, 18, 13, 5));
+
+        //  the file sets a format on the tier and the whole achievement;
+        //  the session's theme helpers give 'YYYY-MM-DD' (makeClient())
+        function infoWithFormats(userId, tierOverride) {
+            const details = Object.assign(fileDetails(), {
+                text: 'on {timestamp}',
+                dateTimeFormat: 'MM/DD/YYYY',
+            });
+            const overrides =
+                undefined === tierOverride
+                    ? undefined
+                    : { user_login_count: { match: { 2: tierOverride } } };
+            return infoWithTheme(
+                userId,
+                { overrides },
+                {
+                    details,
+                    timestamp: ts,
+                    achievement: Achievement.factory(
+                        makeAchievementData({ dateTimeFormat: 'YYYY/MM/DD' })
+                    ),
+                }
+            );
+        }
+
+        it("wins over the file's tier and achievement formats", done => {
+            const info = infoWithFormats(72, { dateTimeFormat: 'DD.MM.YYYY' });
+            build(info, (err, items) => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'DD.MM.YYYY');
+                //  13:05 UTC: the 18th in any zone a test runs in
+                assert.equal(items.local.text, 'on 18.12.2026');
+                //  the words are the file's: only the format was overridden
+                assert.equal(items.local.title, 'Return Caller');
+                done();
+            });
+        });
+
+        it('wins over the achievement-wide format when the tier has none', done => {
+            const info = infoWithFormats(73, { dateTimeFormat: 'DD.MM.YYYY' });
+            delete info.details.dateTimeFormat;
+            build(info, err => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'DD.MM.YYYY');
+                done();
+            });
+        });
+
+        it('ignores a blank override', done => {
+            const info = infoWithFormats(74, { dateTimeFormat: '  ' });
+            build(info, err => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'MM/DD/YYYY');
+                done();
+            });
+        });
+
+        it("leaves the file's format with no override", done => {
+            const info = infoWithFormats(75, undefined);
+            build(info, err => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'MM/DD/YYYY');
+                done();
+            });
+        });
+
+        it("beats the theme's own format when the file sets none", done => {
+            const info = infoWithTheme(76, {
+                overrides: {
+                    user_login_count: { match: { 2: { dateTimeFormat: 'DD.MM.YYYY' } } },
+                },
+            });
+            build(info, err => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'DD.MM.YYYY');
+                done();
+            });
+        });
+
+        it("uses the theme's own format with no override and none in the file", done => {
+            const info = infoWithTheme(77, {});
+            build(info, err => {
+                assert.ifError(err);
+                assert.equal(info.dateTimeFormat, 'YYYY-MM-DD');
+                done();
+            });
+        });
+    });
+
     it('uses no overrides with no session to take a theme from', done => {
         const info = infoWithTheme(69, {}, { client: null });
         build(info, (err, items) => {

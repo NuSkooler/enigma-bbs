@@ -126,7 +126,7 @@ A theme styles achievements, and may reword them, in the `customization.achievem
 | `titleSGR`, `textSGR`, `globalTextSGR` | [Pipe colour codes](../art/colour-codes.md) for the title, the text and the global text. Default: `\|07` |
 | `<variable>SGR` | Colour for one format variable wherever it appears, e.g. `userNameSGR` or `pointsSGR` |
 
-`overrides` replaces the words of a tier, for example to carry them in the theme's language. Under the achievement's tag and the tier's key, as they are in `achievements.hjson`, set any of `title`, `text` and `globalText`; anything not set there, and everything else about the tier (its points and art among them), stays as `achievements.hjson` has it. A value that is not a string, or is empty or only spaces, is ignored, so an override cannot blank a title or text or silence an announcement. A `globalText` override replaces an announcement the tier has; a tier without `globalText` gets none.
+`overrides` replaces the words of a tier, for example to carry them in the theme's language. Under the achievement's tag and the tier's key, as they are in `achievements.hjson`, set any of `title`, `text`, `globalText` and `dateTimeFormat`; anything not set there, and everything else about the tier (its points and art among them), stays as `achievements.hjson` has it. A value that is not a string, or is empty or only spaces, is ignored, so an override cannot blank a title or text or silence an announcement. A `globalText` override replaces an announcement the tier has; a tier without `globalText` gets none. `dateTimeFormat` is the [moment.js](https://momentjs.com/docs/#/displaying/) format for `{timestamp}`: a tier's override wins over a `dateTimeFormat` set on the tier or the whole achievement in `achievements.hjson`, which otherwise win over the theme's own `dateTimeFormat` default. There is no override for a whole achievement; override each tier that needs it.
 
 ```hjson
 customization: {
@@ -142,6 +142,7 @@ customization: {
                         title: "Wiederkehrer"
                         text: "Du bist zurück auf {boardName}!"
                         globalText: "{userName} ist zurück auf {boardName}!"
+                        dateTimeFormat: "DD.MM.YYYY HH:mm"
                     }
                 }
             }
