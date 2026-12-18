@@ -143,7 +143,10 @@
         //  Image AUTOEXEC.BAT / FDAUTO.BAT convention:
         //    CALL A:\RUN.BAT
         //    ECHO Shutting down, please wait... > COM1
-        //    FDAPM POWEROFF
+        //    FDAPM PUREOFF
+        //
+        //  (PUREOFF rather than POWEROFF: POWEROFF first spends ~10 s spinning
+        //  down disks, which an emulated disk does not need, while the caller waits.)
         //
         //  ENiGMA writes RUN.BAT to the A: floppy at runtime using the runBatch config
         //  below. This lets a single image host multiple doors — one entry per door,
