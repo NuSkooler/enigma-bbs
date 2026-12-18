@@ -431,7 +431,7 @@ describe('zmachine_door terminal I/O', () => {
             );
         });
 
-        it('CP437: the MORE prompt and its clearing are unchanged', () => {
+        it('CP437: text around the MORE prompt is CP437; the prompt and its clearing are as before', () => {
             const client = ioClient('cp437', { rows: 12 });
             const m = startDoor(client);
             output(m, 'ü\n'.repeat(11));
