@@ -1,0 +1,413 @@
+'use strict';
+
+//
+//  The Z-Machine door's terminal I/O (#1391): what reaches the wire for game
+//  output, and what reaches the VM for what the caller types. Each session
+//  here has a real ClientTerminal and emulation (ANSI CP437, ANSI UTF-8,
+//  PETSCII, ATASCII, ANSI + RIP); the worker is faked, as in
+//  zmachine_door.test.js.
+//
+//  'today' pins behaviour that existed before #1391 and must not change.
+//
+const { strict: assert } = require('assert');
+const { EventEmitter } = require('events');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+
+const ZMachineDoorModule = require('../core/zmachine_door/zmachine_door.js').getModule;
+const DoorUtil = require('../core/door_util.js');
+const Events = require('../core/events.js');
+const { ClientTerminal } = require('../core/client_term.js');
+const { selectClientEmulation, attachRipLayer } = require('../core/term/select.js');
+
+const ClientDisconnected = Events.getSystemEvents().ClientDisconnected;
+
+const ESC = '\x1b';
+
+const quietLog = () => {
+    const at = () => () => {};
+    return {
+        trace: at(),
+        debug: at(),
+        info: at(),
+        warn: at(),
+        error: at(),
+        fatal: at(),
+        child() {
+            return this;
+        },
+    };
+};
+
+//  The socket: bytes written to it are kept; 'data' on it is the caller typing
+function makeSocket() {
+    const socket = new EventEmitter();
+    socket.writable = true;
+    socket.written = [];
+    socket.write = (data, cb) => {
+        socket.written.push(Buffer.from(data));
+        if (cb) {
+            cb(null);
+        }
+        return true;
+    };
+    return socket;
+}
+
+let sessionSeq = 0;
+
+//  |kind|: 'cp437', 'utf8', 'petscii', 'atascii' or 'rip' (ANSI CP437 + RIP)
+function ioClient(kind, { rows = 25 } = {}) {
+    const socket = makeSocket();
+    const term = new ClientTerminal(socket);
+    const client = new EventEmitter();
+    client.term = term;
+    client.log = quietLog();
+    client.session = { uniqueId: `zm-io-session-${sessionSeq++}` };
+    client.node = 1;
+    client.user = { getProperty: () => undefined };
+    client.menuStack = { prev: () => {} };
+    client.socket = socket;
+
+    if ('petscii' === kind || 'atascii' === kind) {
+        selectClientEmulation(client, {
+            firstMenu: 'telnetConnected',
+            listener: { name: kind, emulation: kind },
+        });
+        term.termWidth = 40;
+        term.termHeight = rows;
+        term.emulation.probes.forEach(probe => probe.run(client, () => {}));
+    } else {
+        term.outputEncoding = 'utf8' === kind ? 'utf8' : 'cp437';
+        term.termWidth = 80;
+        term.termHeight = rows;
+        if ('rip' === kind) {
+            attachRipLayer(client, { source: 'termType' });
+        }
+    }
+    return client;
+}
+
+//  terminate() gives 'exit' (code 1), as a real worker does
+class FakeWorker extends EventEmitter {
+    constructor(workerData) {
+        super();
+        this.workerData = workerData;
+        this.posted = [];
+        this.exited = false;
+    }
+    postMessage(msg) {
+        this.posted.push(msg);
+    }
+    terminate() {
+        if (!this.exited) {
+            this.exited = true;
+            setImmediate(() => this.emit('exit', 1));
+        }
+        return Promise.resolve(1);
+    }
+}
+
+describe('zmachine_door terminal I/O', () => {
+    let tmpDir;
+    let game;
+    let doorSeq = 0;
+    let savedTrackEnd;
+    let running;
+
+    before(() => {
+        tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zm_io_test_'));
+        game = path.join(tmpDir, 'game.z5');
+        fs.writeFileSync(game, Buffer.from([5, 0, 0, 0]));
+    });
+
+    after(() => {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    beforeEach(() => {
+        running = [];
+        savedTrackEnd = DoorUtil.trackDoorRunEnd;
+        DoorUtil.trackDoorRunEnd = () => {};
+    });
+
+    afterEach(() => {
+        //  a hangup ends each run: no spinner timer or listener is left behind
+        running.forEach(m => {
+            m.client.term.output = null;
+            Events.emit(ClientDisconnected, { client: m.client });
+        });
+        DoorUtil.trackDoorRunEnd = savedTrackEnd;
+    });
+
+    //  The door, started for |client|; the socket is cleared of what the door
+    //  wrote before the game said anything (the loading spinner)
+    function startDoor(client, { name, keepStart = false } = {}) {
+        const m = new ZMachineDoorModule({
+            menuConfig: { config: { name: name || `zmio${doorSeq++}`, game_path: game } },
+            client,
+        });
+        m.prevMenu = () => {};
+        m.pausePrompt = cb => cb();
+        m._newWorker = workerData => {
+            m.worker = new FakeWorker(workerData);
+            return m.worker;
+        };
+        m.initSequence();
+        assert.ok(m.worker, 'worker started');
+        running.push(m);
+        if (!keepStart) {
+            client.socket.written.length = 0;
+        }
+        return m;
+    }
+
+    const wire = client => Buffer.concat(client.socket.written);
+    const clearWire = client => {
+        client.socket.written.length = 0;
+    };
+    const output = (m, data) => m.worker.emit('message', { type: 'output', data });
+    const type = (client, bytes) =>
+        client.term.output.emit(
+            'data',
+            Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes, 'latin1')
+        );
+    const inputMode = (m, mode) => m.worker.emit('message', { type: 'input_mode', mode });
+
+    //  the first output erases the spinner line
+    const SPINNER_ERASE = `\r${ESC}[K`;
+
+    describe('today: output', () => {
+        const TEXT = `West of House\nYou are standing in an open field.\n${ESC}[1m>${ESC}[0m `;
+        const TEXT_CRLF = TEXT.replace(/\n/g, '\r\n');
+
+        for (const kind of ['cp437', 'utf8', 'rip']) {
+            it(`ASCII and SGR on an ANSI ${kind} session: as sent, LF made CRLF`, () => {
+                const client = ioClient(kind);
+                const m = startDoor(client);
+                output(m, TEXT);
+                assert.equal(wire(client).toString('latin1'), SPINNER_ERASE + TEXT_CRLF);
+            });
+        }
+
+        it('a CRLF the game sent already is not doubled', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            output(m, 'one\r\ntwo\n');
+            assert.equal(
+                wire(client).toString('latin1'),
+                SPINNER_ERASE + 'one\r\ntwo\r\n'
+            );
+        });
+
+        it('non-ASCII text on a UTF-8 session is UTF-8', () => {
+            const client = ioClient('utf8');
+            const m = startDoor(client);
+            output(m, 'Hölle – “Küche” ✓ 🐉\n');
+            assert.equal(
+                wire(client).toString('hex'),
+                Buffer.from(SPINNER_ERASE + 'Hölle – “Küche” ✓ 🐉\r\n', 'utf8').toString(
+                    'hex'
+                )
+            );
+        });
+
+        it('ASCII, SGR and non-ASCII on a PETSCII session', () => {
+            const client = ioClient('petscii');
+            const m = startDoor(client);
+            output(m, TEXT);
+            output(m, '\nHölle\n');
+            assert.equal(
+                wire(client).toString('hex'),
+                PETSCII_EXPECTED,
+                wire(client).toString('hex')
+            );
+        });
+
+        it('ASCII, SGR and non-ASCII on an ATASCII session', () => {
+            const client = ioClient('atascii');
+            const m = startDoor(client);
+            output(m, TEXT);
+            output(m, '\nHölle\n');
+            assert.equal(
+                wire(client).toString('hex'),
+                ATASCII_EXPECTED,
+                wire(client).toString('hex')
+            );
+        });
+
+        it('a RIP session: game text goes through the RIP output filter', () => {
+            const client = ioClient('rip');
+            const m = startDoor(client);
+            //  '!|' at a line start is a RIP command; the filter breaks it (NUL)
+            output(m, 'x\n!|L00001111\n');
+            assert.equal(
+                wire(client).toString('latin1'),
+                SPINNER_ERASE + 'x\r\n!\x00|L00001111\r\n'
+            );
+        });
+
+        it('the spinner: a clear screen, then the loading line, then frames', async () => {
+            const client = ioClient('cp437');
+            startDoor(client, { name: 'Zork', keepStart: true });
+            await new Promise(resolve => setTimeout(resolve, 170));
+            assert.equal(
+                wire(client).toString('latin1'),
+                `${ESC}[0m${ESC}[2J${ESC}[H` +
+                    '  Loading Zork... |' +
+                    '\r  Loading Zork... /'
+            );
+        });
+
+        it('MORE: a pause after a page, released by any key, which is not passed on', () => {
+            const client = ioClient('utf8', { rows: 12 }); //  10 rows a page
+            const m = startDoor(client);
+            const lines = [];
+            for (let i = 1; i <= 13; i++) {
+                lines.push(`line ${i}\n`);
+            }
+            output(m, lines.join(''));
+            const page = lines
+                .slice(0, 10)
+                .map(l => l.replace('\n', '\r\n'))
+                .join('');
+            const MORE = `\r\n${ESC}[7m  -- More --  Press any key to continue  ${ESC}[0m`;
+            assert.equal(wire(client).toString('latin1'), SPINNER_ERASE + page + MORE);
+
+            clearWire(client);
+            type(client, 'x');
+            const CLEAR_MORE = `\r${ESC}[K${ESC}[1A${ESC}[K`;
+            assert.equal(
+                wire(client).toString('latin1'),
+                CLEAR_MORE + 'line 11\r\nline 12\r\nline 13\r\n'
+            );
+            assert.deepEqual(m.worker.posted, [], 'the key is not passed on');
+        });
+    });
+
+    describe('today: line input (ASCII)', () => {
+        for (const kind of ['cp437', 'utf8']) {
+            it(`${kind}: typed text is echoed and sent as a line on CR`, () => {
+                const client = ioClient(kind);
+                const m = startDoor(client);
+                type(client, 'open ');
+                type(client, 'mailbox');
+                assert.equal(wire(client).toString('latin1'), 'open mailbox');
+                assert.deepEqual(m.worker.posted, []);
+                type(client, '\r');
+                assert.equal(wire(client).toString('latin1'), 'open mailbox\r\n');
+                assert.deepEqual(m.worker.posted, [
+                    { type: 'input', data: 'open mailbox\n' },
+                ]);
+            });
+
+            it(`${kind}: BS and DEL erase one character each: BS SP BS`, () => {
+                const client = ioClient(kind);
+                const m = startDoor(client);
+                type(client, 'lokk\x08\x7fok\r');
+                assert.equal(
+                    wire(client).toString('latin1'),
+                    'lokk\x08 \x08\x08 \x08ok\r\n'
+                );
+                assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'look\n' }]);
+            });
+        }
+
+        it('backspace on an empty line does nothing', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            type(client, '\x08\x7f');
+            assert.equal(wire(client).length, 0);
+            assert.deepEqual(m.worker.posted, []);
+        });
+
+        it('CR LF, CR NUL and a lone LF each end one line', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            type(client, 'a\r\nb\r\x00c\n');
+            assert.deepEqual(m.worker.posted, [
+                { type: 'input', data: 'a\n' },
+                { type: 'input', data: 'b\n' },
+                { type: 'input', data: 'c\n' },
+            ]);
+            assert.equal(wire(client).toString('latin1'), 'a\r\nb\r\nc\r\n');
+        });
+
+        it('CR and LF in separate packets are two lines (as today)', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            type(client, 'a\r');
+            type(client, '\n');
+            assert.deepEqual(m.worker.posted, [
+                { type: 'input', data: 'a\n' },
+                { type: 'input', data: '\n' },
+            ]);
+        });
+
+        it('C0 control bytes other than BS, CR and LF are dropped', () => {
+            const client = ioClient('utf8');
+            const m = startDoor(client);
+            type(client, 'a\x01\x07\x09\x00b\r');
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'ab\n' }]);
+            assert.equal(wire(client).toString('latin1'), 'ab\r\n');
+        });
+
+        it('a key that releases MORE is not added to the line', () => {
+            const client = ioClient('cp437', { rows: 12 });
+            const m = startDoor(client);
+            output(m, 'x\n'.repeat(11));
+            type(client, 'q');
+            type(client, 'n\r');
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'n\n' }]);
+        });
+    });
+
+    describe('today: char input (ASCII)', () => {
+        for (const kind of ['cp437', 'utf8']) {
+            it(`${kind}: each key is sent alone, with no echo`, () => {
+                const client = ioClient(kind);
+                const m = startDoor(client);
+                inputMode(m, 'char');
+                type(client, 'y');
+                type(client, ' 1');
+                type(client, '\r');
+                assert.deepEqual(m.worker.posted, [
+                    { type: 'char_input', key: 'y' },
+                    { type: 'char_input', key: ' ' },
+                    { type: 'char_input', key: '1' },
+                    { type: 'char_input', key: '\r' },
+                ]);
+                assert.equal(wire(client).length, 0, 'no echo');
+            });
+        }
+
+        it('the LF of a CR LF is not sent; BS and DEL are', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            inputMode(m, 'char');
+            type(client, '\r\n\x08\x7f');
+            assert.deepEqual(m.worker.posted, [
+                { type: 'char_input', key: '\r' },
+                { type: 'char_input', key: '\x08' },
+                { type: 'char_input', key: '\x7f' },
+            ]);
+        });
+
+        it('back to line mode: a fresh line', () => {
+            const client = ioClient('cp437');
+            const m = startDoor(client);
+            type(client, 'ab');
+            inputMode(m, 'char');
+            inputMode(m, 'line');
+            type(client, 'c\r');
+            assert.deepEqual(m.worker.posted, [{ type: 'input', data: 'c\n' }]);
+        });
+    });
+});
+
+//  Today's wire bytes for the PETSCII and ATASCII output tests
+const PETSCII_EXPECTED =
+    '132020202020202020202020202020202020202020202020202020202020202020202020202020202091d7455354204f4620c84f5553450dd94f5520415245205354414e44494e4720494e20414e204f50454e204649454c442e0d053e9b200dc84f4c4c450d';
+const ATASCII_EXPECTED =
+    '9b1c202020202020202020202020202020202020202020202020202020202020202020202020202020201c57657374206f6620486f7573659b596f7520617265207374616e64696e6720696e20616e206f70656e206669656c642e9b3e209b486f6c6c659b';
