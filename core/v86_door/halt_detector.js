@@ -8,10 +8,15 @@
  * CPU has stopped for good. Used by v86_worker.js as a fallback to v86's
  * 'cpu-event-halt' event, which fires on CLI; HLT.
  *
- * A live guest always advances the counter: DOS waiting at a prompt busy-polls,
- * and a guest idling in STI; HLT still runs the timer interrupt (18.2 Hz under
- * DOS). The counter only stands still when the guest can no longer take an
- * interrupt.
+ * A live guest nearly always advances the counter: DOS waiting at a prompt
+ * busy-polls, and a guest idling in STI; HLT still runs the timer interrupt
+ * (18.2 Hz under DOS). The exception is a guest idling in STI; HLT with the
+ * timer interrupt masked, waiting for another one: so the caller picks how
+ * long a still counter must last (ticksRequired).
+ *
+ * The poll only starts counting once the guest has run minInstructions; a
+ * guest that stops before that is left to 'cpu-event-halt' and the door's
+ * start timeout.
  *
  * The counter is a 32-bit value that wraps every few seconds at full speed, so
  * the "has booted" gate is latched rather than tested against each sample.

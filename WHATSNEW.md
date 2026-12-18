@@ -7,7 +7,7 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
-* **Quitting a v86 door returns to the menu as soon as FreeDOS powers off** ([#1389](https://github.com/NuSkooler/enigma-bbs/issues/1389)). A caller who quit from inside the door waited about 10 more seconds on a frozen screen after `FDAPM POWEROFF`, because the powered-off guest was only noticed by checking every 5 seconds. ENiGMA½ now acts on the halt at once, and the 1 second check runs for the whole session as a fallback. `FDAPM POWEROFF` itself still waits about 10 seconds to spin down disks before it powers off; `FDAPM PUREOFF` skips that wait. No action needed. Thanks to Panxatony for the report.
+* **Quitting a v86 door returns to the menu as soon as FreeDOS powers off** ([#1389](https://github.com/NuSkooler/enigma-bbs/issues/1389)). A caller who quit from inside the door waited about 10 more seconds on a frozen screen after `FDAPM POWEROFF`, because the powered-off guest was only noticed by checking every 5 seconds. ENiGMA½ now acts on the halt at once; the check stays as a fallback. `FDAPM POWEROFF` itself still waits about 10 seconds to spin down disks before it powers off; `FDAPM PUREOFF` skips that wait. No action needed. Thanks to Panxatony for the report.
 
 * **Hanging up during a message body upload no longer leaves temporary files behind** ([#1205](https://github.com/NuSkooler/enigma-bbs/issues/1205)). The full screen editor removes the receive directory once the transfer stops. No action needed. Thanks to khoipn21 for the fix.
 

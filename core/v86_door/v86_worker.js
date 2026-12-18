@@ -240,12 +240,13 @@ emulator.add_listener('cpu-event-halt', () => {
     setImmediate(shutdown);
 });
 
-// Fallback: a guest that stops without that event (e.g. STI; HLT with every
-// interrupt masked) leaves the instruction counter standing still. A live
-// guest always moves it, even idle at a prompt (see halt_detector.js).
+// Fallback: a guest that stops without that event leaves the instruction
+// counter standing still. So can a live guest that waits in STI; HLT with the
+// timer interrupt masked, for COM1 or the keyboard -- ending that would cut a
+// caller off -- so with a caller on the line the fallback waits as long as it
+// always has (10 s). Once the carrier is gone no one is waiting: 2 s.
 const HALT_POLL_MS = 1000;
-const HALT_TICKS_REQUIRED = 3; //  3 × 1s without progress
-//  once carrier is dropped no one is waiting on the screen: 2 × 1s
+const HALT_TICKS_REQUIRED = 10; //  10 × 1s without progress
 const HALT_TICKS_REQUIRED_NO_CARRIER = 2;
 
 const haltDetector = new HaltDetector({ ticksRequired: HALT_TICKS_REQUIRED });
