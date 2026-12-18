@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **Doors get the bytes a caller types, unchanged** ([#1398](https://github.com/NuSkooler/enigma-bbs/issues/1398)). When a key above ASCII arrived on its own, as a CP437 umlaut typed on SyncTERM or NetRunner does, ENiGMA½'s key decoder changed it in place before a door read it: "ö" (`0x94`) reached a DOS, Amiga or v86 door as a control character (`0x14`), and a UTF-8 character split across two packets as two ASCII letters. Doors now receive exactly what was sent; menus read keys as before. No action needed. Thanks to MiDrei for the report that led to it.
+
 * **Hanging up during a message body upload no longer leaves temporary files behind** ([#1205](https://github.com/NuSkooler/enigma-bbs/issues/1205)). The full screen editor removes the receive directory once the transfer stops. No action needed. Thanks to khoipn21 for the fix.
 
 * **`oputil fb rm` carries on past an entry that fails** ([#1131](https://github.com/NuSkooler/enigma-bbs/issues/1131)). Removing several files stopped at the first one that failed and left the rest. With `--phys-file`, a file already gone from disk was such a failure, although its entry had been removed. A missing file now counts as removed, every entry is tried, and a last line says how many were removed and how many failed. The exit code is still non-zero if any failed. No action needed. Thanks to RdvnUmt for the fix.
