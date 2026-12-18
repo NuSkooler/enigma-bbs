@@ -56,6 +56,7 @@ Object.defineProperty(ArrayBuffer, Symbol.hasInstance, {
 });
 
 const { readFileSync } = require('fs');
+const { HaltDetector } = require('./halt_detector.js');
 
 const t0 = Date.now();
 
@@ -196,7 +197,7 @@ parentPort.on('message', msg => {
             if (!carrier) {
                 //  the door should now save and exit, and FreeDOS power off:
                 //  notice the halt sooner
-                fastHaltPoll();
+                haltSoonerWithoutCarrier();
             }
             break;
 
@@ -217,6 +218,8 @@ function shutdown() {
     if (shutdownStarted) return;
     shutdownStarted = true;
     emulator.stop();
+    //  give the batched serial output (5 ms flush timer) time to reach the
+    //  parent before 'stopped', and the emulator its next tick to stop
     setTimeout(() => {
         const elapsed = Date.now() - t0;
         parentPort.postMessage({ type: 'stopped', elapsed });
@@ -228,40 +231,33 @@ emulator.add_listener('emulator-stopped', () => {
     shutdown();
 });
 
-// Detect CPU halt: FDAPM POWEROFF halts the CPU but doesn't always fire
-// 'emulator-stopped'. If the instruction counter stops advancing (with ic > 1M),
-// the CPU is halted — trigger shutdown.
-let lastInsnCount = 0;
-let haltTicks = 0;
-const HALT_TICKS_REQUIRED = 2; // 2 × 5s = 10 seconds of no progress
-//  once carrier is dropped: 2 × 1s, so a session whose door has exited
-//  ends a few seconds after FreeDOS powers off rather than 5 to 15
-const HALT_POLL_MS = 5000;
-const HALT_POLL_FAST_MS = 1000;
+// Detect CPU halt: FDAPM POWEROFF ends in CLI; HLT (SeaBIOS's APM power off),
+// which never fires 'emulator-stopped'. v86 sends 'cpu-event-halt' when HLT
+// runs with interrupts off: with no NMI in v86 the guest can never resume, so
+// end the session at once. (On the next turn of the event loop: the event is
+// sent from inside the emulator's own step, which shutdown() then stops.)
+emulator.add_listener('cpu-event-halt', () => {
+    setImmediate(shutdown);
+});
 
-function pollHalt() {
-    const ic = emulator.get_instruction_counter();
-    if (ic === lastInsnCount && ic > 1_000_000) {
-        haltTicks++;
-        if (haltTicks >= HALT_TICKS_REQUIRED) {
-            clearInterval(haltTimer);
-            shutdown();
-        }
-    } else {
-        haltTicks = 0;
+// Fallback: a guest that stops without that event leaves the instruction
+// counter standing still. So can a live guest that waits in STI; HLT with the
+// timer interrupt masked, for COM1 or the keyboard -- ending that would cut a
+// caller off -- so with a caller on the line the fallback waits as long as it
+// always has (10 s). Once the carrier is gone no one is waiting: 2 s.
+const HALT_POLL_MS = 1000;
+const HALT_TICKS_REQUIRED = 10; //  10 × 1s without progress
+const HALT_TICKS_REQUIRED_NO_CARRIER = 2;
+
+const haltDetector = new HaltDetector({ ticksRequired: HALT_TICKS_REQUIRED });
+
+const haltTimer = setInterval(() => {
+    if (haltDetector.sample(emulator.get_instruction_counter())) {
+        clearInterval(haltTimer);
+        shutdown();
     }
-    lastInsnCount = ic;
-}
+}, HALT_POLL_MS);
 
-let haltTimer = setInterval(pollHalt, HALT_POLL_MS);
-let haltPollFast = false;
-
-function fastHaltPoll() {
-    if (haltPollFast || shutdownStarted) {
-        return;
-    }
-    haltPollFast = true;
-    clearInterval(haltTimer);
-    haltTicks = 0;
-    haltTimer = setInterval(pollHalt, HALT_POLL_FAST_MS);
+function haltSoonerWithoutCarrier() {
+    haltDetector.ticksRequired = HALT_TICKS_REQUIRED_NO_CARRIER;
 }
