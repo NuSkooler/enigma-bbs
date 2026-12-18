@@ -174,6 +174,82 @@ describe('Upload receive directory lifecycle', () => {
         transfer.initSequence();
     }
 
+    describe('full screen editor body uploads', () => {
+        function startBodyUpload(client, cb) {
+            const { FullScreenEditorModule } = require('../core/fse.js');
+            const { ViewController } = require('../core/view_controller.js');
+            const editor = Object.create(FullScreenEditorModule.prototype);
+            editor.client = client;
+            editor.menuConfig = { config: {} };
+            editor.viewControllers = {
+                footerEditorMenu: new ViewController({ client, detached: true }),
+            };
+            editor.gotoMenu = (name, opts, done) => {
+                const { extraArgs } = opts;
+                const dir = extraArgs.recvDirectory;
+                leftovers.push(dir);
+                fs.writeFileSync(paths.join(dir, 'body.txt'), 'hello');
+                done(null);
+                cb(dir, extraArgs);
+            };
+            editor._startBodyUpload(assert.ifError);
+        }
+
+        it('removes the partial body after a hang-up, not while the transfer writes', done => {
+            const client = makeClient();
+            startBodyUpload(client, (dir, args) => {
+                runTransfer(
+                    client,
+                    args,
+                    exited => {
+                        client.emit('end');
+                        stillThereAfterAWhile(dir, there => {
+                            assert.ok(there, 'removed mid-transfer');
+                            exited(null);
+                        });
+                    },
+                    () => waitUntilGone(dir, done)
+                );
+            });
+        });
+
+        it('keeps the received body until the returning editor reads it', done => {
+            const client = makeClient();
+            const listeners = client.listenerCount('end');
+            startBodyUpload(client, (dir, args) => {
+                const select = makeProtocolSelect(client, args);
+                select.recvFilePaths = [paths.join(dir, 'body.txt')];
+                select.prevMenu = () => {
+                    select.leave();
+                    const UploadTempDir = require('../core/upload_temp_dir.js');
+                    assert.equal(
+                        UploadTempDir.wasReleased(client, dir),
+                        false,
+                        'released when protocol selection returned to the editor'
+                    );
+                    const { FullScreenEditorModule } = require('../core/fse.js');
+                    const editor = Object.create(FullScreenEditorModule.prototype);
+                    let body;
+                    editor.client = client;
+                    editor.viewControllers = {
+                        header: { getView: () => null },
+                        body: { getView: () => ({ setText: text => (body = text) }) },
+                    };
+                    editor.isEditMode = () => false;
+                    editor._pendingUploadFiles = select.getMenuResult().recvFilePaths;
+                    editor.restoreSavedState({ tempUploadDir: dir });
+                    editor._restoreSavedState(err => {
+                        assert.ifError(err);
+                        assert.equal(body, 'hello');
+                        assert.equal(client.listenerCount('end'), listeners);
+                        waitUntilGone(dir, done);
+                    });
+                };
+                select.initSequence();
+            });
+        });
+    });
+
     describe('cancel and abandon', () => {
         it('is removed when the caller backs out of protocol selection', done => {
             const client = makeClient();

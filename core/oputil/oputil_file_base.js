@@ -1458,6 +1458,7 @@ function removeFiles() {
                 const FileEntry = require('../../core/file_entry.js');
 
                 const extraOutput = removePhysFile ? ' (including physical file)' : '';
+                let failed = 0;
 
                 async.eachSeries(
                     srcEntries,
@@ -1468,16 +1469,23 @@ function removeFiles() {
 
                         FileEntry.removeEntry(entry, { removePhysFile }, err => {
                             if (err) {
+                                ++failed;
                                 console.info(`Failed: ${err.message}`);
                             } else {
                                 console.info('Done');
                             }
 
-                            return nextEntry(err);
+                            return nextEntry(null); //  the rest still go
                         });
                     },
-                    err => {
-                        return callback(err);
+                    () => {
+                        console.info(
+                            `${srcEntries.length - failed} removed, ${failed} failed`
+                        );
+                        if (failed > 0) {
+                            process.exitCode = ExitCodes.ERROR;
+                        }
+                        return callback(null);
                     }
                 );
             },

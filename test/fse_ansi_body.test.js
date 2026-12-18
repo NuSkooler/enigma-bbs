@@ -188,8 +188,10 @@ describe('FSE: an ANSI body, on a new post or a reply (#1084)', () => {
 
     //  The editor as the menu stack starts it, drawn and ready: optionally a
     //  reply, optionally returning from a menu (savedState) with an upload
-    function openEditor({ replyToMessage, savedState, upload } = {}, cb) {
-        const client = makeClient();
+    function openEditor(
+        { replyToMessage, savedState, upload, client = makeClient() } = {},
+        cb
+    ) {
         const options = {
             menuName: 'messageAreaReplyPost',
             menuConfig: {
@@ -600,15 +602,15 @@ describe('FSE: an ANSI body, on a new post or a reply (#1084)', () => {
     //  the transfer was canceled: the caller is back with the body as it
     //  was, and the directory the upload would have gone to is removed
     it('a canceled upload removes its temp directory', done => {
-        const upload = uploadFile('a partial file the transfer gave up on');
-        openEditor({ savedState: savedBeforeUpload(upload) }, () => {
-            waitFor(
-                () => !fs.existsSync(upload.dir),
-                err => {
-                    assert.ifError(err);
-                    done();
-                }
-            );
+        const client = makeClient();
+        const UploadTempDir = require('../core/upload_temp_dir');
+        UploadTempDir.create(client, (err, dir) => {
+            assert.ifError(err);
+            tempDirs.push(dir);
+            fs.writeFileSync(paths.join(dir, 'partial.txt'), 'partial');
+            openEditor({ savedState: savedBeforeUpload({ dir }), client }, () => {
+                waitFor(() => !fs.existsSync(dir), done);
+            });
         });
     });
 

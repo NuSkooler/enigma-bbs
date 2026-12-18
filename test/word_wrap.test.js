@@ -167,12 +167,53 @@ describe('wordWrapText', () => {
             ]);
         });
 
-        it('keeps other spaces it breaks at (NBSP, em space, zero width space)', () => {
+        it('keeps other spaces it breaks at (em space, zero width space)', () => {
             //  these were dropped from the text before
-            assert.deepEqual(wrap('a\u00a0b c', { width: 10 }), ['a\u00a0b c']);
             assert.deepEqual(wrap('a\u2003b c', { width: 10 }), ['a\u2003b c']);
             assert.deepEqual(wrap('a\u200bb c', { width: 10 }), ['a\u200bb c']);
-            assert.deepEqual(wrap('abcd\u00a0efgh', { width: 4 }), ['abcd', 'efgh']);
+            assert.deepEqual(wrap('abcd\u2003efgh', { width: 4 }), ['abcd', 'efgh']);
+        });
+
+        it('does not break at a no-break space', () => {
+            //  no-break space, figure space, narrow no-break space
+            ['\u00a0', '\u2007', '\u202f'].forEach(nbsp => {
+                assert.deepEqual(wrap(`Total 10${nbsp}km`, { width: 8 }), [
+                    'Total',
+                    `10${nbsp}km`,
+                ]);
+                assert.deepEqual(wrap(`a${nbsp}b c`, { width: 10 }), [`a${nbsp}b c`]);
+                //  part of the word, so a word too long for the width keeps it
+                assert.deepEqual(wrap(`abcd${nbsp}efgh`, { width: 4 }), [
+                    'abcd',
+                    `${nbsp}efg`,
+                    'h',
+                ]);
+            });
+        });
+
+        it('treats no-break spaces at the end of the text as trailing spaces (#1383)', () => {
+            ['\u00a0', '\u2007', '\u202f'].forEach(nbsp => {
+                //  dropped if they do not fit
+                assert.deepEqual(wrap(`hello world${nbsp}`, { width: 11 }), [
+                    'hello world',
+                ]);
+                assert.deepEqual(wrap(`abcd${nbsp}`, { width: 4 }), ['abcd']);
+                //  mixed with other spaces and line terminators
+                assert.deepEqual(wrap(`abcd${nbsp} ${nbsp}`, { width: 4 }), ['abcd']);
+                assert.deepEqual(wrap(`abcd ${nbsp}\r\n`, { width: 4 }), ['abcd']);
+                //  kept if they fit
+                assert.deepEqual(wrap(`ab ${nbsp}`, { width: 4 }), [`ab ${nbsp}`]);
+                assert.deepEqual(wrap(`ab${nbsp}\r\n`, { width: 4 }), [`ab${nbsp}`]);
+                //  nothing else in the text: an indent, as with other spaces
+                assert.deepEqual(wrap(nbsp.repeat(3), { width: 2 }), [
+                    nbsp.repeat(2),
+                    nbsp,
+                ]);
+            });
+        });
+
+        it('does not break at a Mongolian vowel separator, which is not a space', () => {
+            assert.deepEqual(wrap('ab cd\u180eef', { width: 5 }), ['ab', 'cd\u180eef']);
         });
 
         it('drops line terminators, breaking there if it must', () => {

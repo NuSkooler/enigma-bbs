@@ -34,6 +34,7 @@ const SysProps = require('./system_property.js');
 const FileArea = require('./file_base_area.js');
 const FileEntry = require('./file_entry.js');
 const DownloadQueue = require('./download_queue.js');
+const UploadTempDir = require('./upload_temp_dir');
 const MessageConst = require('./message_const');
 
 //  deps
@@ -45,7 +46,6 @@ const paths = require('path');
 const sanitizeFilename = require('sanitize-filename');
 const { ErrorReasons } = require('./enig_error.js');
 const { pathWithTerminatingSeparator } = require('./file_util.js');
-const temptmp = require('temptmp').createTrackedSession('fse');
 const iconv = require('iconv-lite');
 
 //  editor -> Set of end() functions of art batches still open: see
@@ -567,7 +567,7 @@ exports.FullScreenEditorModule =
         _startBodyUpload(cb) {
             const menu = this.viewControllers.footerEditorMenu;
             FormLifecycle.cover(menu);
-            temptmp.mkdir({ prefix: 'enigfseul-' }, (err, tempDir) => {
+            UploadTempDir.create(this.client, (err, tempDir) => {
                 if (err) {
                     this.client.log.warn(
                         { err },
@@ -578,6 +578,11 @@ exports.FullScreenEditorModule =
                         FormLifecycle.activate(menu);
                     }
                     return cb(err);
+                }
+                //  A disconnect while mkdir was pending precedes the end listener.
+                if (this.client.clientEnded || this.hasLeftMenu()) {
+                    UploadTempDir.abandon(this.client, tempDir);
+                    return cb(null);
                 }
                 //  Store dir so getSaveState() can include it for cleanup on re-entry.
                 this._pendingTempUploadDir = pathWithTerminatingSeparator(tempDir);
@@ -593,6 +598,10 @@ exports.FullScreenEditorModule =
                         'fileTransferProtocolSelection',
                     modOpts,
                     err => {
+                        if (err) {
+                            UploadTempDir.abandon(this.client, tempDir);
+                            this._pendingTempUploadDir = null;
+                        }
                         //  the transfer menu could not be opened: still on
                         //  the menu, which gets the keys back (#1151)
                         if (err && !this.hasLeftMenu()) {
@@ -1607,33 +1616,19 @@ exports.FullScreenEditorModule =
             //  back with its temp directory still there and nothing to read
             //  out of it: remove it now rather than when the board shuts down.
             if (!uploadReceived && saved.tempUploadDir) {
-                fse.remove(saved.tempUploadDir, rmErr => {
-                    if (rmErr) {
-                        this.client.log.warn(
-                            { err: rmErr, tempDir: saved.tempUploadDir },
-                            'FSE: failed to remove upload temp dir'
-                        );
-                    }
-                });
+                UploadTempDir.abandon(this.client, saved.tempUploadDir);
             }
 
             if (uploadReceived) {
                 //  A file transfer just completed.  Read the first received file,
                 //  detect its encoding, and load it into the body.
                 const uploadPath = this._pendingUploadFiles[0];
-                const tempDir = saved.tempUploadDir || paths.dirname(uploadPath);
+                const upload = UploadTempDir.claim(this.client, saved.tempUploadDir);
                 this._pendingUploadFiles = null;
 
                 fs.readFile(uploadPath, (err, data) => {
                     //  Clean up the temp dir regardless of read outcome.
-                    fse.remove(tempDir, rmErr => {
-                        if (rmErr) {
-                            this.client.log.warn(
-                                { err: rmErr, tempDir },
-                                'FSE: failed to remove upload temp dir'
-                            );
-                        }
-                    });
+                    upload?.release();
 
                     if (err) {
                         this.client.log.warn(
