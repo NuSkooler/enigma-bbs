@@ -234,9 +234,10 @@ emulator.add_listener('emulator-stopped', () => {
 // Detect CPU halt: FDAPM POWEROFF ends in CLI; HLT (SeaBIOS's APM power off),
 // which never fires 'emulator-stopped'. v86 sends 'cpu-event-halt' when HLT
 // runs with interrupts off: with no NMI in v86 the guest can never resume, so
-// end the session at once.
+// end the session at once. (On the next turn of the event loop: the event is
+// sent from inside the emulator's own step, which shutdown() then stops.)
 emulator.add_listener('cpu-event-halt', () => {
-    shutdown();
+    setImmediate(shutdown);
 });
 
 // Fallback: a guest that stops without that event (e.g. STI; HLT with every
