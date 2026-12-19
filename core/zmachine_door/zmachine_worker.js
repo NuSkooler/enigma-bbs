@@ -38,7 +38,10 @@
  *
  * parentPort protocol (parent → worker):
  *   { type: 'input', data: string }             - text input from the user
- *   { type: 'char_input', key: string }         - single keystroke (char mode)
+ *   { type: 'char_input', key: string,          - single keystroke (char mode);
+ *     name?: string }                             key '' and a Glk key name
+ *                                                 (up, func1, ...) for a key
+ *                                                 with no character
  *   { type: 'stop' }                            - graceful shutdown request
  */
 
@@ -536,6 +539,34 @@ parentPort.postMessage({
 //  We synthesize a keypress event by emitting it directly on clientInput with
 //  the expected (str, key) signature.
 //
+//  The keys a 'char_input' may name: glkote's KeystrokeNameMap
+const GLK_KEY_NAMES = new Set([
+    'left',
+    'right',
+    'up',
+    'down',
+    'return',
+    'delete',
+    'escape',
+    'tab',
+    'pageup',
+    'pagedown',
+    'home',
+    'end',
+    'func1',
+    'func2',
+    'func3',
+    'func4',
+    'func5',
+    'func6',
+    'func7',
+    'func8',
+    'func9',
+    'func10',
+    'func11',
+    'func12',
+]);
+
 parentPort.on('message', msg => {
     if (!msg || typeof msg !== 'object') return;
 
@@ -569,6 +600,11 @@ parentPort.on('message', msg => {
                     keyObj = { name: ch.toLowerCase() };
                 }
                 clientInput.emit('keypress', ch, keyObj);
+            } else if (typeof msg.name === 'string' && GLK_KEY_NAMES.has(msg.name)) {
+                //  A key with no character (an arrow, a function key), by
+                //  its Glk name: DumbGlkOte sends key.name when str is empty,
+                //  and Glk maps the name to its keycode (KeystrokeNameMap)
+                clientInput.emit('keypress', '', { name: msg.name });
             }
             break;
         }
