@@ -36,6 +36,7 @@ exports.getMenuNames = getMenuNames;
 exports.getRandomTheme = getRandomTheme;
 exports.getPreLoginThemeId = getPreLoginThemeId;
 exports.setClientTheme = setClientTheme;
+exports.getUserTheme = getUserTheme;
 exports.getUserThemeHelpers = getUserThemeHelpers;
 exports.getThemeEmulation = getThemeEmulation;
 exports.getThemeEmulationById = getThemeEmulationById;
@@ -850,23 +851,28 @@ function setClientTheme(client, themeId) {
 }
 
 //
-//  The helpers (getDateTimeFormat() and the rest) of the theme the user on
-//  |client| has, or is about to be given: the one setClientTheme() applies
-//  for their saved theme. Undefined before ThemeManager.create() has run.
+//  The theme (as |client.currentTheme| holds one) the user on |client| has,
+//  or is about to be given: the one setClientTheme() applies for their saved
+//  theme. Undefined before ThemeManager.create() has run.
 //
 //  For work done during a login, before applyLogin() gives the client that
 //  theme -- an achievement earned by the login stats (#1326) -- when the
 //  client is still on the pre-login theme, or on none at all (SSH). Once the
 //  login is applied it is the client's own theme, |client.currentTheme|.
 //
-function getUserThemeHelpers(client) {
+function getUserTheme(client) {
     if (!themeManagerReady() || 0 === getAvailableThemes().size) {
         return undefined;
     }
     const themeId = _.get(client, ['user', 'properties', UserProps.ThemeId]);
     const { setThemeId } = resolveClientThemeId(client, themeId);
     const themeConfig = getAvailableThemes().get(setThemeId);
-    return themeConfig ? _.get(themeConfig.get(), 'helpers') : undefined;
+    return themeConfig ? themeConfig.get() : undefined;
+}
+
+//  The helpers (getDateTimeFormat() and the rest) of getUserTheme()
+function getUserThemeHelpers(client) {
+    return _.get(getUserTheme(client), 'helpers');
 }
 
 //

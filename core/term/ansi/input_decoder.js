@@ -233,10 +233,11 @@ function getKeyComponentsFromCode(code) {
 }
 
 function decode(data, host, emit) {
-    //  create a uniform format that can be parsed below
+    //  create a uniform format that can be parsed below. A lone byte above
+    //  0x7F is a meta key: ESC + (byte - 128). |data| itself is left as it
+    //  is: the same Buffer goes on to every other 'data' listener (a door).
     if (data[0] > 127 && undefined === data[1]) {
-        data[0] -= 128;
-        data = '\u001b' + data.toString('utf-8');
+        data = '\u001b' + String.fromCharCode(data[0] - 128);
     } else {
         data = data.toString('utf-8');
     }

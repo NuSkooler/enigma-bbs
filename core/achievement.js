@@ -51,6 +51,9 @@ const FORMAT_VAR_KEYS = [
 //  module-level regex with the /g flag is safe to reuse across invocations.
 const FORMAT_VAR_RE = new RegExp(`{(${FORMAT_VAR_KEYS.join('|')})([^}]*)}`, 'g');
 
+//  What a theme may override per tier; see getThemedMatchDetails()
+const THEME_OVERRIDE_FIELDS = ['title', 'text', 'globalText', 'dateTimeFormat'];
+
 exports.getAchievementsEarnedByUser = getAchievementsEarnedByUser;
 
 class Achievement {
@@ -672,7 +675,8 @@ class Achievements {
     //  session is already gone. Such an achievement is recorded all the same,
     //  with its points and its UserAchievementEarned event; only the pop-up,
     //  which needs a session to be shown on, is left out, and its text is
-    //  formatted as it is for a session whose theme has no helpers.
+    //  formatted as it is for a session whose theme has no helpers, in the
+    //  achievements file's own words: there is no theme to override them.
     //
     getConnectionForAchievement(userStatEvent, achievementTag) {
         const userId = _.get(userStatEvent, 'user.userId');
@@ -711,14 +715,76 @@ class Achievements {
         };
     }
 
+    //
+    //  The theme an achievement is shown in, or undefined with no session to
+    //  show it on: the user's theme, looked up as the login will apply it
+    //  when it has not yet (#1326), and so the same theme as the client's
+    //  once it has. See createAchievementInterruptItems().
+    //
+    getThemeFor(client) {
+        if (!client) {
+            return undefined;
+        }
+        return Theme.getUserTheme(client) || client.currentTheme;
+    }
+
+    //
+    //  |details| (a tier from achievements.hjson) with |theme|'s overrides
+    //  for it applied, from the theme's
+    //  customization.achievements.overrides.<tag>.match.<tier>: so a theme
+    //  can carry the words, and the way it writes dates, in its own language.
+    //
+    //  Only those: title, text, globalText and dateTimeFormat. Points are the
+    //  score and the same in every theme, art is already looked up in the
+    //  theme, and the rest stays the achievements file's. A globalText
+    //  override replaces an announcement the file has; it does not add one
+    //  where the file has none. A dateTimeFormat override beats the file's,
+    //  the tier's or the achievement's (see createAchievementInterruptItems()).
+    //  A value that is not a string, or is empty or only spaces, is ignored:
+    //  an override rewords a tier, it cannot blank its title or text, or
+    //  silence its announcement.
+    //
+    //  Tier keys are strings in HJSON; |matchField| is the number the tier
+    //  was parsed to, so the theme's key is the one achievements.hjson uses.
+    //
+    //  Returns |details| itself when nothing applies, else a copy: the
+    //  achievements file's own tier is never changed.
+    //
+    getThemedMatchDetails(details, theme, achievementTag, matchField) {
+        const overrides = _.get(theme, [
+            'achievements',
+            'overrides',
+            achievementTag,
+            'match',
+            String(matchField),
+        ]);
+        if (!_.isObject(overrides)) {
+            return details;
+        }
+
+        let themed = details;
+        THEME_OVERRIDE_FIELDS.forEach(field => {
+            const value = overrides[field];
+            if (!_.isString(value) || !value.trim()) {
+                return;
+            }
+            if ('globalText' === field && !details.globalText) {
+                return;
+            }
+            if (themed === details) {
+                themed = Object.assign({}, details);
+            }
+            themed[field] = value;
+        });
+        return themed;
+    }
+
     //  |formatObj| is optional; if provided it is reused instead of calling
     //  getFormatObject() again (avoids redundant property reads per display).
     getFormattedTextFor(info, textType, defaultSgr = '|07', formatObj = null) {
-        const themeDefaults = _.get(
-            info,
-            'client.currentTheme.achievements.defaults',
-            {}
-        );
+        //  createAchievementInterruptItems() has looked the theme up already
+        const theme = 'theme' in info ? info.theme : this.getThemeFor(info.client);
+        const themeDefaults = _.get(theme, 'achievements.defaults') || {};
         const textTypeSgr = themeDefaults[`${textType}SGR`] || defaultSgr;
 
         if (!formatObj) {
@@ -755,10 +821,29 @@ class Achievements {
         //  With no session at all (see getConnectionForAchievement()) there is
         //  no theme to ask, and the board's format is used.
         //
-        const themeHelpers = info.client
-            ? Theme.getUserThemeHelpers(info.client) ||
-              _.get(info.client, 'currentTheme.helpers')
-            : undefined;
+        //  Everything else the theme gives an achievement comes from that
+        //  same theme: its colours and formats (achievements.defaults) and
+        //  the title, text and date format it overrides for this tier
+        //  (achievements.overrides, #1390).
+        //
+        //  The date format, most specific first: the tier's (the theme's
+        //  override for it, else the file's), the achievement's in the file,
+        //  then the theme's own. A theme overrides an achievement-wide format
+        //  tier by tier; there is no achievement-wide override.
+        //
+        //  The announcement to everyone else online (globalText) is built
+        //  here, once, and so in the earner's theme, as its globalFormat and
+        //  art always were; it is not rebuilt in each recipient's theme.
+        //
+        info.theme = this.getThemeFor(info.client);
+        info.details = this.getThemedMatchDetails(
+            info.details,
+            info.theme,
+            info.achievementTag,
+            info.matchField
+        );
+
+        const themeHelpers = _.get(info.theme, 'helpers');
         info.dateTimeFormat =
             info.details.dateTimeFormat ||
             info.achievement.data.dateTimeFormat ||
@@ -852,11 +937,8 @@ class Achievements {
                                 pause: true,
                             };
                             if (headerArt || footerArt) {
-                                const themeDefaults = _.get(
-                                    info,
-                                    'client.currentTheme.achievements.defaults',
-                                    {}
-                                );
+                                const themeDefaults =
+                                    _.get(info.theme, 'achievements.defaults') || {};
                                 const defaultContentsFormat = '{title}\r\n{message}';
                                 const contentsFormat =
                                     'global' === itemType
