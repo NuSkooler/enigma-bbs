@@ -161,9 +161,25 @@ describe('File transfer: a failed transfer with the caller still connected (#140
         );
     });
 
+    it('sends a PETSCII or ATASCII terminal the CANs alone', async () => {
+        for (const name of ['petscii', 'atascii']) {
+            const client = makeClient('node1');
+            client.term.emulation = { name };
+            const done = start(makeTransfer(client));
+
+            proc.exit(1);
+            await done;
+
+            assert.equal(client.written.length, 1, name);
+            assert.deepEqual(client.written[0], Buffer.alloc(8, 0x18), name);
+        }
+    });
+
     it('discards what the caller still sends, and restores only once it stops', async () => {
         const client = makeClient('node1');
-        const done = start(makeTransfer(client));
+        //  a quiet period well beyond the gap between sends, so a slow
+        //  runner pausing between two of them does not end the drain early
+        const done = start(makeTransfer(client, { abortDrainQuietMs: 250 }));
 
         proc.exit(1);
         assert.ok(client.dataPassthrough, 'passthrough was turned off at the exit');
@@ -182,7 +198,7 @@ describe('File transfer: a failed transfer with the caller still connected (#140
         );
 
         await done;
-        assert.ok(Date.now() - lastSentAt >= 55, 'restored before the line was quiet');
+        assert.ok(Date.now() - lastSentAt >= 240, 'restored before the line was quiet');
         assert.deepEqual(client.menuInput, [], 'the rest of the upload reached the menu');
         assert.deepEqual(proc.written, [], 'input went to the exited program');
 

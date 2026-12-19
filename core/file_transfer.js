@@ -62,16 +62,19 @@ const PROTOCOL_KILL_GRACE_MS = 5000;
 //  When a protocol program fails while its caller is still connected, the
 //  caller's side of the transfer may not know: a ZModem sender keeps
 //  sending (#1403). Before the menu gets its input back the caller is sent
-//  the abort sequence sz/rz and sexyz use -- eight CANs, then eight
-//  backspaces to erase them from a terminal that is not in a transfer --
+//  the abort sequence sz/rz and sexyz use -- eight CANs, then, on an ANSI
+//  terminal, eight backspaces to move back over them should the terminal
+//  not be in a transfer and show them (the next screen draws over them) --
 //  and whatever still arrives is discarded until the line has been quiet
 //  for ABORT_DRAIN_QUIET_MS, or ABORT_DRAIN_MAX_MS has passed whatever the
-//  caller does.
+//  caller does. PETSCII and ATASCII terminals get the CANs alone: 0x08
+//  means something else to them (on a Commodore it locks the case).
 //
-const TRANSFER_ABORT_SEQUENCE = Buffer.from(
-    '\x18\x18\x18\x18\x18\x18\x18\x18\x08\x08\x08\x08\x08\x08\x08\x08',
-    'binary'
-);
+const TRANSFER_ABORT_CANS = Buffer.from('\x18\x18\x18\x18\x18\x18\x18\x18', 'binary');
+const TRANSFER_ABORT_SEQUENCE = Buffer.concat([
+    TRANSFER_ABORT_CANS,
+    Buffer.from('\x08\x08\x08\x08\x08\x08\x08\x08', 'binary'),
+]);
 const ABORT_DRAIN_QUIET_MS = 1000;
 const ABORT_DRAIN_MAX_MS = 30000;
 
@@ -920,7 +923,10 @@ exports.getModule = class TransferFileModule extends MenuModule {
         });
 
         //  no 0xFF in it, so the same over Telnet with or without IAC escaping
-        client.term.passThroughWrite(TRANSFER_ABORT_SEQUENCE);
+        const isAnsi = 'ansi' === _.get(client, 'term.emulation.name', 'ansi');
+        client.term.passThroughWrite(
+            isAnsi ? TRANSFER_ABORT_SEQUENCE : TRANSFER_ABORT_CANS
+        );
 
         armQuietTimer(quietMs);
         capTimer = setTimeout(() => finish('cap'), maxMs);
