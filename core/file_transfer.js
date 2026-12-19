@@ -58,6 +58,33 @@ const TEMP_SUFFIX = 'enigtf-'; //  temp CWD/etc.
 //  (see event_scheduler.js)
 const PROTOCOL_KILL_GRACE_MS = 5000;
 
+//
+//  When a protocol program fails while its caller is still connected, the
+//  caller's side of the transfer may not know: a ZModem sender keeps
+//  sending (#1403). Before the menu gets its input back the caller is sent
+//  the abort sequence sz/rz and sexyz use -- eight CANs, then eight
+//  backspaces to erase them from a terminal that is not in a transfer --
+//  and whatever still arrives is discarded until the line has been quiet
+//  for ABORT_DRAIN_QUIET_MS, or ABORT_DRAIN_MAX_MS has passed whatever the
+//  caller does.
+//
+const TRANSFER_ABORT_SEQUENCE = Buffer.from(
+    '\x18\x18\x18\x18\x18\x18\x18\x18\x08\x08\x08\x08\x08\x08\x08\x08',
+    'binary'
+);
+const ABORT_DRAIN_QUIET_MS = 1000;
+const ABORT_DRAIN_MAX_MS = 30000;
+
+//  Is |evt| (a ClientDisconnected) about |client|, whose session's
+//  uniqueId was |uniqueId| when the watch began?
+function isDisconnectOf(evt, client, uniqueId) {
+    const evtClient = _.get(evt, 'client');
+    return (
+        evtClient === client ||
+        (!_.isNil(uniqueId) && uniqueId === _.get(evtClient, 'session.uniqueId'))
+    );
+}
+
 //  'SIGHUP' for 1, and so on; a number with no name stays a number
 const signalName = signal =>
     _.findKey(require('os').constants.signals, n => n === signal) || signal;
@@ -755,7 +782,6 @@ exports.getModule = class TransferFileModule extends MenuModule {
                 'Process exited'
             );
 
-            this.restorePipeAfterExternalProc();
             externalProc.removeAllListeners();
 
             //
@@ -784,8 +810,121 @@ exports.getModule = class TransferFileModule extends MenuModule {
                 err = Errors.ExternalProcess(reason, 'EBADEXIT');
             }
 
-            return cb(err, { cmd, exitCode, signal });
+            const exitInfo = { cmd, exitCode, signal };
+
+            //
+            //  A failure the caller is still connected for: their side may
+            //  still be sending, so the menu does not get its input back --
+            //  and nothing that follows gets to take it over -- until that
+            //  has stopped. See drainCallerAfterFailedTransfer().
+            //
+            const callerConnected = !hangupWatch.hungUp && !this.client.clientEnded;
+            if (err && callerConnected && !this.pipeRestored) {
+                return this.drainCallerAfterFailedTransfer(cmd, reason, () =>
+                    cb(err, exitInfo)
+                );
+            }
+
+            this.restorePipeAfterExternalProc();
+            return cb(err, exitInfo);
         });
+    }
+
+    //
+    //  The protocol program has failed, but the caller has not hung up. Their
+    //  side of the transfer may not know (#1403): an uploading ZModem sender
+    //  keeps sending, and with the normal data handler back that goes to the
+    //  menu as typed keys -- or, over Telnet and WebSocket, ends the session
+    //  as soon as one piece is bigger than telnet-socket will buffer.
+    //
+    //  So tell the caller's side the transfer is over, with the abort
+    //  sequence sz/rz and sexyz use, and keep the connection in passthrough,
+    //  throwing input away, until it has been quiet for a while (or the cap
+    //  is reached, so a caller who never stops cannot hold the node here).
+    //  Then restore the normal data handler and call back -- only then, so
+    //  whatever runs next does not install its own handler only to have it
+    //  replaced. A hang-up ends the drain at once.
+    //
+    //  |abortDrainQuietMs| and |abortDrainMaxMs| on the module override the
+    //  defaults; they are for tests.
+    //
+    drainCallerAfterFailedTransfer(cmd, reason, cb) {
+        const client = this.client;
+        const quietMs = this.abortDrainQuietMs || ABORT_DRAIN_QUIET_MS;
+        const maxMs = this.abortDrainMaxMs || ABORT_DRAIN_MAX_MS;
+        const disconnectEvent = Events.getSystemEvents().ClientDisconnected;
+        const uniqueId = _.get(client, 'session.uniqueId');
+        const startedAt = Date.now();
+
+        let lastInputAt = startedAt;
+        let discardedBytes = 0;
+        let quietTimer = null;
+        let capTimer = null;
+        let finished = false;
+
+        const finish = how => {
+            if (finished) {
+                return;
+            }
+            finished = true;
+
+            clearTimeout(quietTimer);
+            clearTimeout(capTimer);
+            Events.removeListener(disconnectEvent, onDisconnect);
+
+            client.log.debug(
+                {
+                    cmd,
+                    discardedBytes,
+                    durationMs: Date.now() - startedAt,
+                    capReached: 'cap' === how,
+                    hungUp: 'hangup' === how,
+                },
+                'Finished discarding input after a failed transfer'
+            );
+
+            this.restorePipeAfterExternalProc();
+            return cb();
+        };
+
+        const onDisconnect = evt => {
+            if (isDisconnectOf(evt, client, uniqueId)) {
+                return finish('hangup');
+            }
+        };
+
+        //  re-armed for whatever is left of the quiet period, rather than
+        //  restarted on every piece of input
+        const armQuietTimer = delayMs => {
+            quietTimer = setTimeout(() => {
+                const sinceInput = Date.now() - lastInputAt;
+                if (sinceInput >= quietMs) {
+                    return finish('quiet');
+                }
+                return armQuietTimer(quietMs - sinceInput);
+            }, delayMs);
+            quietTimer.unref();
+        };
+
+        client.log.debug(
+            { cmd, reason, quietMs, maxMs },
+            'Transfer failed with the caller connected; aborting their side and discarding input'
+        );
+
+        Events.on(disconnectEvent, onDisconnect);
+
+        //  passthrough stays on: telnet-socket neither parses nor buffers this
+        client.setTemporaryDirectDataHandler(data => {
+            lastInputAt = Date.now();
+            discardedBytes += data.length;
+        });
+
+        //  no 0xFF in it, so the same over Telnet with or without IAC escaping
+        client.term.passThroughWrite(TRANSFER_ABORT_SEQUENCE);
+
+        armQuietTimer(quietMs);
+        capTimer = setTimeout(() => finish('cap'), maxMs);
+        capTimer.unref();
     }
 
     //
@@ -825,11 +964,7 @@ exports.getModule = class TransferFileModule extends MenuModule {
         };
 
         const onDisconnect = evt => {
-            const evtClient = _.get(evt, 'client');
-            const isThisCaller =
-                evtClient === client ||
-                (!_.isNil(uniqueId) && uniqueId === _.get(evtClient, 'session.uniqueId'));
-            if (!isThisCaller) {
+            if (!isDisconnectOf(evt, client, uniqueId)) {
                 return;
             }
 
