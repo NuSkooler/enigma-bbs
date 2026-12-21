@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **The Z-Machine door shows each command only once** ([#1397](https://github.com/NuSkooler/enigma-bbs/issues/1397)). Callers still see what they type as they type it, but pressing Enter no longer prints a second copy in cyan. No action needed.
+
 * **The Z-Machine door takes accented letters as typed** ([#1391](https://github.com/NuSkooler/enigma-bbs/issues/1391)). Anything beyond plain ASCII was dropped, so "öffne den Kühlschrank" reached a German game as "ffne den Khlschrank". What a caller types is now read in their session's encoding (CP437, UTF-8, PETSCII or ATASCII). Arrow and function keys are no longer typed as "[D" and the like; where a game waits for a single key (menus, for one) they reach it as the cursor and function keys. Backspace erases a whole character and a line holds up to 255 characters. On CP437 and UTF-8 terminals plain ASCII typing is unchanged; PETSCII and ATASCII callers now get the same keyboard handling as everywhere else on the BBS, so Return on an Atari and Delete on a Commodore work. No action needed. Thanks to MiDrei for the report.
 
 * **The Z-Machine door shows accented text correctly on CP437 terminals** ([#1391](https://github.com/NuSkooler/enigma-bbs/issues/1391)). Game text, the More prompt and the loading line were always sent as UTF-8, so a German game's "Hölle" arrived on SyncTERM or NetRunner as "H├╢lle". They are now sent in the caller's own encoding; UTF-8, PETSCII and ATASCII callers see exactly what they did before. No action needed. Thanks to MiDrei for the report.
