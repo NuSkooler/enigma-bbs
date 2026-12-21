@@ -62,6 +62,21 @@ describe('RateLimiter', function () {
         assert.ok(limiter._windows.has('5.6.7.8:k'));
         assert.ok(limiter._windows.has('9.9.9.9:k'));
     });
+
+    it('caps tracked keys and evicts the least recently seen', () => {
+        const limiter = new RateLimiter({ maxKeys: 2, sweepIntervalMs: 5000 });
+        const allow = { windowMs: 1000, maxRequests: 5 };
+
+        limiter.check('1.2.3.4', 'k', allow);
+        limiter.check('5.6.7.8', 'k', allow);
+        limiter.check('1.2.3.4', 'k', allow);
+        limiter.check('9.9.9.9', 'k', allow);
+
+        assert.equal(limiter.size, 2);
+        assert.ok(limiter._windows.has('1.2.3.4:k'));
+        assert.ok(!limiter._windows.has('5.6.7.8:k'));
+        assert.ok(limiter._windows.has('9.9.9.9:k'));
+    });
 });
 
 describe('WebServerModule.checkRateLimit()', function () {
@@ -136,5 +151,29 @@ describe('WebServerModule.checkRateLimit()', function () {
         assert.equal(web.getClientAddress(viaProxy('1.2.3.4')), '1.2.3.4');
         useConfig(false);
         assert.equal(web.getClientAddress(viaProxy('1.2.3.4')), '127.0.0.1');
+    });
+
+    it('logs a refused key once per window and again after the window passes', () => {
+        useConfig(false);
+        const web = makeWeb();
+        const req = request('1.2.3.4');
+        const shortOpts = { windowMs: 1000, maxRequests: 1 };
+        const realNow = Date.now;
+        let now = 1000000;
+        Date.now = () => now;
+
+        try {
+            assert.ok(web.checkRateLimit(req, {}, 'k', shortOpts));
+            assert.ok(!web.checkRateLimit(req, {}, 'k', shortOpts));
+            assert.ok(!web.checkRateLimit(req, {}, 'k', shortOpts));
+            assert.deepEqual(web.warnings, [{ ip: '1.2.3.4', limitKey: 'k' }]);
+
+            now += shortOpts.windowMs;
+            assert.ok(web.checkRateLimit(req, {}, 'k', shortOpts));
+            assert.ok(!web.checkRateLimit(req, {}, 'k', shortOpts));
+            assert.equal(web.warnings.length, 2);
+        } finally {
+            Date.now = realNow;
+        }
     });
 });
