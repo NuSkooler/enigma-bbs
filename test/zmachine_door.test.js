@@ -6,7 +6,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 
-//  No VM here: the worker is faked, as a real one behaves on terminate()
+//  Session tests use a fake worker unless explicitly running a story.
 const ZMachineDoorModule = require('../core/zmachine_door/zmachine_door.js').getModule;
 const { activeDoorInstances } = require('../core/zmachine_door/zmachine_door.js')._test;
 const DoorUtil = require('../core/door_util.js');
@@ -90,6 +90,48 @@ class FakeWorker extends EventEmitter {
     }
 }
 
+//  A stand-alone V5 story: print "ok", new_line, quit. No game assets.
+function testStory() {
+    const story = Buffer.alloc(1024);
+    story[0] = 5;
+    story.writeUInt16BE(0x3d0, 0x04); // high memory
+    story.writeUInt16BE(0x3d0, 0x06); // initial PC
+    story.writeUInt16BE(0x3c0, 0x08); // dictionary
+    story.writeUInt16BE(0x40, 0x0a); // object table
+    story.writeUInt16BE(0x100, 0x0c); // globals
+    story.writeUInt16BE(0x3c0, 0x0e); // static memory
+    story.writeUInt16BE(0x2e0, 0x18); // abbreviations
+    story.writeUInt16BE(story.length / 4, 0x1a);
+    story[0x3c1] = 6; // empty dictionary, six-byte entries
+    story.set([0xb2, 0xd2, 0x05, 0xbb, 0xba], 0x3d0);
+    return story;
+}
+
+function chunk(id, data) {
+    const header = Buffer.alloc(8);
+    header.write(id);
+    header.writeUInt32BE(data.length, 4);
+    return Buffer.concat([header, data, Buffer.alloc(data.length % 2)]);
+}
+
+function blorb(story, type = 'ZCOD') {
+    const index = Buffer.alloc(16);
+    index.writeUInt32BE(1);
+    index.write('Exec', 4);
+    const note = chunk('ANNO', Buffer.from('ZCOD!'));
+    index.writeUInt32BE(12 + 8 + index.length + note.length, 12);
+    return chunk(
+        'FORM',
+        Buffer.concat([
+            Buffer.from('IFRS'),
+            chunk('RIdx', index),
+            note,
+            chunk(type, story),
+            chunk('AUTH', Buffer.from('test')),
+        ])
+    );
+}
+
 describe('zmachine_door sessions', () => {
     let tmpDir;
     let game;
@@ -102,7 +144,7 @@ describe('zmachine_door sessions', () => {
     before(() => {
         tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zm_test_'));
         game = path.join(tmpDir, 'game.z5');
-        fs.writeFileSync(game, Buffer.from([5, 0, 0, 0]));
+        fs.writeFileSync(game, testStory());
     });
 
     after(() => {
@@ -148,6 +190,78 @@ describe('zmachine_door sessions', () => {
         m.initSequence();
         return m;
     }
+
+    it('runs the same story raw and inside a Blorb in the real VM', async () => {
+        const packed = path.join(tmpDir, 'story.zblorb');
+        fs.writeFileSync(packed, blorb(testStory()));
+        for (const gamePath of [game, packed]) {
+            const client = fakeClient();
+            let output = '';
+            client.term.write = text => (output += text);
+            const m = startDoor(
+                { game_path: gamePath },
+                { client, newWorker: ZMachineDoorModule.prototype._newWorker }
+            );
+            await m.left;
+            assert.match(output, /ok\r\n/);
+            assert.equal(activeDoorInstances[name], 0);
+        }
+    });
+
+    it('passes only the indexed story to the worker, without padding or resources', () => {
+        const story = Buffer.concat([testStory(), Buffer.from([0xff])]);
+        const packed = path.join(tmpDir, 'story.blb');
+        fs.writeFileSync(packed, blorb(story));
+        const m = startDoor({ game_path: packed });
+        try {
+            assert.deepEqual(m.worker.workerData.story, story);
+        } finally {
+            hangUp(m.client);
+        }
+    });
+
+    it('rejects malformed or unsupported games before taking a slot', () => {
+        const invalid = path.join(tmpDir, 'invalid.zblorb');
+        const story = testStory();
+        story[0] = 6;
+        const wrongIndex = blorb(testStory());
+        wrongIndex.writeUInt32BE(44, 32); // inside ANNO, not a chunk header
+        const badSize = blorb(testStory());
+        badSize.writeUInt32BE(0xffffffff, badSize.readUInt32BE(32) + 4);
+        const badCount = blorb(testStory());
+        badCount.writeUInt32BE(0xffffffff, 20);
+        const noExec = blorb(testStory());
+        noExec.write('Pict', 24);
+        const badPadding = blorb(testStory());
+        badPadding[badPadding.readUInt32BE(32) - 1] = 1;
+        const notBlorb = blorb(testStory());
+        notBlorb.write('AIFF', 8);
+        const beyondForm = blorb(testStory());
+        beyondForm.writeUInt32BE(beyondForm.readUInt32BE(32) - 8, 4);
+        for (const [data, error] of [
+            [story, /unsupported Z-Machine version 6/],
+            [blorb(story), /unsupported Z-Machine version 6/],
+            [blorb(Buffer.alloc(0)), /story header/],
+            [blorb(testStory().subarray(0, -4)), /Truncated Z-Machine story/],
+            [blorb(testStory(), 'GLUL'), /not Z-code/],
+            [blorb(testStory()).subarray(0, -1), /FORM/],
+            [wrongIndex, /executable offset/],
+            [badSize, /Truncated Blorb chunk/],
+            [badCount, /resource index/],
+            [noExec, /no executable/],
+            [badPadding, /padding/],
+            [notBlorb, /FORM/],
+            [beyondForm, /FORM/],
+        ]) {
+            fs.writeFileSync(invalid, data);
+            const m = startDoor({ game_path: invalid });
+            assert.equal(workers.length, 0);
+            assert.equal(m.wentBack, 1);
+            const warning = m.client.log.lines.find(l => 'warn' === l.level);
+            assert.match(warning.obj.error, error);
+        }
+        assert.equal(activeDoorInstances[name], undefined);
+    });
 
     it('hangups free the slot: nodeMax + 1 hangups, then the door still starts', async () => {
         const baseline = Events.listenerCount(ClientDisconnected);
