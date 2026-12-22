@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **Slow follower counts no longer draw an actor over the ActivityPub search page** ([#1415](https://github.com/NuSkooler/enigma-bbs/issues/1415)). In the tabbed search, pressing Escape before an actor's counts had arrived let the actor's details be written over the search page. The same happened when a follow or unfollow request finished late. No action needed.
+
 * **A slow ActivityPub actor search no longer draws over the search page** ([#1154](https://github.com/NuSkooler/enigma-bbs/issues/1154)). When a caller opened an actor and pressed Escape before the follower counts or follow status had arrived, the actor's details were written over the search page once they did. They are now dropped if the actor page is no longer the one shown. No action needed. Thanks to kvnloo for the fix.
 
 * **MRC Tab completion works on a nearly full input line** ([#1035](https://github.com/NuSkooler/enigma-bbs/issues/1035)). A completion that did not fit was cut off, and the next Tab started again from the cut text instead of moving to the next nick. Tab now offers only the nicks that fit. No action needed. Thanks to Kernel-Hunter for the fix.

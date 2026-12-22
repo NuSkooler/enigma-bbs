@@ -16,6 +16,7 @@
 
 const { MenuModule, MenuLeftStop } = require('../menu_module');
 const { FormLifecycle } = require('../view_controller');
+const { isFormShown } = require('../form_state');
 const { Errors } = require('../enig_error');
 const Actor = require('./actor');
 const Collection = require('./collection');
@@ -496,7 +497,7 @@ exports.getModule = class ApSearchModule extends MenuModule {
                 },
                 callback => {
                     //  the counts are fetched remotely
-                    if (this.hasLeftMenu()) {
+                    if (!this._isActorViewShown()) {
                         return callback(MenuLeftStop);
                     }
                     return this._updateActorView(callback);
@@ -504,6 +505,11 @@ exports.getModule = class ApSearchModule extends MenuModule {
             ],
             err => cb(MenuLeftStop === err ? null : err)
         );
+    }
+
+    //  False once the main page covers the actor view, or the menu was left
+    _isActorViewShown() {
+        return !this.hasLeftMenu() && isFormShown(this.viewControllers.actorView);
     }
 
     _updateActorView(cb) {
@@ -604,6 +610,10 @@ exports.getModule = class ApSearchModule extends MenuModule {
 
         const actor = this._cleanActor();
         const done = _e => {
+            //  the request is sent to a remote server
+            if (!this._isActorViewShown()) {
+                return cb(null);
+            }
             //  Full view refresh so all fixed fields (TL1-6) and TL10+ reflect new state
             return this._updateActorView(cb);
         };

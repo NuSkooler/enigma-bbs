@@ -101,6 +101,12 @@ function isFormPaused(form) {
     return !!form && (inactiveForms.has(form) || null !== getFormCoverToken(form));
 }
 
+//  False once |form| is covered, deactivated or destroyed. Check it before
+//  drawing late results: covering stops background draws only, not a setText().
+function isFormShown(form) {
+    return !!form && !isFormPaused(form) && !isFormDestroyed(form);
+}
+
 module.exports = {
     setViewForm,
     getViewForm,
@@ -112,4 +118,5 @@ module.exports = {
     markFormDestroyed,
     isFormDestroyed,
     isFormPaused,
+    isFormShown,
 };
