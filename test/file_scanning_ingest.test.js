@@ -224,6 +224,64 @@ describe('file scanning at upload (#291)', function () {
             return !fs.existsSync(p);
         };
 
+        //  #1130
+        const member = { userId: 7, username: 'webby', isGroupMember: () => true };
+
+        function storeAs(who, uploadInfo) {
+            const area = require('../core/file_base_area.js').getFileAreaByTag('uploads');
+            return new Promise(resolve => {
+                Files._storeUpload(
+                    { user: who, area, uploadInfo, log: silentLog },
+                    (err, r) => resolve(r)
+                );
+            });
+        }
+
+        it('keeps the description the client sent', async () => {
+            const up = tempUpload('tool.zip', 'a described file');
+            up.desc = 'My own words\r\n';
+
+            const result = await storeAs(member, up);
+
+            assert.equal(result.fileEntry.desc, 'My own words');
+            assert.equal(
+                fileDb
+                    .prepare('SELECT desc FROM file WHERE file_id = ?;')
+                    .get(result.fileEntry.fileId).desc,
+                'My own words'
+            );
+        });
+
+        it('refuses a file that is already on the board', async () => {
+            const first = await storeAs(member, tempUpload('one.zip', 'same bytes'));
+            const again = tempUpload('two.zip', 'same bytes');
+
+            const result = await storeAs(member, again);
+
+            assert.equal(result.status, 409);
+            assert.equal(result.title, 'Conflict');
+            assert.equal(
+                result.detail,
+                `The file is already on this board: file ${first.fileEntry.fileId} in area 'uploads'`
+            );
+            assert.deepEqual(ls(storageDir()), ['one.zip']);
+            assert.equal(fileDb.prepare('SELECT COUNT(*) AS n FROM file;').get().n, 1);
+            assert.ok(await waitGone(again.tempDir));
+        });
+
+        it('does not name a duplicate in an area the uploader cannot read', async () => {
+            await storeAs(member, tempUpload('one.zip', 'private bytes'));
+            const stranger = Object.assign({}, member, { isGroupMember: () => false });
+
+            const result = await storeAs(
+                stranger,
+                tempUpload('two.zip', 'private bytes')
+            );
+
+            assert.equal(result.status, 409);
+            assert.equal(result.detail, 'The file is already on this board');
+        });
+
         it('scans the temp file under its real name, then stores it', async () => {
             const up = tempUpload('cool_app.zip', 'a clean file');
             const result = await store(up);
