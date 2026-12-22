@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **An FTN message written inside a daylight-saving gap keeps the wall time named by its `TZUTC` kludge** ([#1416](https://github.com/NuSkooler/enigma-bbs/issues/1416)). A packed date that fell in the hour a board skips when its clocks spring forward was moved forward an hour while being read in the board's zone, before `TZUTC` attached the writer's zone. Messages with a `TZUTC` or `TZUTCINFO` kludge now read the packed wall time without the board's zone first, so the stored wall time and instant are right wherever the board runs. Messages already stored keep their dates. No action needed.
+
 * **A slow ActivityPub actor search no longer draws over the search page** ([#1154](https://github.com/NuSkooler/enigma-bbs/issues/1154)). When a caller opened an actor and pressed Escape before the follower counts or follow status had arrived, the actor's details were written over the search page once they did. They are now dropped if the actor page is no longer the one shown. No action needed. Thanks to kvnloo for the fix.
 
 * **MRC Tab completion works on a nearly full input line** ([#1035](https://github.com/NuSkooler/enigma-bbs/issues/1035)). A completion that did not fit was cut off, and the next Tab started again from the cut text instead of moving to the next nick. Tab now offers only the nicks that fit. No action needed. Thanks to Kernel-Hunter for the fix.
