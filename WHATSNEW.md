@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **MRC Tab completion works on a nearly full input line** ([#1035](https://github.com/NuSkooler/enigma-bbs/issues/1035)). A completion that did not fit was cut off, and the next Tab started again from the cut text instead of moving to the next nick. Tab now offers only the nicks that fit. No action needed.
+
 * **The Z-Machine door shows each command only once** ([#1397](https://github.com/NuSkooler/enigma-bbs/issues/1397)). Callers still see what they type as they type it, but pressing Enter no longer prints a second copy in cyan. No action needed.
 
 * **A transfer program that fails mid-transfer returns the caller to the menu** ([#1403](https://github.com/NuSkooler/enigma-bbs/issues/1403)). When the board's transfer program died part way through an upload, the caller's terminal did not know and kept sending. Over Telnet and WebSocket that disconnected the caller; with smaller pieces the rest of the upload would be typed into the menu. ENiGMA½ now tells the caller's side the transfer is over (the usual ZModem/XModem/YModem abort) and ignores whatever still arrives until the line has been quiet for a second (at most 30 seconds), then returns the caller to the menu. The same happens after any failed transfer the caller is still connected for, including one they cancel themselves, which adds about a second before the menu takes keys again. A transfer that ends normally, or one the caller hangs up on, is unchanged. No action needed.
