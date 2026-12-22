@@ -1252,7 +1252,8 @@ describe('Page swaps cover the hidden page (F3c)', () => {
         return env;
     }
 
-    //  actor search: the query (ET1, Enter searches) and the actor (TL1-7)
+    //  actor search: the query (ET1, Enter searches) and the actor (TL1-7,
+    //  and TL10 for the follow status)
     function actorSearchEnv() {
         const view = { TK19: mci('TK', 19, 3, 60), MT7: mci('MT', 7, 12, 2, ['', '40']) };
         const viewMci = {
@@ -1263,10 +1264,15 @@ describe('Page swaps cover the hidden page (F3c)', () => {
             view[`TL${id}`] = mci('TL', id, 4 + id, 2, ['', '30']);
             viewMci[`TL${id}`] = {};
         }
+        view.TL10 = mci('TL', 10, 15, 2, ['', '30']);
+        viewMci.TL10 = {};
         const env = apEnv(
             '../core/activitypub/actor_search.js',
             {
-                config: { art: { main: 'APMAIN', view: 'APVIEW' } },
+                config: {
+                    art: { main: 'APMAIN', view: 'APVIEW' },
+                    viewInfoFormat10: '{actorFollowingIndicator}',
+                },
                 form: {
                     0: {
                         mci: {
@@ -1591,6 +1597,99 @@ describe('Page swaps cover the hidden page (F3c)', () => {
                     assert.deepEqual(attached(menu), [], 'no form takes keys');
                     assert.equal(timers.liveIntervals(), 0, 'tickers stopped');
                 });
+            });
+        });
+    });
+
+    //
+    //  The counts and the follow status are fetched after the view page is
+    //  shown, and drawn with setText(): covering the page does not stop that
+    //  (#1154). Each is held here until |arrive| is called.
+    //
+    describe('activitypub actor_search: results that arrive late', () => {
+        const { toOther, toMain } = apScreens.actor_search;
+        let Collection;
+        let savedLookup;
+        before(() => {
+            Collection = require('../core/activitypub/collection.js');
+            savedLookup = Collection.ownedObjectByNameAndId;
+        });
+        afterEach(() => {
+            Collection.ownedObjectByNameAndId = savedLookup;
+        });
+
+        const lateResults = {
+            'follower count': {
+                drawn: ['bob', 'Some One', '1234'],
+                hold: menu => {
+                    let arrive;
+                    menu._updateCollectionItemCount = (name, cb) => {
+                        if ('followers' !== name) {
+                            return cb(null);
+                        }
+                        arrive = () => {
+                            menu.selectedActorInfo._followersCount = 1234;
+                            return cb(null);
+                        };
+                    };
+                    return () => arrive();
+                },
+            },
+            'follow status': {
+                drawn: ['Following'],
+                hold: menu => {
+                    let arrive;
+                    delete menu._setFollowStatus; //  the real one
+                    Collection.ownedObjectByNameAndId = (name, user, id, cb) => {
+                        arrive = () => cb(null, { id });
+                    };
+                    return () => arrive();
+                },
+            },
+        };
+
+        Object.keys(lateResults).forEach(what => {
+            const { drawn, hold } = lateResults[what];
+
+            it(`${what}: drawn while the view page is shown, on every visit`, () => {
+                const env = actorSearchEnv();
+                const { client, menu } = env;
+                const arrive = hold(menu);
+                for (let i = 0; i < SWAPS; ++i) {
+                    toOther(env);
+                    assert.deepEqual(attached(menu), ['view']);
+                    const n = client.term.out.length;
+                    arrive();
+                    drawn.forEach(text =>
+                        assert.ok(client.term.since(n).includes(text), `${text} drawn`)
+                    );
+                    toMain(env);
+                }
+            });
+
+            it(`${what}: not drawn over the main page, which can search again`, () => {
+                const env = actorSearchEnv();
+                const { client, menu } = env;
+                const arrive = hold(menu);
+                for (let i = 0; i < SWAPS; ++i) {
+                    toOther(env);
+                    toMain(env);
+                    assert.deepEqual(attached(menu), ['main']);
+                    const n = client.term.out.length;
+                    arrive();
+                    assert.equal(client.term.since(n), '', 'nothing drawn');
+                }
+            });
+
+            it(`${what}: not drawn after the menu is left`, () => {
+                const env = actorSearchEnv();
+                const { client, menu } = env;
+                const arrive = hold(menu);
+                toOther(env);
+                menu.leave();
+                const n = client.term.out.length;
+                arrive();
+                assert.equal(client.term.since(n), '', 'nothing drawn');
             });
         });
     });

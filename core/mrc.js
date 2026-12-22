@@ -1193,14 +1193,22 @@ exports.getModule = class mrcModule extends MenuModule {
         const word =
             lastSpace === -1 ? currentText : currentText.substring(lastSpace + 1);
         this.state.tabPrefix = word.toLowerCase();
-        this.state.tabMatches = (this.state.nicks || []).filter(
+        const sep = this.state.tabBase.trim() === '' ? ': ' : ' ';
+        const matches = (this.state.nicks || []).filter(
             n =>
                 n.toLowerCase().startsWith(this.state.tabPrefix) &&
                 n.toLowerCase() !== (this.state.alias || '').toLowerCase()
         );
         this.state.tabIndex = -1;
 
-        if (this.state.tabMatches.length === 0) {
+        //  The input line cuts text at maxLength: leave out nicks that would
+        //  be stored short (#1035)
+        const { maxLength } = inputAreaView;
+        this.state.tabMatches = matches.filter(
+            n => !(maxLength > 0) || (this.state.tabBase + n + sep).length <= maxLength
+        );
+
+        if (matches.length === 0) {
             if (this.state.tabPrefix) {
                 this.addMessageToChatLog(
                     '|08No nicks matching "' + this.state.tabPrefix + '"|00'
@@ -1208,10 +1216,12 @@ exports.getModule = class mrcModule extends MenuModule {
             }
             return;
         }
+        if (this.state.tabMatches.length === 0) {
+            return;
+        }
 
         this.state.tabIndex = 0;
         const nick = this.state.tabMatches[0];
-        const sep = this.state.tabBase.trim() === '' ? ': ' : ' ';
         this.setViewText(
             'mrcChat',
             MciViewIds.mrcChat.inputArea,
