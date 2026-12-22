@@ -252,6 +252,24 @@ describe('file scanning at upload (#291)', function () {
             );
         });
 
+        it('strips terminal controls from the description', async () => {
+            const up = tempUpload('esc.zip', 'a file with an escape in its desc');
+            up.desc = '|09Blue \x1b[2Jtool\r\nline two';
+
+            const result = await storeAs(member, up);
+
+            assert.equal(result.fileEntry.desc, '|09Blue tool\r\nline two');
+        });
+
+        it('caps the length of the description', async () => {
+            const up = tempUpload('long.zip', 'a file with a long desc');
+            up.desc = 'x'.repeat(5000);
+
+            const result = await storeAs(member, up);
+
+            assert.equal(result.fileEntry.desc, 'x'.repeat(4096));
+        });
+
         it('refuses a file that is already on the board', async () => {
             const first = await storeAs(member, tempUpload('one.zip', 'same bytes'));
             const again = tempUpload('two.zip', 'same bytes');

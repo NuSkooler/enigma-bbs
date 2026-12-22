@@ -35,7 +35,7 @@ const UserProps = require('../../user_property');
 const SysProps = require('../../system_property');
 
 const { readBody, closeAfterResponse, ErrorCodes } = require('../../http_body');
-const { stripAllControlCodes } = require('../../string_util');
+const { stripAllControlCodes, stripTerminalControls } = require('../../string_util');
 const fs = require('graceful-fs');
 const paths = require('path');
 const mimeTypes = require('mime-types');
@@ -47,6 +47,8 @@ const ROUTE_BASE = `${API_BASE}/files`;
 const PAGE_SIZE = 25;
 const MAX_PAGE_SIZE = 100;
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 512; // 512 MiB
+//  as long as a DESCRIPT.ION line may be
+const MAX_UPLOAD_DESC_LENGTH = 4096;
 
 exports.register = function register(webServer, log) {
     webServer.addRoute({
@@ -580,6 +582,8 @@ function _storeUpload({ user, area, uploadInfo, log }, cb) {
         return done({ status: 400, title: 'Bad Request', detail: 'Invalid filename' });
     }
 
+    const desc = _cleanUploadDesc(uploadInfo.desc);
+
     //  The temp file already carries the uploader's (sanitized) name, so the
     //  entry, its description and its type all come from that name.
     scanFile(
@@ -592,7 +596,7 @@ function _storeUpload({ user, area, uploadInfo, log }, cb) {
                 upload_by_user_id: user.userId,
                 byte_size: uploadInfo.size,
             },
-            desc: uploadInfo.desc || undefined,
+            desc,
             scanSource: FileScanner.ScanSources.Web,
             scanContext: { user },
         },
@@ -619,9 +623,8 @@ function _storeUpload({ user, area, uploadInfo, log }, cb) {
 
             //  what the uploader wrote wins over a DIZ or the file name,
             //  as it does on the BBS
-            const userDesc = uploadInfo.desc?.trimEnd();
-            if (userDesc) {
-                fileEntry.desc = userDesc;
+            if (desc) {
+                fileEntry.desc = desc;
                 fileEntry.descSrc = 'user';
             }
 
@@ -746,6 +749,21 @@ function tooLargeError() {
     const err = new Error('Upload exceeds maximum allowed size');
     err.code = ErrorCodes.TooLarge;
     return err;
+}
+
+//
+//  The description sent with an upload is shown in file listings, so it may
+//  not carry terminal controls. Cut first: stripping afterwards also removes
+//  a sequence the cut left unfinished.
+//
+function _cleanUploadDesc(desc) {
+    if (!desc) {
+        return undefined;
+    }
+
+    //  don't leave half of a surrogate pair at the cut
+    const cut = desc.slice(0, MAX_UPLOAD_DESC_LENGTH).replace(/[\uD800-\uDBFF]$/, '');
+    return stripTerminalControls(cut).trimEnd() || undefined;
 }
 
 //
