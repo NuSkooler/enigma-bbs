@@ -23,12 +23,18 @@ const { getRequestClientAddress } = require('../../client_address.js');
 
 //  How often, at most, RateLimiter drops keys that have gone quiet
 const RateLimiterSweepIntervalMs = 60 * 1000;
+//  Most client+limit keys kept at once; least recently seen are evicted first
+const RateLimiterMaxKeys = 10 * 1000;
 
 class RateLimiter {
-    constructor({ sweepIntervalMs = RateLimiterSweepIntervalMs } = {}) {
-        //  ip+key -> { windowMs, timestamps: [ ms, ... ] }
+    constructor({
+        sweepIntervalMs = RateLimiterSweepIntervalMs,
+        maxKeys = RateLimiterMaxKeys,
+    } = {}) {
+        //  ip+key -> { windowMs, timestamps: [ ms, ... ], refusalLogged }
         this._windows = new Map();
         this._sweepIntervalMs = sweepIntervalMs;
+        this._maxKeys = maxKeys;
         this._lastSweep = Date.now();
     }
 
@@ -43,20 +49,44 @@ class RateLimiter {
         this._sweep(now);
 
         const mapKey = `${ip}:${key}`;
-        const entry = this._windows.get(mapKey) || { timestamps: [] };
+        const entry = this._windows.get(mapKey) || {
+            timestamps: [],
+            refusalLogged: false,
+        };
         entry.windowMs = opts.windowMs;
 
         //  Prune entries outside the current window
         entry.timestamps = entry.timestamps.filter(t => now - t < opts.windowMs);
 
         if (entry.timestamps.length >= opts.maxRequests) {
-            this._windows.set(mapKey, entry);
+            this._set(mapKey, entry);
             return false;
         }
 
         entry.timestamps.push(now);
-        this._windows.set(mapKey, entry);
+        entry.refusalLogged = false;
+        this._set(mapKey, entry);
         return true;
+    }
+
+    //  True once per key per window, when a refusal should be logged
+    shouldLogRefusal(ip, key) {
+        const entry = this._windows.get(`${ip}:${key}`);
+        if (!entry || entry.refusalLogged) {
+            return false;
+        }
+        entry.refusalLogged = true;
+        return true;
+    }
+
+    //  Keep Map order least-recently-seen first and enforce the key cap
+    _set(mapKey, entry) {
+        this._windows.delete(mapKey);
+        if (this._windows.size >= this._maxKeys) {
+            const oldestKey = this._windows.keys().next().value;
+            this._windows.delete(oldestKey);
+        }
+        this._windows.set(mapKey, entry);
     }
 
     //  Drop keys whose window has passed; otherwise every address ever seen
@@ -337,7 +367,9 @@ exports.getModule = class WebServerModule extends ServerModule {
         if (this._rateLimiter.check(ip, key, opts)) {
             return true;
         }
-        this.log.warn({ ip, limitKey: key }, 'Rate limit exceeded'); //  |key| is masked
+        if (this._rateLimiter.shouldLogRefusal(ip, key)) {
+            this.log.warn({ ip, limitKey: key }, 'Rate limit exceeded'); //  |key| is masked
+        }
         return (this.rateLimitExceeded(resp), false);
     }
 
