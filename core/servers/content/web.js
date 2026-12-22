@@ -368,7 +368,7 @@ exports.getModule = class WebServerModule extends ServerModule {
             return true;
         }
         if (this._rateLimiter.shouldLogRefusal(ip, key)) {
-            this.log.warn({ ip, limitKey: key }, 'Rate limit exceeded');
+            this.log.warn({ ip, limitKey: key }, 'Rate limit exceeded'); //  |key| is masked
         }
         return (this.rateLimitExceeded(resp), false);
     }
