@@ -1,5 +1,6 @@
 const { MenuModule, MenuLeftStop } = require('../menu_module');
 const { FormLifecycle } = require('../view_controller');
+const { isFormPaused, isFormDestroyed } = require('../form_state');
 const { Errors } = require('../enig_error');
 const Actor = require('../activitypub/actor');
 const moment = require('moment');
@@ -165,9 +166,9 @@ exports.getModule = class ActivityPubActorSearch extends MenuModule {
                     });
                 },
                 callback => {
-                    //  the counts are fetched remotely: the screen may be
-                    //  another menu's by now
-                    if (this.hasLeftMenu()) {
+                    //  the counts are fetched remotely: the screen may be the
+                    //  main page's or another menu's by now
+                    if (!this._isViewPageShown()) {
                         return callback(MenuLeftStop);
                     }
 
@@ -223,6 +224,13 @@ exports.getModule = class ActivityPubActorSearch extends MenuModule {
         );
     }
 
+    //  False once the main page covers the view page, or the menu was left.
+    //  Covering stops background draws only, not a setText() (#1154).
+    _isViewPageShown() {
+        const form = this.viewControllers.view;
+        return !this.hasLeftMenu() && !isFormPaused(form) && !isFormDestroyed(form);
+    }
+
     _setFollowStatus(cb) {
         Collection.ownedObjectByNameAndId(
             Collections.Following,
@@ -236,6 +244,10 @@ exports.getModule = class ActivityPubActorSearch extends MenuModule {
                 this.selectedActorInfo._isFollowing = followingActorEntry ? true : false;
                 this.selectedActorInfo._followingIndicator =
                     this._getFollowingIndicator();
+
+                if (!this._isViewPageShown()) {
+                    return cb(MenuLeftStop);
+                }
 
                 this.updateCustomViewTextsWithFilter(
                     'view',

@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **A slow ActivityPub actor search no longer draws over the search page** ([#1154](https://github.com/NuSkooler/enigma-bbs/issues/1154)). When a caller opened an actor and pressed Escape before the follower counts or follow status had arrived, the actor's details were written over the search page once they did. They are now dropped if the actor page is no longer the one shown. No action needed.
+
 * **The Z-Machine door shows each command only once** ([#1397](https://github.com/NuSkooler/enigma-bbs/issues/1397)). Callers still see what they type as they type it, but pressing Enter no longer prints a second copy in cyan. No action needed.
 
 * **A transfer program that fails mid-transfer returns the caller to the menu** ([#1403](https://github.com/NuSkooler/enigma-bbs/issues/1403)). When the board's transfer program died part way through an upload, the caller's terminal did not know and kept sending. Over Telnet and WebSocket that disconnected the caller; with smaller pieces the rest of the upload would be typed into the menu. ENiGMA½ now tells the caller's side the transfer is over (the usual ZModem/XModem/YModem abort) and ignores whatever still arrives until the line has been quiet for a second (at most 30 seconds), then returns the caller to the menu. The same happens after any failed transfer the caller is still connected for, including one they cancel themselves, which adds about a second before the menu takes keys again. A transfer that ends normally, or one the caller hangs up on, is unchanged. No action needed.
