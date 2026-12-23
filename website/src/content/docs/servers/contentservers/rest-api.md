@@ -191,6 +191,12 @@ ActivityPub internal areas and private mail are always blocked regardless of aut
 | `GET` | `/files/:fileId` | ACS | File metadata |
 | `GET` | `/files/:fileId/download` | ACS | Stream file download |
 
+#### Uploading a file
+
+The body of `POST /files/areas/:areaTag` has one file part and an optional `desc` text field. When `desc` is given it replaces the description taken from the archive or the file name. Terminal control sequences are removed from it (pipe codes, color codes and line breaks are kept), and it is limited to 4096 characters.
+
+A file that is already on the board is refused with `409 Conflict`. The `detail` of the response names the existing entries the uploader is allowed to read.
+
 ### Users
 
 | Method | Path | Auth | Description |

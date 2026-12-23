@@ -22,7 +22,7 @@
  *
  * workerData shape:
  * {
- *   gamePath:          string   - path to the .z3/.z5/.z8 file
+ *   story:             Uint8Array - raw Z-code, extracted from Blorb if needed
  *   preloadedAutosave: Buffer   - pre-fetched autosave data, or null for fresh start
  *   termWidth:         number   - caller's terminal width (default 80)
  *   termHeight:        number   - caller's terminal height (default 25)
@@ -60,7 +60,6 @@ const positiveIntOr = (value, def) =>
 const TermWidth = positiveIntOr(workerData.termWidth, 80);
 const TermHeight = positiveIntOr(workerData.termHeight, 25);
 
-const { readFileSync } = require('fs');
 const { PassThrough } = require('stream');
 const readline = require('readline');
 
@@ -74,18 +73,6 @@ const ifvms = require('ifvms');
 const ZVMDispatch = require('ifvms/src/zvm/dispatch.js');
 
 const t0 = Date.now();
-
-//  ─── Load the game file synchronously ─────────────────────────────────────
-let gameData;
-try {
-    gameData = readFileSync(workerData.gamePath);
-} catch (err) {
-    parentPort.postMessage({
-        type: 'error',
-        message: `Cannot read game file: ${err.message}`,
-    });
-    process.exit(1);
-}
 
 //  ─── Create custom streams that stand in for a real terminal ──────────────
 const clientInput = new PassThrough();
@@ -465,7 +452,7 @@ const options = {
 };
 
 try {
-    vm.prepare(gameData, options);
+    vm.prepare(workerData.story, options);
 } catch (err) {
     parentPort.postMessage({
         type: 'error',

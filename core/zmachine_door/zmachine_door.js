@@ -25,7 +25,7 @@
  *   module: zmachine_door
  *   config: {
  *     name:       string  - door name (required, used for node count tracking)
- *     game_path:  string  - path to .z3/.z5/.z8/.zblorb file (required)
+ *     game_path:  string  - path to .z3/.z4/.z5/.z8/.zblorb file (required)
  *     nodeMax:    number  - max concurrent sessions, 0 = unlimited (default: 0)
  *     tooManyArt: string  - art file to show when nodeMax exceeded (optional)
  *   }
@@ -45,12 +45,13 @@ const AnsiInputDecoder = require('../term/ansi/input_decoder.js');
 //  zmachine_db.js is intentionally not required yet — it will be wired up
 //  when Phase 2 persistence lands. Schema + helpers already exist.
 const zmDb = require('./zmachine_db.js');
+const { readStory } = require('./story');
 
 //  deps
 const async = require('async');
 const _ = require('lodash');
 const paths = require('path');
-const { existsSync, openSync, readSync, closeSync } = require('fs');
+const { existsSync } = require('fs');
 const { Worker } = require('worker_threads');
 const { StringDecoder } = require('string_decoder');
 const iconv = require('iconv-lite');
@@ -346,6 +347,7 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
 
     initSequence() {
         const self = this;
+        let story;
 
         async.series(
             [
@@ -373,26 +375,14 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                         );
                     }
 
-                    //  Sanity check the Z-machine version byte. The first byte of
-                    //  the z-file header is the version number (ifvms.js supports 3, 4, 5, 8).
-                    const SUPPORTED_VERSIONS = [3, 4, 5, 8];
+                    //  Validate the executable before taking a slot, not the
+                    //  first byte of a container that might wrap it.
                     try {
-                        const fd = openSync(self.config.game_path, 'r');
-                        const buf = Buffer.alloc(1);
-                        readSync(fd, buf, 0, 1, 0);
-                        closeSync(fd);
-                        const version = buf[0];
-                        if (SUPPORTED_VERSIONS.indexOf(version) < 0) {
-                            return callback(
-                                Errors.Invalid(
-                                    `zmachine_door: unsupported Z-Machine version ${version} (need 3, 4, 5, or 8)`
-                                )
-                            );
-                        }
+                        story = readStory(self.config.game_path, self.client.log);
                     } catch (err) {
                         return callback(
                             Errors.Invalid(
-                                `zmachine_door: cannot read game file: ${err.message}`
+                                `zmachine_door: cannot read game file: ${err.reason || err.message}`
                             )
                         );
                     }
@@ -447,7 +437,7 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                     //  autosave, game starts fresh. The signature reported
                     //  back by the worker is still logged for diagnostics.
                     self._sessionStartMs = Date.now();
-                    self._spawnWorker(null, callback);
+                    self._spawnWorker(story, null, callback);
                 },
             ],
             err => self._finishRun(err)
@@ -456,7 +446,10 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
 
     //  seam for tests: the thread the VM runs in
     _newWorker(workerData) {
-        return new Worker(WORKER_PATH, { workerData });
+        return new Worker(WORKER_PATH, {
+            workerData,
+            transferList: [workerData.story.buffer],
+        });
     }
 
     //
@@ -600,7 +593,7 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
         }
     }
 
-    _spawnWorker(preloadedAutosave, callback) {
+    _spawnWorker(story, preloadedAutosave, callback) {
         const self = this;
         const run = self._run;
 
@@ -616,7 +609,7 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
         run.doorTracking = DoorUtil.trackDoorRunBegin(self.client, self.config.name);
 
         const workerData = {
-            gamePath: self.config.game_path,
+            story,
             preloadedAutosave: preloadedAutosave,
             termWidth: self.client.term && self.client.term.termWidth,
             termHeight: self.client.term && self.client.term.termHeight,
