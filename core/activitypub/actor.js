@@ -7,6 +7,7 @@ const UserProps = require('../user_property');
 const Endpoints = require('./endpoint');
 const {
     handleFromSubject,
+    normalizeHandle,
     isValidLink,
     signedFetchOptions,
     fetchSignOptions,
@@ -32,6 +33,7 @@ const mimeTypes = require('mime-types');
 const HttpUtil = require('../http_util.js');
 const moment = require('moment');
 const paths = require('path');
+const { domainToASCII } = require('url');
 const Collection = require('./collection.js');
 const { actorIdFromKeyId, sameHost, verifyFetchedActorId } = require('./security.js');
 const FetchBudget = require('./fetch_budget.js');
@@ -391,7 +393,9 @@ module.exports = class Actor extends ActivityPubObject {
     //                    when it is one of the two above
     //
     static _confirmedHandle(actor, query, queryRes, cb) {
-        const lower = h => (_.isString(h) ? h.replace(/^@/, '').toLowerCase() : '');
+        //  Keep WebFinger requests as supplied, but compare IDNs in ASCII.
+        //  The self link below must still match the actor id exactly.
+        const key = handle => normalizeHandle(handle, domainToASCII)?.toLowerCase();
         let actorHost;
         try {
             actorHost = new URL(actor.id).host;
@@ -402,32 +406,35 @@ module.exports = class Actor extends ActivityPubObject {
             handleFromSubject(actor.webfinger) ||
             (_.isString(actor.preferredUsername) &&
                 handleFromSubject(`${actor.preferredUsername}@${actorHost}`));
-        if (!start) {
+        const startKey = key(start);
+        if (!startKey) {
             return cb(null);
         }
 
-        const finger = (handle, next) => {
-            if (queryRes && lower(query) === lower(handle)) {
+        const queryKey = queryRes && key(query);
+        const finger = (handle, handleKey, next) => {
+            if (queryKey === handleKey) {
                 return next(queryRes);
             }
             WebFinger.queryWebFinger(`@${handle}`, (err, res) => next(err ? null : res));
         };
         const pointsHere = res => Actor._activityLinkHref(res) === actor.id;
 
-        finger(start, res => {
+        finger(start, startKey, res => {
             const named = res && handleFromSubject(res.subject);
-            if (!named) {
+            const namedKey = key(named);
+            if (!namedKey) {
                 return cb(null);
             }
-            if (lower(named) === lower(start)) {
-                return cb(pointsHere(res) ? named : null);
+            if (namedKey === startKey) {
+                return cb(pointsHere(res) ? normalizeHandle(named) : null);
             }
             //  the actor's host names a handle elsewhere (a split domain):
             //  that host must agree
-            finger(named, res => {
+            finger(named, namedKey, res => {
                 const again = res && handleFromSubject(res.subject);
-                if (again && lower(again) === lower(named) && pointsHere(res)) {
-                    return cb(named);
+                if (key(again) === namedKey && pointsHere(res)) {
+                    return cb(normalizeHandle(named));
                 }
                 warnLog(
                     { actorId: actor.id, subject: named },

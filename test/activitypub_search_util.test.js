@@ -119,6 +119,14 @@ describe('actorUrlToHandle()', function () {
         );
     });
 
+    it('displays IDN hosts in Unicode and keeps a non-default port', () => {
+        assert.equal(
+            actorUrlToHandle('https://xn--bcher-kva.example:8443/@alice'),
+            '@alice@bücher.example:8443'
+        );
+        assert.equal(actorUrlToHandle('https://bücher.example/'), '@bücher.example');
+    });
+
     it('falls back to @hostname for unrecognised path', () => {
         assert.equal(actorUrlToHandle('https://mastodon.social/'), '@mastodon.social');
     });

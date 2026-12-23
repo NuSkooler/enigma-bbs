@@ -17,6 +17,7 @@ const parallel = require('async/parallel');
 const fs = require('graceful-fs');
 const paths = require('path');
 const moment = require('moment');
+const { domainToUnicode } = require('url');
 const { encode, decode } = require('html-entities');
 const { isString, get } = require('lodash');
 const { stripHtml } = require('string-strip-html');
@@ -32,6 +33,7 @@ exports.htmlToMessageBody = htmlToMessageBody;
 exports.userNameFromSubject = userNameFromSubject;
 exports.userNameToSubject = userNameToSubject;
 exports.handleFromSubject = handleFromSubject;
+exports.normalizeHandle = normalizeHandle;
 exports.signedFetchOptions = signedFetchOptions;
 exports.fetchSignOptions = fetchSignOptions;
 exports.stripDisplayControls = stripDisplayControls;
@@ -538,6 +540,7 @@ function stripDisplayControls(s) {
 
 //  Longest "user@host" taken from a WebFinger subject
 const MaxHandleLength = 255;
+const MaxPort = 65535;
 
 //
 //  The "user@host" a WebFinger subject ("acct:user@host") names, with control
@@ -555,6 +558,26 @@ function handleFromSubject(subject) {
         return null;
     }
     return handle;
+}
+
+//  Convert only the hostname, never the username or the optional port. Reject
+//  URL delimiters up front: domainToASCII('host?query') returns just 'host'.
+function normalizeHandle(handle, convertDomain = domainToUnicode) {
+    if (!handle) {
+        return null;
+    }
+    const parts = /^@?([^@\s/]+)@(\[[\da-f:.]+\]|[^@\s:/\\?#%]+)(?::(\d+))?$/i.exec(
+        handle
+    );
+    if (!parts || (parts[3] && Number(parts[3]) > MaxPort)) {
+        return null;
+    }
+    const [, user, hostname, port] = parts;
+    const domain = convertDomain(hostname);
+    if (!domain || domain.startsWith('.') || domain.includes('..')) {
+        return null;
+    }
+    return `${user}@${domain}${port ? `:${port}` : ''}`;
 }
 
 //
