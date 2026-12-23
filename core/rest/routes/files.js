@@ -23,7 +23,11 @@ const FileEntry = require('../../file_entry');
 const FileScanner = require('../../file_scanner');
 const { moveFileWithCollisionHandling, isWindowsDeviceName } = require('../../file_util');
 const ACS = require('../../acs');
-const { visibleFilesFilter, isFileIdHidden } = require('../../file_base_visibility');
+const {
+    visibleFilesFilter,
+    isFileIdHidden,
+    maskHiddenDupes,
+} = require('../../file_base_visibility');
 const Config = require('../../config').get;
 const User = require('../../user');
 const StatLog = require('../../stat_log');
@@ -31,7 +35,7 @@ const UserProps = require('../../user_property');
 const SysProps = require('../../system_property');
 
 const { readBody, closeAfterResponse, ErrorCodes } = require('../../http_body');
-const { stripAllControlCodes } = require('../../string_util');
+const { stripAllControlCodes, stripTerminalControls } = require('../../string_util');
 const fs = require('graceful-fs');
 const paths = require('path');
 const mimeTypes = require('mime-types');
@@ -43,6 +47,8 @@ const ROUTE_BASE = `${API_BASE}/files`;
 const PAGE_SIZE = 25;
 const MAX_PAGE_SIZE = 100;
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 512; // 512 MiB
+//  as long as a DESCRIPT.ION line may be
+const MAX_UPLOAD_DESC_LENGTH = 4096;
 
 exports.register = function register(webServer, log) {
     webServer.addRoute({
@@ -541,6 +547,8 @@ function _uploadHandler(req, resp, log) {
 //  The upload after its body is parsed: scan the temp file, and only once it
 //  has passed move it into the area's storage and persist it.
 //
+//  A file already on the board (the same SHA-256) is not stored again (#1130).
+//
 //  Calls back (null, result) always: { fileEntry } on success, else
 //  { status, title, detail } for a problem response. The temp file and its
 //  directory are gone either way.
@@ -574,6 +582,8 @@ function _storeUpload({ user, area, uploadInfo, log }, cb) {
         return done({ status: 400, title: 'Bad Request', detail: 'Invalid filename' });
     }
 
+    const desc = _cleanUploadDesc(uploadInfo.desc);
+
     //  The temp file already carries the uploader's (sanitized) name, so the
     //  entry, its description and its type all come from that name.
     scanFile(
@@ -586,11 +596,11 @@ function _storeUpload({ user, area, uploadInfo, log }, cb) {
                 upload_by_user_id: user.userId,
                 byte_size: uploadInfo.size,
             },
-            desc: uploadInfo.desc || undefined,
+            desc,
             scanSource: FileScanner.ScanSources.Web,
             scanContext: { user },
         },
-        (err, fileEntry) => {
+        (err, fileEntry, dupeEntries) => {
             if (FileScanner.isFileRejected(err)) {
                 return _rejectUpload(err, uploadInfo, user, log, done);
             }
@@ -601,6 +611,21 @@ function _storeUpload({ user, area, uploadInfo, log }, cb) {
                     'Failed to scan uploaded file'
                 );
                 return serverError();
+            }
+
+            if (dupeEntries.length > 0) {
+                log.info(
+                    { userId: user.userId, areaTag, fileName: uploadInfo.fileName },
+                    'REST API upload refused as a duplicate'
+                );
+                return done(_duplicateUpload(user, uploadInfo.fileName, dupeEntries));
+            }
+
+            //  what the uploader wrote wins over a DIZ or the file name,
+            //  as it does on the BBS
+            if (desc) {
+                fileEntry.desc = desc;
+                fileEntry.descSrc = 'user';
             }
 
             moveFileWithCollisionHandling(
@@ -640,6 +665,31 @@ function _storeUpload({ user, area, uploadInfo, log }, cb) {
             );
         }
     );
+}
+
+//
+//  The 409 for an upload of a file already on the board. It names only the
+//  entries the uploader may be told of: in an area they can read, and not
+//  hidden as infected (#291).
+//
+function _duplicateUpload(user, fileName, dupeEntries) {
+    const acs = _acsForUser(user);
+    const readable = dupeEntries.filter(({ areaTag }) => {
+        const area = getFileAreaByTag(areaTag);
+        return area && !isInternalArea(areaTag) && acs.hasFileAreaRead(area);
+    });
+
+    const names = maskHiddenDupes(user, readable, fileName)
+        .filter(entry => !entry.hiddenDupe)
+        .map(entry => `file ${entry.fileId} in area '${entry.areaTag}'`);
+
+    return {
+        status: 409,
+        title: 'Conflict',
+        detail: ['The file is already on this board', names.join(', ')]
+            .filter(Boolean)
+            .join(': '),
+    };
 }
 
 function _rejectUpload(rejectedErr, uploadInfo, user, log, cb) {
@@ -699,6 +749,21 @@ function tooLargeError() {
     const err = new Error('Upload exceeds maximum allowed size');
     err.code = ErrorCodes.TooLarge;
     return err;
+}
+
+//
+//  The description sent with an upload is shown in file listings, so it may
+//  not carry terminal controls. Cut first: stripping afterwards also removes
+//  a sequence the cut left unfinished.
+//
+function _cleanUploadDesc(desc) {
+    if (!desc) {
+        return undefined;
+    }
+
+    //  don't leave half of a surrogate pair at the cut
+    const cut = desc.slice(0, MAX_UPLOAD_DESC_LENGTH).replace(/[\uD800-\uDBFF]$/, '');
+    return stripTerminalControls(cut).trimEnd() || undefined;
 }
 
 //
