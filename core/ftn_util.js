@@ -173,9 +173,10 @@ function stringToNullPaddedBuffer(s, bufLen) {
 
 //
 //  The moment a packed message's DateTime field gives, or null when it
-//  cannot be read.
+//  cannot be read. When useUTC is true, the wall time is read without the
+//  host's time zone rules, for callers attaching a zone from a kludge.
 //
-function parseFtnDateTime(dateTime) {
+function parseFtnDateTime(dateTime, useUTC = false) {
     //
     //  Examples seen in the wild:
     //      "12 Sep 88 18:17:59"
@@ -189,9 +190,14 @@ function parseFtnDateTime(dateTime) {
         'ddd DD MMM YY HH:mm:ss',
         'ddd DD MMM YY HH:mm',
     ];
-    const m = moment(dateTime, FTN_DATE_FORMATS, true);
+    const m = useUTC
+        ? moment.utc(dateTime, FTN_DATE_FORMATS, true)
+        : moment(dateTime, FTN_DATE_FORMATS, true);
     if (m.isValid()) {
         return m;
+    }
+    if (useUTC) {
+        return null;
     }
     const fallback = moment(Date.parse(dateTime));
     if (fallback.isValid()) {
