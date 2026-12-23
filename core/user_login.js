@@ -217,6 +217,12 @@ function userLogin(client, username, password, options, cb) {
         user.sessionId = client.session.uniqueId; //  convenience
 
         postLoginPrep(client, err => {
+            //  set aside during the setup: the User may be the other login's,
+            //  so it is neither made the client's nor reset (#1288)
+            if (options.isSuperseded && options.isSuperseded()) {
+                return cb(supersededLogin());
+            }
+
             if (err) {
                 return cb(
                     failLogin(
@@ -254,7 +260,7 @@ function userLogin(client, username, password, options, cb) {
                 return cb(null);
             }
 
-            return completeLogin(client, err => {
+            return completeLogin(client, options, err => {
                 if (err) {
                     return cb(err);
                 }
@@ -417,9 +423,16 @@ function resetLogin(client, user) {
 //  second factor of a 2FA login). If recording it fails, the login is not one
 //  (see failLogin()).
 //
-function completeLogin(client, cb) {
+//  |options.isSuperseded|: as for userLogin(), looked at once the login is
+//  recorded, whether or not that worked.
+//
+function completeLogin(client, options, cb) {
     const user = client.user;
     recordLogin(client, err => {
+        //  another login took over meanwhile: what is on the client is its own
+        if (options.isSuperseded && options.isSuperseded()) {
+            return cb(supersededLogin());
+        }
         if (err) {
             return cb(
                 failLogin(
@@ -437,6 +450,10 @@ function completeLogin(client, cb) {
         delete client.sessionFailedFactor2Attempts;
         return cb(null);
     });
+}
+
+function supersededLogin() {
+    return Errors.General('Superseded by another login', ErrorReasons.ClientEnded);
 }
 
 function postLoginPrep(client, cb) {
