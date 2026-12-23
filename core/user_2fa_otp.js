@@ -720,6 +720,7 @@ function loginFactor2_OTP(client, token, options, cb) {
         cb = options;
         options = {};
     }
+    options = options || {};
     const user = client.user;
 
     //
@@ -744,7 +745,7 @@ function loginFactor2_OTP(client, token, options, cb) {
     //  why the login must not go on, or null if it may
     const setAside = () => {
         //  another login owns this User now: leave it alone (#1288)
-        if (options.isSuperseded && options.isSuperseded()) {
+        if (_.isFunction(options.isSuperseded) && options.isSuperseded()) {
             return Errors.General(
                 'Superseded by another login',
                 ErrorReasons.ClientEnded

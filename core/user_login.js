@@ -216,10 +216,16 @@ function userLogin(client, username, password, options, cb) {
         //  User's unique session identifier is the same as the connection itself
         user.sessionId = client.session.uniqueId; //  convenience
 
+        //  set aside since the password checked out: leave the client to
+        //  the other login, and skip the setup (#1288)
+        if (_.isFunction(options.isSuperseded) && options.isSuperseded()) {
+            return cb(supersededLogin());
+        }
+
         postLoginPrep(client, err => {
             //  set aside during the setup: the User may be the other login's,
             //  so it is neither made the client's nor reset (#1288)
-            if (options.isSuperseded && options.isSuperseded()) {
+            if (_.isFunction(options.isSuperseded) && options.isSuperseded()) {
                 return cb(supersededLogin());
             }
 
@@ -427,10 +433,17 @@ function resetLogin(client, user) {
 //  recorded, whether or not that worked.
 //
 function completeLogin(client, options, cb) {
+    //  |options| may be left out: completeLogin(client, cb)
+    if (!cb && _.isFunction(options)) {
+        cb = options;
+        options = {};
+    }
+    options = options || {};
+
     const user = client.user;
     recordLogin(client, err => {
         //  another login took over meanwhile: what is on the client is its own
-        if (options.isSuperseded && options.isSuperseded()) {
+        if (_.isFunction(options.isSuperseded) && options.isSuperseded()) {
             return cb(supersededLogin());
         }
         if (err) {

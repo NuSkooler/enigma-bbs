@@ -786,6 +786,7 @@ describe('account lockout (users.failedLogin)', function () {
         let savedModules;
         let menuMethods;
         let otpModule;
+        let loginModule;
 
         const stubs = {
             './theme.js': {
@@ -838,7 +839,7 @@ describe('account lockout (users.failedLogin)', function () {
                 return originalLoad(request, parent, isMain);
             };
             try {
-                require(paths[0]);
+                loginModule = require(paths[0]);
                 otpModule = require(paths[1]);
                 menuMethods = require(paths[2]);
             } finally {
@@ -1276,6 +1277,36 @@ describe('account lockout (users.failedLogin)', function () {
                 });
             });
 
+            //  as 0.7.0 shipped them, for mods that call them
+            it('completeLogin() takes a callback with no options', async () => {
+                const { username } = addUser();
+                const client = newClient();
+                await new Promise((resolve, reject) =>
+                    client.user.authenticateFactor1(
+                        {
+                            username,
+                            password: RightPass,
+                            type: User.AuthFactor1Types.Password,
+                        },
+                        err => (err ? reject(err) : resolve())
+                    )
+                );
+                const err = await new Promise(resolve =>
+                    loginModule.completeLogin(client, resolve)
+                );
+                assert.ifError(err);
+            });
+
+            it('loginFactor2_OTP() takes options left undefined', async () => {
+                const { username } = addUser(otpProps());
+                const client = await afterFactor1(username);
+                const err = await new Promise(resolve =>
+                    otpModule.loginFactor2_OTP(client, rightCode(), undefined, resolve)
+                );
+                assert.ifError(err);
+                assert.equal(client.user.isAuthenticated(), true);
+            });
+
             //  a step from another menu sets the one under way aside (#1288)
             describe('a login set aside by another menu', () => {
                 const menu = (client, onNext = () => {}) => ({
@@ -1431,6 +1462,26 @@ describe('account lockout (users.failedLogin)', function () {
                         getProp(other.userId, UserProps.FailedLoginAttempts),
                         '2'
                     );
+                });
+
+                it('skips the setup for a step set aside once its password checked out', async () => {
+                    const first = addUser();
+                    const second = addUser();
+                    const client = newMenuClient();
+                    let setups = 0;
+                    client.acs.hasFileAreaRead = () => {
+                        ++setups;
+                        return true;
+                    };
+                    const clear = hold(client.user, 'clearFailedLogins');
+                    const older = passwordStep(client, first.username);
+                    await clear.held;
+                    await passwordStep(client, second.username);
+                    clear.release();
+                    await older;
+
+                    assert.equal(setups, 1);
+                    assert.equal(client.user.userId, second.userId);
                 });
 
                 it('does not reset the User when a step set aside during login setup then fails', async () => {

@@ -1167,7 +1167,10 @@ module.exports = class User {
                     } else {
                         return cb(err);
                     }
-                } else if (authInfo.isSuperseded && authInfo.isSuperseded()) {
+                } else if (
+                    _.isFunction(authInfo.isSuperseded) &&
+                    authInfo.isSuperseded()
+                ) {
                     //  another login owns this User now: leave it alone (#1288)
                     return cb(
                         Errors.General(
