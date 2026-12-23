@@ -107,6 +107,16 @@ function testStory() {
     return story;
 }
 
+function paddedV3Story() {
+    const story = Buffer.alloc(128 * 1024 + 1);
+    const game = testStory();
+    story.set(game);
+    story[0] = 3;
+    story.writeUInt16BE(game.length / 2, 0x1a);
+    story[0x3c1] = 4; // four-byte dictionary entries in V3
+    return story;
+}
+
 function chunk(id, data) {
     const header = Buffer.alloc(8);
     header.write(id);
@@ -191,20 +201,57 @@ describe('zmachine_door sessions', () => {
         return m;
     }
 
+    async function runStory(gamePath) {
+        const client = fakeClient();
+        let output = '';
+        client.term.write = text => (output += text);
+        const m = startDoor(
+            { game_path: gamePath },
+            { client, newWorker: ZMachineDoorModule.prototype._newWorker }
+        );
+        await m.left;
+        assert.match(output, /ok\r\n/);
+        assert.equal(activeDoorInstances[name], 0);
+        return client.log.lines.filter(l => 'warn' === l.level);
+    }
+
     it('runs the same story raw and inside a Blorb in the real VM', async () => {
         const packed = path.join(tmpDir, 'story.zblorb');
         fs.writeFileSync(packed, blorb(testStory()));
         for (const gamePath of [game, packed]) {
-            const client = fakeClient();
-            let output = '';
-            client.term.write = text => (output += text);
-            const m = startDoor(
-                { game_path: gamePath },
-                { client, newWorker: ZMachineDoorModule.prototype._newWorker }
-            );
-            await m.left;
-            assert.match(output, /ok\r\n/);
-            assert.equal(activeDoorInstances[name], 0);
+            assert.deepEqual(await runStory(gamePath), []);
+        }
+    });
+
+    it('warns but runs a plain story shorter than its declared length', async () => {
+        const short = path.join(tmpDir, 'short.z5');
+        fs.writeFileSync(short, testStory().subarray(0, -4));
+        const warnings = await runStory(short);
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0].msg, /Truncated Z-Machine story/);
+    });
+
+    it('warns but runs a plain V3 story padded past 128 KiB', async () => {
+        const padded = path.join(tmpDir, 'padded.z3');
+        fs.writeFileSync(padded, paddedV3Story());
+        const warnings = await runStory(padded);
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0].msg, /version 3 story too large/);
+    });
+
+    it('accepts plain stories at the header minimum and absolute size cap', () => {
+        const plain = path.join(tmpDir, 'bounds.z8');
+        for (const size of [64, 512 * 1024]) {
+            const story = Buffer.alloc(size);
+            story[0] = 8;
+            fs.writeFileSync(plain, story);
+            const m = startDoor({ game_path: plain });
+            try {
+                assert.deepEqual(m.worker.workerData.story, story);
+                assert.ok(!m.client.log.lines.some(l => 'warn' === l.level));
+            } finally {
+                hangUp(m.client);
+            }
         }
     });
 
@@ -224,6 +271,8 @@ describe('zmachine_door sessions', () => {
         const invalid = path.join(tmpDir, 'invalid.zblorb');
         const story = testStory();
         story[0] = 6;
+        const tooLarge = Buffer.alloc(512 * 1024 + 1);
+        tooLarge[0] = 8;
         const wrongIndex = blorb(testStory());
         wrongIndex.writeUInt32BE(44, 32); // inside ANNO, not a chunk header
         const badSize = blorb(testStory());
@@ -241,6 +290,10 @@ describe('zmachine_door sessions', () => {
         for (const [data, error] of [
             [story, /unsupported Z-Machine version 6/],
             [blorb(story), /unsupported Z-Machine version 6/],
+            [testStory().subarray(0, 63), /story header/],
+            [tooLarge, /Z-Machine story too large/],
+            [blorb(tooLarge), /Z-Machine story too large/],
+            [blorb(paddedV3Story()), /version 3 story too large/],
             [blorb(Buffer.alloc(0)), /story header/],
             [blorb(testStory().subarray(0, -4)), /Truncated Z-Machine story/],
             [blorb(testStory(), 'GLUL'), /not Z-code/],

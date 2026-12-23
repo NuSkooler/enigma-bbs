@@ -378,7 +378,7 @@ exports.getModule = class ZMachineDoorModule extends MenuModule {
                     //  Validate the executable before taking a slot, not the
                     //  first byte of a container that might wrap it.
                     try {
-                        story = readStory(self.config.game_path);
+                        story = readStory(self.config.game_path, self.client.log);
                     } catch (err) {
                         return callback(
                             Errors.Invalid(

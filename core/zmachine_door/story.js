@@ -106,16 +106,16 @@ function blorbStory(fd, size, header) {
 
 //  Read just the story, not the (potentially much larger) Blorb resources.
 //  The worker takes ownership of these exact bytes, without reopening the file.
-exports.readStory = function readStory(gamePath) {
+exports.readStory = function readStory(gamePath, log) {
     const fd = openSync(gamePath, 'r');
     try {
         const { size } = fstatSync(fd);
         const header = Buffer.alloc(FORM_HEADER);
         readAt(fd, 0, header);
-        const { offset, length } =
-            'FORM' === header.toString('latin1', 0, 4)
-                ? blorbStory(fd, size, header)
-                : { offset: 0, length: size };
+        const isBlorb = 'FORM' === header.toString('latin1', 0, 4);
+        const { offset, length } = isBlorb
+            ? blorbStory(fd, size, header)
+            : { offset: 0, length: size };
         if (length < STORY_HEADER) {
             throw Errors.Invalid('Truncated Z-Machine story header');
         }
@@ -131,11 +131,23 @@ exports.readStory = function readStory(gamePath) {
                 `unsupported Z-Machine version ${version} (need 3, 4, 5, or 8)`
             );
         }
+        //  Some plain downloads still run despite missing or extra padding.
+        //  For Blorb, require the indexed executable to pass both length checks.
+        const declaredLength = story.readUInt16BE(0x1a) * unit;
+        let problem;
         if (length > 65536 * unit) {
-            throw Errors.Invalid(`Z-Machine version ${version} story too large`);
+            problem = `Z-Machine version ${version} story too large`;
+        } else if (declaredLength > length) {
+            problem = 'Truncated Z-Machine story';
         }
-        if (story.readUInt16BE(0x1a) * unit > length) {
-            throw Errors.Invalid('Truncated Z-Machine story');
+        if (problem) {
+            if (isBlorb) {
+                throw Errors.Invalid(problem);
+            }
+            log.warn(
+                { gamePath, version, length, declaredLength },
+                `${problem}; trying plain story anyway`
+            );
         }
         return story;
     } finally {
