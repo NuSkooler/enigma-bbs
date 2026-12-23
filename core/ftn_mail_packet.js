@@ -1227,11 +1227,14 @@ function Packet(options) {
 
                 //  The packed date is the writer's wall clock (FTS-0001) and the
                 //  kludge says which zone that clock is in (FTS-4008), so keep
-                //  the wall time and only attach the zone. A plain utcOffset()
-                //  would keep the instant instead -- the wall time read as
-                //  *this host's* local time -- and be off by the difference
-                //  between the two zones.
-                msg.modTimestamp = msg.modTimestamp.utcOffset(utcOffset, true);
+                //  the wall time and only attach the zone. Read it again without
+                //  this host's zone: on the host's spring-forward gap the local
+                //  reading already moved the wall time forward an hour.
+                const wallTime = ftn.parseFtnDateTime(msgData.modDateTime, true);
+                msg.modTimestamp = (wallTime || msg.modTimestamp).utcOffset(
+                    utcOffset,
+                    true
+                );
             }
 
             //

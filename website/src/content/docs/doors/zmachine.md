@@ -6,7 +6,7 @@ sidebar:
 ---
 ## Z-Machine Interactive Fiction
 
-ENiGMA½ includes a native Z-Machine interpreter for running interactive fiction games — the format used by classic Infocom titles (Zork, Hitchhiker's Guide to the Galaxy, Planetfall, etc.) and hundreds of modern IF competition winners. The `zmachine_door` module runs these games directly in a Node.js worker thread. **No external emulator, no drop file, no BIOS image, and no platform-specific setup** — just a path to a `.z3`, `.z5`, or `.z8` game file.
+ENiGMA½ includes a native Z-Machine interpreter for running interactive fiction games — the format used by classic Infocom titles (Zork, Hitchhiker's Guide to the Galaxy, Planetfall, etc.) and hundreds of modern IF competition winners. The `zmachine_door` module runs these games directly in a Node.js worker thread. **No external emulator, no drop file, no BIOS image, and no platform-specific setup** — just a path to a Z-code story or a `.zblorb` game.
 
 :::note
 Each active session runs in its own worker thread, isolated from other users. Multiple players can run the same or different games simultaneously with no cross-talk.
@@ -17,7 +17,7 @@ Each active session runs in its own worker thread, isolated from other users. Mu
 ### How It Works
 
 1. ENiGMA½ spawns a worker thread per session running [ifvms.js](https://github.com/curiousdannii/ifvms.js) — the same Z-Machine interpreter that powers the [Parchment](https://github.com/curiousdannii/parchment) web-based IF player.
-2. The worker loads the game file, runs the VM, and emits text output + input-mode events over `postMessage`.
+2. The door gives the worker the Z-code story, extracting it from the Blorb file if needed. The worker runs the VM and emits text output + input-mode events over `postMessage`.
 3. The main thread bridges the user's terminal connection: forwarding keystrokes as line-mode or character-mode input and routing game output back to the client.
 4. Glk text styles are rendered as ANSI SGR; Z-Machine `set_colour` calls are hooked at the VM level and emit ANSI color codes inline.
 5. Output is word-wrapped server-side to a fixed width, and paginated with "-- More --" prompts so long passages don't scroll off screen.
@@ -27,7 +27,7 @@ Each active session runs in its own worker thread, isolated from other users. Mu
 
 ### Prerequisites
 
-* A Z-Machine game file (`.z3`, `.z4`, `.z5`, or `.z8`). ENiGMA does not bundle any games — sysops provide their own.
+* A Z-Machine game file (`.z3`, `.z4`, `.z5`, or `.z8`) or a Blorb file (`.zblorb`) containing a story in one of those versions. The door uses the story only, not bundled pictures or sounds. ENiGMA does not bundle any games — sysops provide their own.
 * No other setup. No emulator, no drop file, no configuration files.
 
 #### Where to Get Games
@@ -67,7 +67,7 @@ The `zmachine_door` `config` block supports the following fields:
 | Item | Required | Description |
 |------|----------|-------------|
 | `name` | Yes | Door name. Used as a key for tracking concurrent sessions. |
-| `game_path` | Yes | Absolute path to the Z-Machine game file (`.z3`, `.z4`, `.z5`, or `.z8`). |
+| `game_path` | Yes | Absolute path to the game file (`.z3`, `.z4`, `.z5`, `.z8`, or `.zblorb`). |
 | `nodeMax` | No | Max concurrent sessions. `0` = unlimited (default). |
 | `tooManyArt` | No | Art spec to display when `nodeMax` is exceeded. |
 

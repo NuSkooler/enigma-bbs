@@ -1138,6 +1138,12 @@ class ViewController extends events.EventEmitter {
 
         this.views[view.id] = view;
         FormState.setViewForm(view, this);
+
+        //  attachClientEvents() has already added it to the form's other views
+        if (this.attached && !this.noInput) {
+            view.removeListener('action', this.viewActionListener);
+            view.on('action', this.viewActionListener);
+        }
     }
 
     getView(id) {

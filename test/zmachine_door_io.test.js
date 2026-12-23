@@ -119,7 +119,9 @@ describe('zmachine_door terminal I/O', () => {
     before(() => {
         tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zm_io_test_'));
         game = path.join(tmpDir, 'game.z5');
-        fs.writeFileSync(game, Buffer.from([5, 0, 0, 0]));
+        const header = Buffer.alloc(64);
+        header[0] = 5;
+        fs.writeFileSync(game, header);
     });
 
     after(() => {
