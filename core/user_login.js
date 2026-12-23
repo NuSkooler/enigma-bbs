@@ -39,6 +39,10 @@ exports.transformFactor2Error = transformFactor2Error;
 //  login, which is then not one (ClientEnded, as for a connection that
 //  ended). Callers that do not pass it are unaffected.
 //
+//  isSuperseded() (the terminal's menus): like isAbandoned(), but looked at
+//  before the check fills in the User, which another login now owns: the
+//  User is left alone, not reset (#1288).
+//
 function userLogin(client, username, password, options, cb) {
     if (!cb && _.isFunction(options)) {
         cb = options;
@@ -56,13 +60,15 @@ function userLogin(client, username, password, options, cb) {
 
     authInfo.type = options.authType || User.AuthFactor1Types.Password;
     authInfo.pubKey = options.ctx;
+    authInfo.isSuperseded = options.isSuperseded;
 
     //  the per-address limit on password checks (see core/login_limiter.js):
     //  whose budget this is, and whether anyone still waits for the answer
     authInfo.remoteAddress = client.remoteAddress;
     authInfo.isCallerGone = () =>
         true === client.clientEnded ||
-        (_.isFunction(options.isAbandoned) && true === options.isAbandoned());
+        (_.isFunction(options.isAbandoned) && true === options.isAbandoned()) ||
+        (_.isFunction(options.isSuperseded) && true === options.isSuperseded());
 
     //  the User this login is for; see the check after authentication
     const loginUser = client.user;
@@ -101,7 +107,9 @@ function userLogin(client, username, password, options, cb) {
                     client,
                     username,
                     err,
-                    'Login abandoned: the client moved on before its password was checked'
+                    _.isFunction(options.isSuperseded) && options.isSuperseded()
+                        ? 'Login abandoned: another login took over from this one'
+                        : 'Login abandoned: the client moved on before its password was checked'
                 )
             );
         }

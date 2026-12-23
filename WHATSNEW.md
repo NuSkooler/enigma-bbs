@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **A login set aside by another menu no longer changes the connection's user** ([#1288](https://github.com/NuSkooler/enigma-bbs/issues/1288)). When a second menu (or a submit after the login timeout) took over from a login still under way, the first one kept running and could reset or switch the connection's user. It now stops when its password check or one-time password step answers. No action needed.
+
 * **Slow follower counts no longer draw an actor over the ActivityPub search page** ([#1415](https://github.com/NuSkooler/enigma-bbs/issues/1415)). In the tabbed search, pressing Escape before an actor's counts had arrived let the actor's details be written over the search page. The same happened when a follow or unfollow request finished late. No action needed. Thanks to jeevanparajuli856 for the fix.
 
 * **A view added to a form that is already active now responds to Enter** ([#1146](https://github.com/NuSkooler/enigma-bbs/issues/1146)). `ViewController.addView()` did not add the form's `action` listener once the form was attached, so on a view that a mod built by hand, Enter did not submit the form or move to the next field. No action needed; a mod that adds the listener itself still gets only one. Thanks to jeevanparajuli856 for the fix.

@@ -1167,6 +1167,14 @@ module.exports = class User {
                     } else {
                         return cb(err);
                     }
+                } else if (authInfo.isSuperseded && authInfo.isSuperseded()) {
+                    //  another login owns this User now: leave it alone (#1288)
+                    return cb(
+                        Errors.General(
+                            'Superseded by another login',
+                            ErrorReasons.ClientEnded
+                        )
+                    );
                 } else {
                     //  everything checks out - load up info
                     self.userId = tempAuthInfo.userId;

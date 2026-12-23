@@ -715,7 +715,11 @@ function verifyFactor2_OTP(user, token, log, cb) {
 //  code checks out, the login is complete: the failed login count starts
 //  again, and a lock that had run out is cleared.
 //
-function loginFactor2_OTP(client, token, cb) {
+function loginFactor2_OTP(client, token, options, cb) {
+    if (!cb) {
+        cb = options;
+        options = {};
+    }
     const user = client.user;
 
     //
@@ -741,6 +745,15 @@ function loginFactor2_OTP(client, token, cb) {
         user.clearFailedLogins(err => {
             if (err) {
                 client.log.warn({ error: err.message }, 'Failed to unlock account');
+            }
+            //  another login owns this User now: leave it alone (#1288)
+            if (options.isSuperseded && options.isSuperseded()) {
+                return cb(
+                    Errors.General(
+                        'Superseded by another login',
+                        ErrorReasons.ClientEnded
+                    )
+                );
             }
             //  another code completed the login meanwhile (or it failed,
             //  and the User was reset): this one is not a second login
