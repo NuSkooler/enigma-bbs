@@ -88,20 +88,17 @@ describe('Door socket server bind address', () => {
     });
 
     it('reports a bind address this machine cannot listen on', async () => {
-        //  .invalid never resolves (RFC 2606), so listen() errors rather than
-        //  calling back -- the door must be told instead of waiting forever
+        //  192.0.2.1 is TEST-NET-1 (RFC 5737), held by no interface here, so
+        //  listen() fails at once with EADDRNOTAVAIL and needs no DNS lookup --
+        //  the door must be told instead of waiting forever
         const client = makeClient();
         const badDoor = new Door(client);
         const err = await new Promise(resolve =>
-            badDoor.prepare(
-                'socket',
-                { bindAddress: 'enigma-no-such-host.invalid' },
-                resolve
-            )
+            badDoor.prepare('socket', { bindAddress: '192.0.2.1' }, resolve)
         );
 
         assert.ok(err, 'expected an error from prepare()');
-        assert.match(err.message, /enigma-no-such-host\.invalid/);
+        assert.match(err.message, /192\.0\.2\.1/);
         badDoor.sockServer.close();
     });
 
