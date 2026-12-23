@@ -112,6 +112,17 @@ class EditTextView extends TextView {
         return rest.slice(0, PipeCodes.splitPos(rest, count, EDITOR_TEXT));
     }
 
+    //  The colour codes of chars left of index |start|. In front of a window
+    //  starting there they keep the colour in effect at its left edge. Only
+    //  live colour (itemFormat) draws codes as colours.
+    _codesBefore(chars, start) {
+        if (!this.itemFormat) {
+            return '';
+        }
+        const left = chars.slice(0, start);
+        return PipeCodes.substr(left, PipeCodes.width(left, EDITOR_TEXT), 0, EDITOR_TEXT);
+    }
+
     //  Atomic single-line write: renders the visible portion of the current text
     //  (collapsed or expanded) and writes it to the terminal without going through
     //  the normal redraw → pipeToAnsi path.  This allows the near code to appear
@@ -150,6 +161,9 @@ class EditTextView extends TextView {
             );
         }
 
+        const carried = this._codesBefore(raw, bufStart);
+        const drawnRaw = carried + visibleRaw;
+
         let renderedText;
         if (this._pipeExpanded && this._pipeNearIndex >= 0 && this._hasPipeCodes(raw)) {
             //  Remap near index to its position within the visible slice
@@ -157,10 +171,10 @@ class EditTextView extends TextView {
 
             renderedText =
                 nearIdxInSlice >= 0 && nearIdxInSlice < visibleRaw.length
-                    ? this._renderLineExpanded(visibleRaw, nearIdxInSlice)
-                    : this._renderLineCollapsed(visibleRaw);
+                    ? this._renderLineExpanded(drawnRaw, carried.length + nearIdxInSlice)
+                    : this._renderLineCollapsed(drawnRaw);
         } else {
-            renderedText = this._renderLineCollapsed(visibleRaw);
+            renderedText = this._renderLineCollapsed(drawnRaw);
         }
 
         const fullLine = resolvedPrefix + renderedText;
@@ -409,10 +423,12 @@ class EditTextView extends TextView {
         ) {
             this._scrollOffset = this._computeScrollOffset();
             const tail = s.slice(this._scrollOffset);
-            s = tail.slice(
-                0,
-                strUtil.renderSplitPos(tail, this.dimens.width, this._measure())
-            );
+            s =
+                this._codesBefore(s, this._scrollOffset) +
+                tail.slice(
+                    0,
+                    strUtil.renderSplitPos(tail, this.dimens.width, this._measure())
+                );
         }
         super.drawText(s);
     }
