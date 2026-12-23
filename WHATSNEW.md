@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **A view added to a form that is already active now responds to Enter** ([#1146](https://github.com/NuSkooler/enigma-bbs/issues/1146)). `ViewController.addView()` did not add the form's `action` listener once the form was attached, so on a view that a mod built by hand, Enter did not submit the form or move to the next field. No action needed; a mod that adds the listener itself still gets only one. Thanks to jeevanparajuli856 for the fix.
+
 * **REST API uploads keep their description and refuse duplicates** ([#1130](https://github.com/NuSkooler/enigma-bbs/issues/1130)). The `desc` field of a `POST` upload was dropped, and the same file could be uploaded again and again. The description now replaces the one from the archive or file name (terminal control sequences are removed and it is cut at 4096 characters), and a file already on the board is answered with `409 Conflict`. If your client relied on uploading the same file twice, it will now get the 409. Thanks to Kernel-Hunter for the fix.
 
 * **The Z-Machine door runs `.zblorb` games directly** ([#1396](https://github.com/NuSkooler/enigma-bbs/issues/1396)). Point `game_path` at the Blorb file instead of extracting the story by hand. The door reads the Z-code inside it (versions 3, 4, 5 or 8). Existing game paths need no changes. Thanks to khoipn21 for the fix.
