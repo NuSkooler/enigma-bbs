@@ -1225,8 +1225,16 @@ function Packet(options) {
                 //  example: 1300 -> +13:00
                 const utcOffset = `${sign || '+'}${hours}:${minutes}`;
 
-                //  finally, update our modTimestamp
-                msg.modTimestamp = msg.modTimestamp.utcOffset(utcOffset);
+                //  The packed date is the writer's wall clock (FTS-0001) and the
+                //  kludge says which zone that clock is in (FTS-4008), so keep
+                //  the wall time and only attach the zone. Read it again without
+                //  this host's zone: on the host's spring-forward gap the local
+                //  reading already moved the wall time forward an hour.
+                const wallTime = ftn.parseFtnDateTime(msgData.modDateTime, true);
+                msg.modTimestamp = (wallTime || msg.modTimestamp).utcOffset(
+                    utcOffset,
+                    true
+                );
             }
 
             //

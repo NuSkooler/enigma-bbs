@@ -333,6 +333,13 @@ class WorkerGlkOte extends GlkOteLib.DumbGlkOte {
         }
     }
 
+    handle_line_input(line) {
+        //  The door already wrote CRLF. Wrap the reply from column zero,
+        //  not from the end of the game's prompt.
+        this._col = 0;
+        super.handle_line_input(line);
+    }
+
     update_inputs(data) {
         //  Detect and notify main thread of input mode changes so it can
         //  route keystrokes appropriately (char mode = send individual
@@ -453,6 +460,14 @@ try {
     });
     process.exit(1);
 }
+
+//  The door echoes each keystroke and Enter. Disable Glk's copy of the
+//  completed line before the first input request captures the window setting.
+const openWindows = vm.open_windows;
+vm.open_windows = function () {
+    openWindows.call(this);
+    Glk.glk_set_echo_line_event(this.mainwin, 0);
+};
 
 //  ─── Install set_colour hook on the VM ────────────────────────────────────
 //

@@ -4,13 +4,13 @@
 //  The Z-Machine door's terminal I/O (#1391): what reaches the wire for game
 //  output, and what reaches the VM for what the caller types. Each session
 //  here has a real ClientTerminal and emulation (ANSI CP437, ANSI UTF-8,
-//  PETSCII, ATASCII, ANSI + RIP); the worker is faked, as in
-//  zmachine_door.test.js.
+//  PETSCII, ATASCII, ANSI + RIP). Except for the echo regression, the worker
+//  is faked, as in zmachine_door.test.js.
 //
 //  'today' pins behaviour that existed before #1391 and must not change.
 //
 const { strict: assert } = require('assert');
-const { EventEmitter } = require('events');
+const { EventEmitter, on } = require('events');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
@@ -145,15 +145,18 @@ describe('zmachine_door terminal I/O', () => {
 
     //  The door, started for |client|; the socket is cleared of what the door
     //  wrote before the game said anything (the loading spinner)
-    function startDoor(client, { name, keepStart = false } = {}) {
+    function startDoor(client, { name, keepStart = false, story } = {}) {
         const m = new ZMachineDoorModule({
-            menuConfig: { config: { name: name || `zmio${doorSeq++}`, game_path: game } },
+            menuConfig: {
+                config: { name: name || `zmio${doorSeq++}`, game_path: story || game },
+            },
             client,
         });
         m.prevMenu = () => {};
         m.pausePrompt = cb => cb();
+        const newWorker = m._newWorker.bind(m);
         m._newWorker = workerData => {
-            m.worker = new FakeWorker(workerData);
+            m.worker = story ? newWorker(workerData) : new FakeWorker(workerData);
             return m.worker;
         };
         m.initSequence();
@@ -286,6 +289,61 @@ describe('zmachine_door terminal I/O', () => {
             );
             assert.deepEqual(m.worker.posted, [], 'the key is not passed on');
         });
+    });
+
+    it('echoes a command only while typing, even when the game prints it too (#1397)', async () => {
+        //  A small V5 story for the real worker. Print the actual input buffer
+        //  in cyan, then read and print a single key.
+        const story = path.join(tmpDir, 'echo.z5');
+        const data = Buffer.alloc(1024);
+        const start = 0x300;
+        data[0] = 5;
+        data.writeUInt16BE(start, 0x04); //  high memory
+        data.writeUInt16BE(start, 0x06); //  initial PC
+        data.writeUInt16BE(0x280, 0x08); //  empty dictionary
+        data.writeUInt16BE(0x280, 0x0e); //  static memory
+        data.writeUInt16BE(data.length / 4, 0x1a);
+        data[0x40] = 32; //  input buffer capacity
+        const code = [
+            'e57f3e', //  print_char '>'
+            'e45f400000', //  aread $40 0 -> sp
+            '1b0800', //  set_colour cyan current
+            'fe5f4204', //  print_table $42 4
+            'bb', //  new_line
+            'f67f0100', //  read_char 1 -> sp
+            'e5bf00', //  print_char sp
+            'e45f400000', //  aread $40 0 -> sp
+            'ba', //  quit
+        ];
+        data.write(code.join(''), start, 'hex');
+        fs.writeFileSync(story, data);
+
+        const client = ioClient('utf8');
+        client.term.termWidth = 4; //  "look" fits only if Enter reset the column
+        const { worker } = startDoor(client, { story });
+        const prompt = async mode => {
+            for await (const [msg] of on(worker, 'message', { close: ['exit'] })) {
+                if (msg.type === 'error') assert.fail(msg.message);
+                if (msg.type === 'input_mode') {
+                    assert.equal(msg.mode, mode);
+                    return;
+                }
+            }
+            assert.fail(`worker exited before ${mode} input`);
+        };
+
+        await prompt('line');
+        clearWire(client);
+        type(client, 'lox\bok');
+        assert.equal(wire(client).toString(), 'lox\b \bok');
+        clearWire(client);
+        type(client, '\r');
+        await prompt('char');
+        assert.equal(wire(client).toString(), `\r\n${ESC}[36mlook\r\n`);
+        clearWire(client);
+        type(client, 'y');
+        await prompt('line');
+        assert.equal(wire(client).toString(), 'y');
     });
 
     describe('today: line input (ASCII)', () => {
