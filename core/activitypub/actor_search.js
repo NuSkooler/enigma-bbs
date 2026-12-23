@@ -1,6 +1,6 @@
 const { MenuModule, MenuLeftStop } = require('../menu_module');
 const { FormLifecycle } = require('../view_controller');
-const { isFormPaused, isFormDestroyed } = require('../form_state');
+const { isFormShown } = require('../form_state');
 const { Errors } = require('../enig_error');
 const Actor = require('../activitypub/actor');
 const moment = require('moment');
@@ -224,11 +224,9 @@ exports.getModule = class ActivityPubActorSearch extends MenuModule {
         );
     }
 
-    //  False once the main page covers the view page, or the menu was left.
-    //  Covering stops background draws only, not a setText() (#1154).
+    //  False once the main page covers the view page, or the menu was left (#1154)
     _isViewPageShown() {
-        const form = this.viewControllers.view;
-        return !this.hasLeftMenu() && !isFormPaused(form) && !isFormDestroyed(form);
+        return !this.hasLeftMenu() && isFormShown(this.viewControllers.view);
     }
 
     _setFollowStatus(cb) {

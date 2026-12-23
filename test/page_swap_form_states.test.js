@@ -1694,6 +1694,95 @@ describe('Page swaps cover the hidden page (F3c)', () => {
         });
     });
 
+    //  As above, for the tabbed search (#1415)
+    describe('activitypub ap_search: results that arrive late', () => {
+        const { toOther, toMain } = apScreens.ap_search;
+        const makeEnv = () => {
+            const env = apSearchEnv();
+            env.menu.menuConfig.config.actorViewInfoFormat10 = '{followersCount}';
+            env.menu._actorFormatObject = () => ({ followersCount: 1234 });
+            return env;
+        };
+        let Collection;
+        let savedLookup;
+        before(() => {
+            //  other tests reload collection.js: load the users of it again,
+            //  so that they share the one stubbed here
+            [
+                '../core/activitypub/follow_util.js',
+                '../core/activitypub/ap_search.js',
+            ].forEach(m => delete require.cache[require.resolve(m)]);
+            Collection = require('../core/activitypub/collection.js');
+            savedLookup = Collection.ownedObjectByNameAndId;
+        });
+        afterEach(() => {
+            Collection.ownedObjectByNameAndId = savedLookup;
+        });
+
+        //  each opens the actor view and returns what makes the result arrive
+        const lateResults = {
+            'follower counts': env => {
+                let arrive;
+                env.menu._fetchActorCounts = cb => {
+                    arrive = () => cb(null);
+                };
+                toOther(env);
+                return arrive;
+            },
+            'unfollow request': env => {
+                let arrive;
+                env.client.user.getProperty = () => 'https://x.example/me';
+                Collection.ownedObjectByNameAndId = (name, user, id, cb) => {
+                    arrive = () => cb(null, null);
+                };
+                toOther(env);
+                env.menu._selectedActor._isFollowing = true;
+                env.menu._toggleFollowStatus(() => {});
+                return arrive;
+            },
+        };
+
+        Object.keys(lateResults).forEach(what => {
+            const open = lateResults[what];
+
+            it(`${what}: drawn while the actor view is shown, on every visit`, () => {
+                const env = makeEnv();
+                const { client, menu } = env;
+                for (let i = 0; i < SWAPS; ++i) {
+                    const arrive = open(env);
+                    assert.deepEqual(attached(menu), ['actorView']);
+                    const n = client.term.out.length;
+                    arrive();
+                    assert.ok(client.term.since(n).includes('1234'), 'counts drawn');
+                    toMain(env);
+                }
+            });
+
+            it(`${what}: not drawn over the search page`, () => {
+                const env = makeEnv();
+                const { client, menu } = env;
+                for (let i = 0; i < SWAPS; ++i) {
+                    const arrive = open(env);
+                    toMain(env);
+                    assert.deepEqual(attached(menu), ['main']);
+                    const n = client.term.out.length;
+                    arrive();
+                    assert.equal(client.term.since(n), '', 'nothing drawn');
+                }
+            });
+
+            it(`${what}: not drawn after the menu is left`, () => {
+                const env = makeEnv();
+                const { client, menu } = env;
+                const arrive = open(env);
+                menu.leave();
+                const n = client.term.out.length;
+                arrive();
+                assert.equal(client.term.since(n), '', 'nothing drawn');
+            });
+        });
+    });
+
     describe('activitypub user_config: the enabled toggle listener', () => {
         it('is bound once: the custom views updated once per change, however many visits', () => {
             const env = userConfigEnv();
