@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **FTN import reads the `CODEPAGE` kludge of an `IBMPC` message** ([#1307](https://github.com/NuSkooler/enigma-bbs/issues/1307)). A message marked `CHRS: IBMPC 2` was always read as CP437, so one that also said `CODEPAGE: 866` came out as the wrong letters. FTS-5003 says `CODEPAGE` overrides `IBMPC`, and import now follows it. Messages already stored do not change. No action needed. Thanks to Kernel-Hunter for the fix.
+
 * **Slow follower counts no longer draw an actor over the ActivityPub search page** ([#1415](https://github.com/NuSkooler/enigma-bbs/issues/1415)). In the tabbed search, pressing Escape before an actor's counts had arrived let the actor's details be written over the search page. The same happened when a follow or unfollow request finished late. No action needed. Thanks to jeevanparajuli856 for the fix.
 
 * **A view added to a form that is already active now responds to Enter** ([#1146](https://github.com/NuSkooler/enigma-bbs/issues/1146)). `ViewController.addView()` did not add the form's `action` listener once the form was attached, so on a view that a mod built by hand, Enter did not submit the form or move to the next field. No action needed; a mod that adds the listener itself still gets only one. Thanks to jeevanparajuli856 for the fix.

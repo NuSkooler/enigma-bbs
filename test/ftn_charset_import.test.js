@@ -514,6 +514,61 @@ describe('FTN import — the CHRS kludge (#1298)', () => {
 });
 
 // -------------------------------------------------------------------------
+// Import: the CODEPAGE kludge that refines CHRS: IBMPC (FTS-5003)
+// -------------------------------------------------------------------------
+
+describe('FTN import — CODEPAGE with CHRS: IBMPC (#1307)', () => {
+    const russian = 'Привет, мир';
+
+    it('decodes in the code page CODEPAGE names, and records it', async () => {
+        const msg = await importText(
+            ['CHRS: IBMPC 2', 'CODEPAGE: 866'],
+            iconv.encode(russian, 'cp866')
+        );
+        assert.equal(msg.message, russian);
+        assert.equal(explicitEncoding(msg), 'cp866');
+    });
+
+    it('takes CODEPAGE before or after CHRS, with or without a CP prefix', async () => {
+        const msg = await importText(
+            ['CODEPAGE: CP866', 'CHRS: IBMPC 2'],
+            iconv.encode(russian, 'cp866')
+        );
+        assert.equal(msg.message, russian);
+    });
+
+    it('records UTF-8 for a code page FTS-5003 has no name for', async () => {
+        const greek = 'Καλημέρα';
+        const msg = await importText(
+            ['CHRS: IBMPC 2', 'CODEPAGE: 737'],
+            iconv.encode(greek, 'cp737')
+        );
+        assert.equal(msg.message, greek);
+        assert.equal(explicitEncoding(msg), 'utf8');
+    });
+
+    it('records nothing when CODEPAGE says 437', async () => {
+        const msg = await importText(['CHRS: IBMPC 2', 'CODEPAGE: 437'], cp437('Héllo'));
+        assert.equal(msg.message, 'Héllo');
+        assert.equal(explicitEncoding(msg), undefined);
+    });
+
+    it('keeps CP437 for a CODEPAGE that is unknown', async () => {
+        const msg = await importText(
+            ['CHRS: IBMPC 2', 'CODEPAGE: 99999'],
+            cp437('Héllo')
+        );
+        assert.equal(msg.message, 'Héllo');
+        assert.equal(explicitEncoding(msg), undefined);
+    });
+
+    it('does not override a CHRS that names its own code page', async () => {
+        const msg = await importText(['CHRS: CP437 2', 'CODEPAGE: 866'], cp437('Héllo'));
+        assert.equal(msg.message, 'Héllo');
+    });
+});
+
+// -------------------------------------------------------------------------
 // Import: declarations that do not match the text
 // -------------------------------------------------------------------------
 
