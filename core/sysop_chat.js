@@ -617,7 +617,11 @@ exports.getModule = class SysopChatModule extends MenuModule {
             }
             if (inputView.hasFocus && inputView.lineBuffer) {
                 inputView._scrollOffset = inputView._computeScrollOffset();
-                s = inputView._visSliceRaw(s, inputView._scrollOffset, effectiveWidth());
+                const off = inputView._scrollOffset;
+                const start = inputView._visToBufferIdx(s, off);
+                s =
+                    inputView._codesBefore(s, start) +
+                    inputView._visSliceRaw(s, off, effectiveWidth());
             }
             TextView.prototype.drawText.call(inputView, s);
         };
