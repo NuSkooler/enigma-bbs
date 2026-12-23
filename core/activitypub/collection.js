@@ -188,7 +188,7 @@ module.exports = class Collection extends ActivityPubObject {
 
     //  Actors is a special collection
     static actor(actorIdOrSubject, cb) {
-        //  Confirmed handles are stored with a leading @ and a Unicode host.
+        //  Match the display spelling stored with a confirmed handle.
         if (!/^https?:\/\//.test(actorIdOrSubject)) {
             const handle = normalizeHandle(actorIdOrSubject);
             if (handle) {

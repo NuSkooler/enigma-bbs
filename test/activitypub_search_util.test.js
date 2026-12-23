@@ -127,6 +127,32 @@ describe('actorUrlToHandle()', function () {
         assert.equal(actorUrlToHandle('https://bücher.example/'), '@bücher.example');
     });
 
+    it('keeps mixed scripts in punycode without hiding safe adjacent labels', () => {
+        assert.equal(
+            actorUrlToHandle('https://раypal.bücher.example:8443/@alice'),
+            '@alice@xn--ypal-43d9g.bücher.example:8443'
+        );
+    });
+
+    it('keeps whole-script Latin lookalikes in punycode', () => {
+        assert.equal(
+            actorUrlToHandle('https://xn--80ak6aa92e.com/users/alice'),
+            '@alice@xn--80ak6aa92e.com'
+        );
+        assert.equal(actorUrlToHandle('https://νορ.example/'), '@xn--yxaeg.example');
+        assert.equal(
+            actorUrlToHandle('https://аррӏе-2.example/'),
+            '@xn---2-6kcu8ca51h.example'
+        );
+    });
+
+    it('shows distinct scripts in separate labels and ignores digits and hyphens', () => {
+        assert.equal(
+            actorUrlToHandle('https://книга-2.παράδειγμα.例子/@alice'),
+            '@alice@книга-2.παράδειγμα.例子'
+        );
+    });
+
     it('keeps the URL when a punycode label cannot be decoded', () => {
         for (const host of ['xn--.example', 'social.xn--a.example', 'xn--abc-.example']) {
             const url = `https://${host}/users/alice`;

@@ -1610,6 +1610,24 @@ describe('Actor fetch: the id must belong to the URL fetched', function () {
             assert.equal(cached.actor.id, id);
         });
 
+        it('confirms a lookalike host but displays and caches its ASCII form', async () => {
+            const id = 'https://xn--80ak6aa92e.com/users/alice';
+            const handle = '@alice@xn--80ak6aa92e.com';
+            served.set(id, { doc: actorDoc(id, {}, { preferredUsername: 'alice' }) });
+            finger(handle, 'acct:alice@аррӏе.com', id);
+
+            const { err, subject } = await fromIdSubject(id);
+            assert.ifError(err);
+            assert.equal(subject, handle);
+            assert.equal(cachedSubject(id), handle);
+
+            served.clear();
+            const cached = await fromIdSubject('alice@аррӏе.com');
+            assert.ifError(cached.err);
+            assert.equal(cached.actor.id, id);
+            assert.equal(cached.subject, handle);
+        });
+
         it('reuses a Unicode handle lookup that names a punycode subject', async () => {
             const id = 'https://bücher.example:8443/users/alice';
             const handle = '@alice@bücher.example:8443';
