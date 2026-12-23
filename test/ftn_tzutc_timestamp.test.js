@@ -118,6 +118,29 @@ describe('FTN packets — TZUTC and the message timestamp', () => {
         assert.equal(msg.modTimestamp.toISOString(), '2026-12-22T08:30:16.000Z');
     });
 
+    it('a wall time in the host DST gap keeps its wall time and kludge zone', async () => {
+        const savedTz = process.env.TZ;
+        try {
+            process.env.TZ = 'America/Denver';
+            const msg = await readMessage(dir, {
+                dateTime: '08 Mar 26  02:30:00',
+                kludges: ['TZUTC: 1100'],
+            });
+
+            assert.equal(
+                msg.modTimestamp.format('DD MMM YY HH:mm:ss Z'),
+                '08 Mar 26 02:30:00 +11:00'
+            );
+            assert.equal(msg.modTimestamp.toISOString(), '2026-03-07T15:30:00.000Z');
+        } finally {
+            if (undefined === savedTz) {
+                delete process.env.TZ;
+            } else {
+                process.env.TZ = savedTz;
+            }
+        }
+    });
+
     it('the UUID is built from the date as written, whatever the host zone', async () => {
         const msg = await readMessage(dir, {
             dateTime: '22 Dec 26  19:30:03',
