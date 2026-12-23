@@ -1140,13 +1140,28 @@ function getC1Encoding(body, declared) {
     return twinFits ? twin : 'cp437';
 }
 
-function getMessageBodyEncoding(body, chrs) {
+//
+//  FTS-5003: "IBMPC" came to mean any IBM code page, and some mailers then name
+//  the one in use in a CODEPAGE kludge, which overrides it.
+//
+function getCodePageOverride(chrs, codePage) {
+    const number = /^(?:CP)?(\d+)$/i.exec(codePage);
+    if (!number || 'IBMPC' !== chrs.split(' ')[0].toUpperCase()) {
+        return;
+    }
+
+    const encoding = `cp${number[1]}`;
+    return iconv.encodingExists(encoding) ? encoding : undefined;
+}
+
+function getMessageBodyEncoding(body, chrs, codePage) {
     if (Array.isArray(chrs)) {
         chrs = chrs[0];
     }
 
     let declared = _.isString(chrs)
-        ? getEncodingFromCharacterSetIdentifier(chrs.trim())
+        ? getCodePageOverride(chrs.trim(), codePage) ||
+          getEncodingFromCharacterSetIdentifier(chrs.trim())
         : undefined;
     if (declared && !iconv.encodingExists(declared)) {
         declared = undefined;
