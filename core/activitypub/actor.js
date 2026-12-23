@@ -33,7 +33,6 @@ const mimeTypes = require('mime-types');
 const HttpUtil = require('../http_util.js');
 const moment = require('moment');
 const paths = require('path');
-const { domainToASCII } = require('url');
 const Collection = require('./collection.js');
 const { actorIdFromKeyId, sameHost, verifyFetchedActorId } = require('./security.js');
 const FetchBudget = require('./fetch_budget.js');
@@ -395,7 +394,7 @@ module.exports = class Actor extends ActivityPubObject {
     static _confirmedHandle(actor, query, queryRes, cb) {
         //  Keep WebFinger requests as supplied, but compare IDNs in ASCII.
         //  The self link below must still match the actor id exactly.
-        const key = handle => normalizeHandle(handle, domainToASCII)?.toLowerCase();
+        const key = handle => normalizeHandle(handle, true)?.toLowerCase();
         let actorHost;
         try {
             actorHost = new URL(actor.id).host;

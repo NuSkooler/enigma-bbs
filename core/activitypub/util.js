@@ -17,7 +17,7 @@ const parallel = require('async/parallel');
 const fs = require('graceful-fs');
 const paths = require('path');
 const moment = require('moment');
-const { domainToUnicode } = require('url');
+const handleHost = require('./handle_host');
 const { encode, decode } = require('html-entities');
 const { isString, get } = require('lodash');
 const { stripHtml } = require('string-strip-html');
@@ -562,7 +562,7 @@ function handleFromSubject(subject) {
 
 //  Convert only the hostname, never the username or the optional port. Reject
 //  URL delimiters up front: domainToASCII('host?query') returns just 'host'.
-function normalizeHandle(handle, convertDomain = domainToUnicode) {
+function normalizeHandle(handle, asciiHost = false) {
     if (!handle) {
         return null;
     }
@@ -573,8 +573,8 @@ function normalizeHandle(handle, convertDomain = domainToUnicode) {
         return null;
     }
     const [, user, hostname, port] = parts;
-    const domain = convertDomain(hostname);
-    if (!domain || domain.startsWith('.') || domain.includes('..')) {
+    const domain = handleHost(hostname, asciiHost);
+    if (!domain) {
         return null;
     }
     return `${user}@${domain}${port ? `:${port}` : ''}`;

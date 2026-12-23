@@ -127,6 +127,13 @@ describe('actorUrlToHandle()', function () {
         assert.equal(actorUrlToHandle('https://bücher.example/'), '@bücher.example');
     });
 
+    it('keeps the URL when a punycode label cannot be decoded', () => {
+        for (const host of ['xn--.example', 'social.xn--a.example', 'xn--abc-.example']) {
+            const url = `https://${host}/users/alice`;
+            assert.equal(actorUrlToHandle(url), url);
+        }
+    });
+
     it('falls back to @hostname for unrecognised path', () => {
         assert.equal(actorUrlToHandle('https://mastodon.social/'), '@mastodon.social');
     });
