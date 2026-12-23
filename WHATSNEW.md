@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **The Z-Machine door runs `.zblorb` games directly** ([#1396](https://github.com/NuSkooler/enigma-bbs/issues/1396)). Point `game_path` at the Blorb file instead of extracting the story by hand. The door reads the Z-code inside it (versions 3, 4, 5 or 8). Existing game paths need no changes. Thanks to khoipn21 for the fix.
+
 * **An FTN message written inside a daylight-saving gap keeps the wall time named by its `TZUTC` kludge** ([#1416](https://github.com/NuSkooler/enigma-bbs/issues/1416)). A packed date that fell in the hour a board skips when its clocks spring forward was moved forward an hour while being read in the board's zone, before `TZUTC` attached the writer's zone. Messages with a `TZUTC` or `TZUTCINFO` kludge now read the packed wall time without the board's zone first, so the stored wall time and instant are right wherever the board runs. Messages already stored keep their dates. No action needed. Thanks to BalderSKY for the fix.
 
 * **A slow ActivityPub actor search no longer draws over the search page** ([#1154](https://github.com/NuSkooler/enigma-bbs/issues/1154)). When a caller opened an actor and pressed Escape before the follower counts or follow status had arrived, the actor's details were written over the search page once they did. They are now dropped if the actor page is no longer the one shown. No action needed. Thanks to kvnloo for the fix.
