@@ -4,6 +4,9 @@ const _ = require('lodash');
 const Address = require('../ftn_address.js');
 const { BsoSpool } = require('./bso_spool.js');
 const { flowPathSettings } = require('../bso_flow_paths.js');
+const { getCleanEnigmaVersion } = require('../misc_util.js');
+const StatLog = require('../stat_log.js');
+const SysProps = require('../system_property.js');
 
 //  Helpers shared across the BinkP module surface (caller, scanner_tosser).
 //  Anything reaching for `messageNetworks.ftn.networks` or the in-memory
@@ -82,4 +85,49 @@ function buildSpool(config) {
     });
 }
 
-module.exports = { localAddresses, addressKey, findBestNodeMatch, buildSpool };
+//
+//  What a session says about this system in its opening M_NUL frames
+//  (SYS, ZYZ, LOC and VER; see FTS-1026). Returned as BinkpSession options.
+//
+//  SYS is the board name. ZYZ and LOC are the sysop's real name (or user
+//  name) and location, as the user record has them; binkp.sysopName and
+//  binkp.location override those, binkp.systemName the board name. A value
+//  nothing supplies is left undefined, and the session then falls back to its
+//  own placeholder.
+//
+//  A frame is one line: control characters are dropped, so that a stray
+//  newline in a name cannot break it.
+//
+//  |config| is the full Config() object, as with localAddresses() above.
+//
+function sessionInfo(config) {
+    const binkpCfg = _.get(config, 'scannerTossers.ftn_bso.binkp', {});
+    const clean = value => {
+        if (!_.isString(value)) {
+            return undefined;
+        }
+        // eslint-disable-next-line no-control-regex
+        const text = value.replace(/[\x00-\x1f\x7f]/g, ' ').trim();
+        return text.length > 0 ? text : undefined;
+    };
+    const first = (...values) => values.map(clean).find(Boolean);
+
+    return {
+        systemName: first(binkpCfg.systemName, _.get(config, 'general.boardName')),
+        sysopName: first(
+            binkpCfg.sysopName,
+            StatLog.getSystemStat(SysProps.SysOpRealName),
+            StatLog.getSystemStat(SysProps.SysOpUsername)
+        ),
+        location: first(binkpCfg.location, StatLog.getSystemStat(SysProps.SysOpLocation)),
+        mailerVer: `ENiGMA/${getCleanEnigmaVersion()}`,
+    };
+}
+
+module.exports = {
+    localAddresses,
+    addressKey,
+    findBestNodeMatch,
+    buildSpool,
+    sessionInfo,
+};

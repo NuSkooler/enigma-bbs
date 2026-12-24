@@ -135,6 +135,18 @@ See [Configuration Files — Secret Files](../configuration/config-files.md#secr
 | `port` | No | `24554` | TCP port to listen on. `0` listens on any free port (mainly for testing); the "Inbound server listening" log line shows the port picked |
 | `address` | No | `"0.0.0.0"` | IP address to bind |
 
+### `binkp.systemName`, `binkp.sysopName`, `binkp.location`
+
+What a session tells the other side about this system: the `SYS`, `ZYZ` and `LOC` lines of the BinkP banner, which the remote mailer usually writes to its log. All three are optional:
+
+| Key | Banner line | Default |
+|-----|-------------|---------|
+| `systemName` | `SYS` | `general.boardName` |
+| `sysopName` | `ZYZ` | The sysop's real name, or user name if none is set |
+| `location` | `LOC` | The sysop's location |
+
+The `VER` line carries the running ENiGMA½ version and is not configurable.
+
 ### `binkp.pullSchedule`
 
 [Later.js text expression](https://bunkat.github.io/later/parsers.html#text) — for example `"every 15 minutes"` or `"at 3:00 am"`. When the timer fires, ENiGMA½ dials **every** configured peer in `binkp.nodes` (excluding wildcard patterns and any peer with `pull: false`). This is independent of whether we have outbound mail queued — its job is to give quiet hubs a chance to push their pending echo mail down to us.
@@ -393,6 +405,7 @@ Both sides decide this the same way, by counting the command frames sent and rec
 | `nodes` (hosts, ports, passwords, `pull`, TLS) | next session, inbound or outbound | Immediately |
 | `freq` | next inbound session | Immediately |
 | `crashmailDebounceMs` | next crashmail burst | Immediately |
+| `systemName`, `sysopName`, `location` | next session, inbound or outbound | Immediately |
 | `tempDir`, `staleLockMaxAgeMs`, `flowRefWarnRepeatMs`, `flowDispositionRoots` | next session | Immediately |
 | `flowLockTimeoutMs` (under `ftn_bso`) | next outbound queue | Immediately |
 | `ftn_bso` `paths` and `messageNetworks.ftn.networks` | next session or poll | Immediately |

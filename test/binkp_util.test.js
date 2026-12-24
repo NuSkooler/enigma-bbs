@@ -11,7 +11,11 @@ const {
     addressKey,
     findBestNodeMatch,
     buildSpool,
+    sessionInfo,
 } = require('../core/binkp/util.js');
+const StatLog = require('../core/stat_log.js');
+const SysProps = require('../core/system_property.js');
+const { getCleanEnigmaVersion } = require('../core/misc_util.js');
 const Address = require('../core/ftn_address.js');
 
 describe('binkp/util — localAddresses', () => {
@@ -207,5 +211,84 @@ describe('binkp/util — buildSpool', () => {
     it('tolerates an empty or absent config rather than throwing', () => {
         assert.doesNotThrow(() => buildSpool({}));
         assert.doesNotThrow(() => buildSpool(undefined));
+    });
+});
+
+describe('binkp/util — sessionInfo', () => {
+    const sysopStats = [
+        SysProps.SysOpRealName,
+        SysProps.SysOpUsername,
+        SysProps.SysOpLocation,
+    ];
+    let saved;
+
+    beforeEach(() => {
+        saved = sysopStats.map(name => StatLog.systemStats[name]);
+        sysopStats.forEach(name => delete StatLog.systemStats[name]);
+    });
+
+    afterEach(() => {
+        sysopStats.forEach((name, i) => {
+            if (undefined === saved[i]) {
+                delete StatLog.systemStats[name];
+            } else {
+                StatLog.systemStats[name] = saved[i];
+            }
+        });
+    });
+
+    const binkpConfig = binkp => ({
+        general: { boardName: 'Test Board' },
+        scannerTossers: { ftn_bso: { binkp } },
+    });
+
+    it('takes the board name and the sysop from the system', () => {
+        StatLog.systemStats[SysProps.SysOpRealName] = 'Jane Doe';
+        StatLog.systemStats[SysProps.SysOpUsername] = 'jane';
+        StatLog.systemStats[SysProps.SysOpLocation] = 'Somewhere';
+
+        assert.deepEqual(sessionInfo(binkpConfig({})), {
+            systemName: 'Test Board',
+            sysopName: 'Jane Doe',
+            location: 'Somewhere',
+            mailerVer: `ENiGMA/${getCleanEnigmaVersion()}`,
+        });
+    });
+
+    it('falls back to the sysop user name when no real name is set', () => {
+        StatLog.systemStats[SysProps.SysOpUsername] = 'jane';
+        assert.equal(sessionInfo(binkpConfig({})).sysopName, 'jane');
+    });
+
+    it('prefers the binkp settings', () => {
+        StatLog.systemStats[SysProps.SysOpRealName] = 'Jane Doe';
+        StatLog.systemStats[SysProps.SysOpLocation] = 'Somewhere';
+
+        const info = sessionInfo(
+            binkpConfig({
+                systemName: 'Mail Hub',
+                sysopName: 'Hub Admin',
+                location: 'Elsewhere',
+            })
+        );
+        assert.equal(info.systemName, 'Mail Hub');
+        assert.equal(info.sysopName, 'Hub Admin');
+        assert.equal(info.location, 'Elsewhere');
+    });
+
+    it('leaves out what nothing supplies', () => {
+        const info = sessionInfo({});
+        assert.equal(info.systemName, undefined);
+        assert.equal(info.sysopName, undefined);
+        assert.equal(info.location, undefined);
+        assert.equal(info.mailerVer, `ENiGMA/${getCleanEnigmaVersion()}`);
+    });
+
+    it('keeps each value on one line', () => {
+        const info = sessionInfo(
+            binkpConfig({ systemName: 'Mail\r\nHub', location: '   ' })
+        );
+        assert.equal(info.systemName, 'Mail  Hub');
+        assert.equal(info.location, undefined);
     });
 });
