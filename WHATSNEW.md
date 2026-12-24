@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **NNTP overviews of a large area no longer load every message first** ([#1301](https://github.com/NuSkooler/enigma-bbs/issues/1301)). `XOVER`, `XHDR` and `LISTGROUP` loaded and prepared all messages in the range before the first line was sent, holding them all in memory and other callers up. Messages are now read one at a time as the reply goes out. One that was deleted meanwhile is left out instead of failing the reply. No action needed.
+
 * **A scrolled sysop chat line keeps its colour** ([#1055](https://github.com/NuSkooler/enigma-bbs/issues/1055)). Once the pipe colour code had scrolled out of an input field on the left, the rest of the line was drawn in the default colour. The colour in effect at the left edge now carries into the visible part. No action needed. Thanks to Kernel-Hunter for the fix.
 
 * **FTN import reads the `CODEPAGE` kludge of an `IBMPC` message** ([#1307](https://github.com/NuSkooler/enigma-bbs/issues/1307)). A message marked `CHRS: IBMPC 2` was always read as CP437, so one that also said `CODEPAGE: 866` came out as the wrong letters. FTS-5003 says `CODEPAGE` overrides `IBMPC`, and import now follows it. Messages already stored do not change. No action needed. Thanks to Kernel-Hunter for the fix.
