@@ -13,7 +13,6 @@ describe('NNTP message ranges', function () {
 
     const configModule = require('../core/config.js');
     const loggerModule = require('../core/logger.js');
-    const Message = require('../core/message.js');
     const NNTPPath = require.resolve('../core/servers/content/nntp.js');
 
     const COUNT = 200;
@@ -27,6 +26,7 @@ describe('NNTP message ranges', function () {
     let previousConfig;
     let previousLog;
     let previousModule;
+    let Message;
     let previousLoad;
     let loaded;
     let server;
@@ -43,6 +43,8 @@ describe('NNTP message ranges', function () {
         previousModule = require.cache[NNTPPath];
         delete require.cache[NNTPPath];
 
+        //  required here: another test may have reloaded it by now
+        Message = require('../core/message.js');
         previousLoad = Message.prototype.load;
         Message.prototype.load = function ({ uuid }, cb) {
             loaded += 1;
