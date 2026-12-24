@@ -869,17 +869,18 @@ describe('oputil config new and the RIP starter (#989)', function () {
             //  another run of the suite on this checkout
             const source = RipStarter.artSourceDir;
             const gfs = require('graceful-fs');
-            const realCopy = gfs.copyFileSync;
-            gfs.copyFileSync = (from, to, flags) => {
-                if (from.startsWith(source)) {
-                    throw new Error('EACCES: art source (test)');
+            const realReaddir = gfs.readdirSync;
+            gfs.readdirSync = (path, ...args) => {
+                if (path === source) {
+                    throw new Error('ENOENT: art source (test)');
                 }
-                return realCopy(from, to, flags);
+                return realReaddir(path, ...args);
             };
             try {
                 const out = await runConfigNew(false, false, true);
                 assert.equal(out.result.ripNotes.length, 1);
                 assert.match(out.result.ripNotes[0], /art could not be installed/);
+                assert.match(out.result.ripNotes[0], /the starter art files/);
                 assert.match(out.result.ripNotes[0], /standard menus/);
                 assert.match(out.result.ripNotes[0], /NOT added/);
                 assert.match(out.result.ripNotes[0], /RIP documentation/);
@@ -887,7 +888,7 @@ describe('oputil config new and the RIP starter (#989)', function () {
                 noBranch(out);
                 assert.ok(errors.some(e => /RIP starter is not complete/.test(e)));
             } finally {
-                gfs.copyFileSync = realCopy;
+                gfs.readdirSync = realReaddir;
             }
         });
 
