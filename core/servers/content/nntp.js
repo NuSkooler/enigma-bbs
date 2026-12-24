@@ -17,7 +17,7 @@ const {
     persistMessage,
 } = require('../../message_area.js');
 const User = require('../../user.js');
-const Errors = require('../../enig_error.js').Errors;
+const { Errors, ErrorCodes } = require('../../enig_error.js');
 const Message = require('../../message.js');
 const FTNAddress = require('../../ftn_address.js');
 const {
@@ -933,7 +933,9 @@ class NNTPServer extends NNTPServerBase {
             try {
                 await promisify(message.load).call(message, { uuid: messageUuid });
             } catch (err) {
-                this.log.debug(
+                //  deleted since the range was made, or a real failure
+                const level = ErrorCodes.DoesNotExist === err.code ? 'debug' : 'warn';
+                this.log[level](
                     { error: err.message, messageUuid },
                     'Skipping message that failed to load'
                 );
