@@ -129,6 +129,9 @@
                 username: XXXXXXXX
                 password: XXXXXXXX
                 bbsTag: XX
+                //  each user's DoorParty password; the user name if not set.
+                //  see docs/doors/door-servers before changing it
+                //  userPassword: XXXXXXXX
             }
         }
 
