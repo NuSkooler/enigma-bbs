@@ -865,9 +865,17 @@ describe('oputil config new and the RIP starter (#989)', function () {
 
         it('art that cannot be copied: reported, menu file written, NO connect branch', async () => {
             const { RipStarter } = require('../core/oputil/oputil_config.js');
+            //  fail the copy from inside: moving the real directory would break
+            //  another run of the suite on this checkout
             const source = RipStarter.artSourceDir;
-            const moved = `${source}.moved-by-test`;
-            fs.renameSync(source, moved);
+            const gfs = require('graceful-fs');
+            const realCopy = gfs.copyFileSync;
+            gfs.copyFileSync = (from, to, flags) => {
+                if (from.startsWith(source)) {
+                    throw new Error('EACCES: art source (test)');
+                }
+                return realCopy(from, to, flags);
+            };
             try {
                 const out = await runConfigNew(false, false, true);
                 assert.equal(out.result.ripNotes.length, 1);
@@ -879,7 +887,7 @@ describe('oputil config new and the RIP starter (#989)', function () {
                 noBranch(out);
                 assert.ok(errors.some(e => /RIP starter is not complete/.test(e)));
             } finally {
-                fs.renameSync(moved, source);
+                gfs.copyFileSync = realCopy;
             }
         });
 
