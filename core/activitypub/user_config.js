@@ -294,7 +294,9 @@ exports.getModule = class ActivityPubUserConfig extends MenuModule {
                     imageView.setText(apSettings.image);
                     iconView.setText(apSettings.icon);
 
-                    imageView.setFocus(true);
+                    //  through the form: shown again it still has its own focused
+                    //  view, and focusing ours directly would leave two
+                    this.viewControllers.images.switchFocus(MciViewIds.images.imageUrl);
 
                     return callback(null);
                 },
