@@ -87,6 +87,28 @@ function userStatAsCountString(client, statName, defaultValue) {
     return toNumberWithCommas(value);
 }
 
+//  as core/theme.js, for a session still on the placeholder theme, which has
+//  no helpers (a pre-login screen can show these codes)
+const DefaultMrcActivityIndicators = [' ', '░', '▒', '▓'];
+
+function themeIndicators(client, helperName, defaultIndicators) {
+    const helper = _.get(client, ['currentTheme', 'helpers', helperName]);
+    const indicators = _.isFunction(helper) ? helper() : null;
+    return Array.isArray(indicators) && indicators.length
+        ? indicators
+        : defaultIndicators;
+}
+
+function getMrcNetworkStats() {
+    return StatLog.getSystemStat(SysProps.MrcNetworkStats) || null;
+}
+
+//  String(), not toLocaleString(), as NT and TU: "1,234" reaches {MU} as text
+function mrcNetworkStat(name) {
+    const stats = getMrcNetworkStats();
+    return stats ? String(stats[name]) : '';
+}
+
 // lazy cache
 let cachedWebServer;
 function getWebServer() {
@@ -577,6 +599,45 @@ const PREDEFINED_MCI_GENERATORS = {
             return 'N/A';
         }
         return lastLogin.timestamp.format(client.currentTheme.helpers.getTimeFormat());
+    },
+
+    //
+    //  MRC network, as the MRC server last told the multiplexer (see
+    //  core/servers/chat/mrc_multiplexer.js). The numbers are empty while
+    //  the board is not connected to MRC.
+    //
+    MO: function mrcNetworkStatus(client) {
+        const indicators = themeIndicators(client, 'getMrcStatusIndicators', []);
+        return getMrcNetworkStats()
+            ? indicators[0] || 'Online'
+            : indicators[1] || 'Offline';
+    },
+    MN: function mrcBoardCount() {
+        return mrcNetworkStat('boardCount');
+    },
+    MR: function mrcRoomCount() {
+        return mrcNetworkStat('roomCount');
+    },
+    MU: function mrcUserCount() {
+        return mrcNetworkStat('userCount');
+    },
+    MV: function mrcActivityLevel() {
+        return mrcNetworkStat('activityLevel');
+    },
+    MI: function mrcActivityIndicator(client) {
+        const stats = getMrcNetworkStats();
+        if (!stats) {
+            return '';
+        }
+        //  a level past the last indicator shows the last one
+        const indicators = themeIndicators(
+            client,
+            'getMrcActivityIndicators',
+            DefaultMrcActivityIndicators
+        );
+        return String(
+            indicators[Math.min(stats.activityLevel, indicators.length - 1)] || ''
+        );
     },
 
     //

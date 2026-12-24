@@ -125,6 +125,14 @@ There are many predefined MCI codes that can be used anywhere on the system (pla
 | `IV` | Indicator as to whether the current user is **visible** or not. See also `getStatusVisibleIndicators()` in [Themes](themes.md) |
 | `PI` | Ingress bytes for the current process (since ENiGMA started up) |
 | `PE` | Egress bytes for the current process (since ENiGMA started up) |
+| `MO` | MRC network status: `Online` while the board has current statistics from the MRC server, `Offline` while it is not connected to MRC or the server has stopped answering. See `mrcStatusIndicators` in [Themes](themes.md) |
+| `MN` | Number of boards on the MRC network |
+| `MR` | Number of rooms on the MRC network |
+| `MU` | Number of users on the MRC network |
+| `MV` | MRC network activity level, from `0` (none) to `3` (high) |
+| `MI` | Indicator for the MRC network activity level. See `mrcActivityIndicators` in [Themes](themes.md) |
+
+The MRC codes (`MO`, `MN`, `MR`, `MU`, `MV`, `MI`) show what the MRC server last told the board's MRC multiplexer, which asks it every `chatServers.mrc.statsIntervalSeconds` seconds (default `60`; `0` never asks, and only the statistics asked for by MRC chat sessions are shown). While the board is not connected to MRC they are empty, except `MO`. In a [Status Bar](views/status_bar_view.md) view they stay up to date on screen.
 
 Some additional special case codes also exist:
 

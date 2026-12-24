@@ -500,6 +500,14 @@
                         },
                         "additionalProperties": false
                     }
+                },
+                "mrcActivityIndicators": {
+                    "description": "For the MI MCI code: one entry per MRC activity level, from 0 (none) up. A theme may override it in customization.defaults.",
+                    "type": "array"
+                },
+                "mrcStatusIndicators": {
+                    "description": "Two entries for the MO MCI code: connected to MRC, then not. A theme may override it in customization.defaults.",
+                    "type": "array"
                 }
             },
             "patternProperties": {
@@ -1516,6 +1524,12 @@
                             "minimum": 1,
                             "maximum": 65535,
                             "default": 5000
+                        },
+                        "statsIntervalSeconds": {
+                            "description": "How often the multiplexer asks the MRC server for its network statistics, shown by the MRC MCI codes (MO, MN, MR, MU, MV, MI). 0 never asks; anything under 10 is taken as 10.",
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 60
                         },
                         "infoDesc": {
                             "type": "string"

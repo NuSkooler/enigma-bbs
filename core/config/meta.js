@@ -319,6 +319,20 @@ module.exports = {
         type: 'string',
         description: 'Character echoed in place of a password.',
     },
+    //
+    //  Not in config_default.js: an array there would be merged with the
+    //  sysop's, not replaced by it. Defaults are in core/theme.js.
+    //
+    'theme.mrcStatusIndicators': {
+        type: 'array',
+        description:
+            'Two entries for the MO MCI code: connected to MRC, then not. A theme may override it in customization.defaults.',
+    },
+    'theme.mrcActivityIndicators': {
+        type: 'array',
+        description:
+            'For the MI MCI code: one entry per MRC activity level, from 0 (none) up. A theme may override it in customization.defaults.',
+    },
 
     //  ── Logging ──────────────────────────────────────────────────────────
     //  The rotatingFile block is handed to bunyan as a stream definition.
@@ -1125,6 +1139,13 @@ module.exports = {
         type: 'boolean',
         description:
             'With useSsl, require a valid certificate for serverHostname. Turn off only for a private server you trust.',
+    },
+    'chatServers.mrc.statsIntervalSeconds': {
+        type: 'number',
+        integer: true,
+        min: 0,
+        description:
+            'How often the multiplexer asks the MRC server for its network statistics, shown by the MRC MCI codes (MO, MN, MR, MU, MV, MI). 0 never asks; anything under 10 is taken as 10.',
     },
     'chatServers.mrc.infoDesc': { type: 'string' },
     'chatServers.mrc.infoSsh': { type: 'string' },

@@ -51,6 +51,11 @@ module.exports = {
     SystemLoadStats: 'system_load_stats', // object { average, current }; non-persistent
     ProcessTrafficStats: 'system_traffic_bytes_ingress', // object { ingress, egress }; non-persistent
 
+    //  object { boardCount, roomCount, userCount, activityLevel, timestamp } from the
+    //  MRC server's latest STATS answer, or null when not connected; non-persistent.
+    //  See core/servers/chat/mrc_multiplexer.js
+    MrcNetworkStats: 'mrc_network_stats',
+
     TotalUserCount: 'user_total_count', //  non-persistent
     NewUsersTodayCount: 'user_new_today_count', //  non-persistent
 };

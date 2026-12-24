@@ -48,6 +48,16 @@ function defaultsNode() {
                 type: NodeType.Array,
                 description: 'Two entries: visible, then not.',
             },
+            //  see core/theme.js getMrcStatusIndicators() and
+            //  getMrcActivityIndicators(), for the MRC MCI codes
+            mrcStatusIndicators: {
+                type: NodeType.Array,
+                description: 'Two entries for MO: connected to MRC, then not.',
+            },
+            mrcActivityIndicators: {
+                type: NodeType.Array,
+                description: 'For MI: one entry per MRC activity level, from 0 up.',
+            },
         },
     };
 }
