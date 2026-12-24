@@ -29,6 +29,8 @@ const TEMPLATE_DIR = paths.join(ROOT, 'misc/menu_templates');
 const STARTER_DIR = paths.join(ROOT, 'misc/atascii_starter');
 const PETSCII_STARTER_DIR = paths.join(ROOT, 'misc/petscii_starter');
 
+//  a Windows checkout may have CR LF line ends
+const lf = text => text.replace(/\r\n/g, '\n');
 const readHjson = path => hjson.parse(fs.readFileSync(path, 'utf8'));
 const tree = () => readHjson(paths.join(TEMPLATE_DIR, 'atascii.in.hjson'));
 const petsciiTree = () => readHjson(paths.join(TEMPLATE_DIR, 'petscii.in.hjson'));
@@ -633,7 +635,7 @@ describe('Connect menu branches for the starters (#593)', () => {
     });
 
     const loginText = () =>
-        fs.readFileSync(paths.join(TEMPLATE_DIR, 'login.in.hjson'), 'utf8');
+        lf(fs.readFileSync(paths.join(TEMPLATE_DIR, 'login.in.hjson'), 'utf8'));
 
     function nextFor(menus, emulation) {
         const ACS = require('../core/acs.js');
@@ -886,10 +888,11 @@ describe('oputil config new and the starters (#593)', function () {
         //  master's login: the stock template with master's PETSCII branch
         const login = out.file('login').toString('utf8');
         assert.equal(
-            login,
-            template('login')
-                .toString('utf8')
-                .replace(STOCK_TELNET_CONNECTED, MASTER_PETSCII_TELNET_CONNECTED)
+            lf(login),
+            lf(template('login').toString('utf8')).replace(
+                STOCK_TELNET_CONNECTED,
+                MASTER_PETSCII_TELNET_CONNECTED
+            )
         );
         assert.notEqual(login, template('login').toString('utf8'));
         assert.deepEqual(
