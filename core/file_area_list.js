@@ -520,7 +520,9 @@ exports.getModule = class FileAreaList extends MenuModule {
                                 return callback(null);
                             });
                         } else {
-                            descView.setText(self.currentFileEntry.desc);
+                            descView.setText(self.currentFileEntry.desc, undefined, {
+                                literal: true,
+                            });
                             return callback(null);
                         }
                     } else {
@@ -904,7 +906,9 @@ exports.getModule = class FileAreaList extends MenuModule {
                                     );
                                 } else {
                                     nfoView.setText(
-                                        self.currentFileEntry.entryInfo.descLong
+                                        self.currentFileEntry.entryInfo.descLong,
+                                        undefined,
+                                        { literal: true }
                                     );
                                     return callback(null);
                                 }

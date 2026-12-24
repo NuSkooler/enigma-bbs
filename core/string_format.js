@@ -13,6 +13,7 @@ const {
     formatCount,
     formatCountAbbr,
 } = require('./string_util.js');
+const PipeCodes = require('./pipe_codes');
 
 //  deps
 const _ = require('lodash');
@@ -386,6 +387,10 @@ module.exports = function format(fmt, obj, opts) {
                 }
 
                 tokens = tokenizeFormatSpec(formatSpec || '');
+
+                if (opts && opts.literalValues && _.isString(value)) {
+                    value = PipeCodes.escapeMci(value);
+                }
 
                 if (_.isNumber(value)) {
                     out += formatNumber(value, tokens);

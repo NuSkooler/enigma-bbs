@@ -4,6 +4,7 @@ const { getServer } = require('../listening_server');
 const Endpoints = require('./endpoint');
 const Actor = require('./actor');
 const stringFormat = require('../string_format');
+const { formatThemeText } = require('../predefined_mci');
 const { stripRowFields } = require('../string_util');
 const MultiLineEditTextView =
     require('../multi_line_edit_text_view').MultiLineEditTextView;
@@ -269,15 +270,22 @@ exports.getModule = class activityPubSocialManager extends MenuModule {
                 this.config.selectedActorInfoFormat || '{text}';
 
             if (view instanceof MultiLineEditTextView) {
-                view.setPipeText(stringFormat(selectedActorInfoFormat, actorInfo));
+                view.setPipeText(
+                    stringFormat(selectedActorInfoFormat, actorInfo, {
+                        literalValues: true,
+                    })
+                );
             } else {
                 //  one row: the actor's fields are cleaned before they are
                 //  filled in (see stripRowFields())
                 view.setText(
-                    stringFormat(
+                    formatThemeText(
+                        this.client,
                         selectedActorInfoFormat,
                         stripRowFields(actorInfo, this.client, { lineSpaces: false })
-                    )
+                    ),
+                    undefined,
+                    { formatted: true }
                 );
             }
         }

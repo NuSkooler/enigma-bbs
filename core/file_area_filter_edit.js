@@ -7,7 +7,7 @@ const ViewController = require('./view_controller.js').ViewController;
 const getSortedAvailableFileAreas =
     require('./file_base_area.js').getSortedAvailableFileAreas;
 const FileBaseFilters = require('./file_base_filter.js');
-const stringFormat = require('./string_format.js');
+const { formatThemeText } = require('./predefined_mci.js');
 const { stripRowFields } = require('./string_util.js');
 const UserProps = require('./user_property.js');
 
@@ -227,10 +227,10 @@ exports.getModule = class FileAreaFilterEdit extends MenuModule {
         return this.filtersArray[this.currentFilterIndex];
     }
 
-    setText(mciId, text) {
+    setText(mciId, text, options) {
         const view = this.viewControllers.editor.getView(mciId);
         if (view) {
-            view.setText(text);
+            view.setText(text, undefined, options);
         }
     }
 
@@ -240,10 +240,12 @@ exports.getModule = class FileAreaFilterEdit extends MenuModule {
             const activeFormat = this.menuConfig.config.activeFormat || '{name}';
             this.setText(
                 MciViewIds.editor.activeFilterInfo,
-                stringFormat(
+                formatThemeText(
+                    this.client,
                     activeFormat,
                     stripRowFields(activeFilter, this.client, { lineSpaces: false })
-                )
+                ),
+                { formatted: true }
             );
         }
     }
@@ -369,9 +371,9 @@ exports.getModule = class FileAreaFilterEdit extends MenuModule {
     loadDataForFilter(filterIndex) {
         const filter = this.filtersArray[filterIndex];
         if (filter) {
-            this.setText(MciViewIds.editor.searchTerms, filter.terms);
-            this.setText(MciViewIds.editor.tags, filter.tags);
-            this.setText(MciViewIds.editor.filterName, filter.name);
+            this.setText(MciViewIds.editor.searchTerms, filter.terms, { literal: true });
+            this.setText(MciViewIds.editor.tags, filter.tags, { literal: true });
+            this.setText(MciViewIds.editor.filterName, filter.name, { literal: true });
 
             this.setAreaIndexFromCurrentFilter();
             this.setSortByFromCurrentFilter();

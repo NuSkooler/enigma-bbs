@@ -23,11 +23,13 @@ const { getServer } = require('./listening_server');
 const { getShortVersion, getGitRevision } = require('./version.js');
 const os = require('os');
 const _ = require('lodash');
+const stringFormat = require('./string_format');
 const moment = require('moment');
 const async = require('async');
 
 exports.getPredefinedMCIValue = getPredefinedMCIValue;
 exports.getPredefinedMCIFormatObject = getPredefinedMCIFormatObject;
+exports.formatThemeText = formatThemeText;
 exports.init = init;
 
 function init(cb) {
@@ -648,4 +650,15 @@ function getPredefinedMCIFormatObject(client, text) {
     }
 
     return _.isEmpty(formatObj) ? null : formatObj;
+}
+
+function formatThemeText(client, format, fields) {
+    const values = Object.create(fields || null);
+    const predefined = getPredefinedMCIFormatObject(client, format);
+    _.forEach(predefined, (value, code) => {
+        if (undefined === _.get(fields, code)) {
+            values[code] = value;
+        }
+    });
+    return stringFormat(format, values, { client, literalValues: true });
 }

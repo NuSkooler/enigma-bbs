@@ -244,6 +244,7 @@ MCIViewFactory.prototype.createFromMCI = function (mci) {
             if (!MCIViewFactory.MovementCodes.includes(mci.code)) {
                 options.text = getPredefinedMCIValue(this.client, mci.code);
                 if (_.isString(options.text)) {
+                    options.literalText = true;
                     setWidth(0);
 
                     setOption(1, 'textStyle');

@@ -101,7 +101,7 @@ exports.getModule = class UserSSHKeyConfigModule extends MenuModule {
             infoLines.push('Current key: none on file.');
         }
 
-        infoView.setText(infoLines.join('\r\n'));
+        infoView.setText(infoLines.join('\r\n'), undefined, { literal: true });
     }
 
     showStatus(message) {

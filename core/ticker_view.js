@@ -113,12 +113,19 @@ class TickerView extends View {
         return this._rawText;
     }
 
-    setText(text) {
+    setText(text, redraw, options) {
         if (!text) {
             text = '';
         }
 
-        const formatObj = getPredefinedMCIFormatObject(this.client, text);
+        if (options?.literal) {
+            text = PipeCodes.escapeMci(text);
+        }
+
+        const formatObj =
+            !options?.literal &&
+            !options?.formatted &&
+            getPredefinedMCIFormatObject(this.client, text);
         if (formatObj) {
             text = stringFormat(text, formatObj);
         }

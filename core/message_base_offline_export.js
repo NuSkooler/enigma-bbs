@@ -505,7 +505,7 @@ module.exports = class MessageBaseOfflineExport extends MenuModule {
         const statusView = this.getView('main', MciViewIds.main.status);
         const updateStatus = status => {
             if (statusView) {
-                statusView.setText(status);
+                statusView.setText(status, undefined, { literal: true });
             }
         };
 

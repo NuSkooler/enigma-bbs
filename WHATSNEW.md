@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **Subjects, names and other user text are no longer read as tokens** ([#1268](https://github.com/NuSkooler/enigma-bbs/issues/1268)). A `{XX}` token or a pipe MCI code such as `|UN` in a message subject, user name, file name, BBS list entry, rumor or ActivityPub name could be replaced when shown, so `Hi {UN}` showed each reader their own name. Views and info formats now show them as written; pipe colour codes work as before. Node messages, page notices, sysop chat and string list items still expand pipe MCI codes. Tokens in your theme and menu text still work; tokens inside the values put into that text no longer do, including values taken from a module's `config`. No action needed; a mod that shows user text with `setText()` can pass `{ literal: true }` as the third argument.
+
 * **A scrolled sysop chat line keeps its colour** ([#1055](https://github.com/NuSkooler/enigma-bbs/issues/1055)). Once the pipe colour code had scrolled out of an input field on the left, the rest of the line was drawn in the default colour. The colour in effect at the left edge now carries into the visible part. No action needed. Thanks to Kernel-Hunter for the fix.
 
 * **FTN import reads the `CODEPAGE` kludge of an `IBMPC` message** ([#1307](https://github.com/NuSkooler/enigma-bbs/issues/1307)). A message marked `CHRS: IBMPC 2` was always read as CP437, so one that also said `CODEPAGE: 866` came out as the wrong letters. FTS-5003 says `CODEPAGE` overrides `IBMPC`, and import now follows it. Messages already stored do not change. No action needed. Thanks to Kernel-Hunter for the fix.
