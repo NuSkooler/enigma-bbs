@@ -715,7 +715,12 @@ function verifyFactor2_OTP(user, token, log, cb) {
 //  code checks out, the login is complete: the failed login count starts
 //  again, and a lock that had run out is cleared.
 //
-function loginFactor2_OTP(client, token, cb) {
+function loginFactor2_OTP(client, token, options, cb) {
+    if (!cb) {
+        cb = options;
+        options = {};
+    }
+    options = options || {};
     const user = client.user;
 
     //
@@ -737,21 +742,41 @@ function loginFactor2_OTP(client, token, cb) {
         return cb(notAwaiting());
     }
 
+    //  why the login must not go on, or null if it may
+    const setAside = () => {
+        //  another login owns this User now: leave it alone (#1288)
+        if (_.isFunction(options.isSuperseded) && options.isSuperseded()) {
+            return Errors.General(
+                'Superseded by another login',
+                ErrorReasons.ClientEnded
+            );
+        }
+        //  another code completed the login meanwhile (or it failed, and the
+        //  User was reset): this one is not a second login
+        return awaitingFactor2() ? null : notAwaiting();
+    };
+
     const allowLogin = () => {
+        //  checked before the count is cleared too: |user| may be another
+        //  account by now
+        const before = setAside();
+        if (before) {
+            return cb(before);
+        }
+
         user.clearFailedLogins(err => {
             if (err) {
                 client.log.warn({ error: err.message }, 'Failed to unlock account');
             }
-            //  another code completed the login meanwhile (or it failed,
-            //  and the User was reset): this one is not a second login
-            if (!awaitingFactor2()) {
-                return cb(notAwaiting());
+            const after = setAside();
+            if (after) {
+                return cb(after);
             }
             user.authFactor = User.AuthFactors.Factor2;
             user.authenticated = true;
             //  UserLogin went out at the end of factor 1 (see userLogin());
             //  if recording the login fails, the User is reset (#1182)
-            return completeLogin(client, cb);
+            return completeLogin(client, options, cb);
         });
     };
 
