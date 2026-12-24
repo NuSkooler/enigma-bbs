@@ -156,6 +156,9 @@ function Client(/*input, output*/) {
     const inputDecoderHost = {
         isNixTerm: () => self.term.isNixTerm(),
 
+        //  the caller types in what the caller is sent (#1394)
+        encoding: () => self.term.outputEncoding,
+
         //  input the decoder delivered from a timer (a held start of a
         //  RIPscrip reply that was not one) failed in a key handler
         reportError: err => {
