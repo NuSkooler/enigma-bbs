@@ -11,6 +11,7 @@ const {
     stripRowControls,
     stripRowFields,
     stylizeString,
+    stripAllControlCodes,
 } = require('./string_util.js');
 const FrameClock = require('./frame_clock.js');
 const {
@@ -88,6 +89,25 @@ const ANSI_ONLY = { dialect: 'ansi' };
 //
 const FOCUS_FRAME_MODES = ['loop', 'pingpong'];
 
+//
+//  Skipped items
+//
+//      skipEmptyItems: true                //  blank items are separator lines
+//      items: [ "Doors", "", { text: "-- chat --", selectable: false }, "Quit" ]
+//
+//  Focus movement (cursor keys, Page Up / Down, Home / End), the initial
+//  focus, focusItemIndex and hot keys pass over an item that has
+//  `selectable: false` and, with skipEmptyItems, one whose text is blank
+//  once its colour codes are gone: a separator line drawn as an item of
+//  its own. Movement wraps as it does for any item. If every item is
+//  skipped, focus stays where it is and Enter submits nothing. The
+//  subclass moves the focus; it opts in with skipItemsSupported() (VM,
+//  HM). Neither option set (the default): every item can be focused, as
+//  before.
+//
+const isBlankItemText = text =>
+    null == text || '' === stripAllControlCodes(String(text)).trim();
+
 class MenuView extends View {
     constructor(options) {
         options.acceptsFocus = miscUtil.valueWithDefault(options.acceptsFocus, true);
@@ -96,6 +116,7 @@ class MenuView extends View {
         super(options);
 
         this.disablePipe = options.disablePipe || false;
+        this.skipEmptyItems = true === options.skipEmptyItems;
 
         if (options.items) {
             this.setItems(options.items);
@@ -115,6 +136,7 @@ class MenuView extends View {
         this.focusedItemIndex = options.focusedItemIndex || 0;
         this.focusedItemIndex =
             this.items.length > this.focusedItemIndex ? this.focusedItemIndex : 0;
+        this._skipFocusedItem();
 
         this.itemSpacing = _.isNumber(options.itemSpacing) ? options.itemSpacing : 0;
         this.itemHorizSpacing = _.isNumber(options.itemHorizSpacing)
@@ -493,11 +515,92 @@ class MenuView extends View {
         }
     }
 
+    //  ── Skipped items ────────────────────────────────────────────────────────
+
+    //  Subclasses that move the focus past skipped items say so
+    skipItemsSupported() {
+        return false;
+    }
+
+    //  True if focus passes over item |index| (see Skipped items, above)
+    isItemSkipped(index) {
+        const item = this.items[index];
+        if (!item || !this.skipItemsSupported()) {
+            return false;
+        }
+        if (false === item.selectable) {
+            return true;
+        }
+        return this.skipEmptyItems && isBlankItemText(item.text);
+    }
+
+    hasSkippedItems() {
+        if (!this.skipItemsSupported() || (!this.skipEmptyItems && !this.complexItems)) {
+            return false; //  string items with no skipEmptyItems: none, quickly
+        }
+        return this.items.some((item, i) => this.isItemSkipped(i));
+    }
+
+    _isFocusable(index) {
+        return !!this.items[index] && !this.isItemSkipped(index);
+    }
+
+    //  The first item at or after |from| focus can land on; -1 if none
+    _firstFocusable(from = 0) {
+        for (let i = Math.max(0, from); i < this.items.length; ++i) {
+            if (this._isFocusable(i)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    //  The last item at or before |from| focus can land on; -1 if none
+    _lastFocusable(from = this.items.length - 1) {
+        for (let i = Math.min(from, this.items.length - 1); i >= 0; --i) {
+            if (this._isFocusable(i)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    //  One step from |from| in |dir| (1 or -1), wrapping at the ends, past
+    //  skipped items: the item the cursor keys move to. Bounded by the item
+    //  count, so a list with nothing to focus gives -1 rather than looping.
+    _stepFocusable(from, dir) {
+        const count = this.items.length;
+        for (let step = 1; step <= count; ++step) {
+            const i = (((from + dir * step) % count) + count) % count;
+            if (this._isFocusable(i)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    //  The focused item, if skipped, moves to the next one that is not (a
+    //  leading separator), else to the one before (a trailing one). With
+    //  nothing to focus, or nothing skipped, it stays.
+    _skipFocusedItem() {
+        if (!this.hasSkippedItems() || this._isFocusable(this.focusedItemIndex)) {
+            return;
+        }
+        let index = this._firstFocusable(this.focusedItemIndex);
+        if (-1 === index) {
+            index = this._lastFocusable(this.focusedItemIndex);
+        }
+        if (-1 !== index) {
+            this.focusedItemIndex = index;
+        }
+    }
+
+    //  hot keys that point at a skipped item are ignored
     getHotKeyItemIndex(ch) {
         if (ch && this.hotKeys) {
             const keyIndex =
                 this.hotKeys[this.caseInsensitiveHotKeys ? ch.toLowerCase() : ch];
-            if (_.isNumber(keyIndex)) {
+            if (_.isNumber(keyIndex) && !this.isItemSkipped(keyIndex)) {
                 return keyIndex;
             }
         }
@@ -556,6 +659,8 @@ class MenuView extends View {
                 this.itemFormat = this.itemFormat || '{text}';
             }
 
+            this._skipFocusedItem();
+
             this.invalidateRenderCache();
             this._focusFrameItemsChanged();
         }
@@ -607,6 +712,7 @@ class MenuView extends View {
         });
 
         this.sorted = true;
+        this._skipFocusedItem();
         //  cached by index, and the items moved
         this.invalidateRenderCache();
         this._focusFrameItemsChanged();
@@ -623,6 +729,7 @@ class MenuView extends View {
         if (this.focusedItemIndex >= index) {
             this.focusedItemIndex = Math.max(this.focusedItemIndex - 1, 0);
         }
+        this._skipFocusedItem();
 
         //  the whole cache: the entries after |index| moved down one, so
         //  each would draw the item that used to be there (#1160)
@@ -686,6 +793,7 @@ class MenuView extends View {
         this.focusedItemIndex = this.items.length
             ? Math.min(Math.max(index, 0), this.items.length - 1)
             : 0;
+        this._skipFocusedItem();
         this._focusFrameIndexSet();
     }
 
@@ -701,6 +809,16 @@ class MenuView extends View {
             if (true === this.hotKeySubmit) {
                 this.emit('action', 'accept');
             }
+        }
+
+        //  focus is on a skipped item only when every item is skipped:
+        //  there is nothing to select, so Enter submits nothing
+        if (
+            key &&
+            this.isItemSkipped(this.focusedItemIndex) &&
+            this.isKeyMapped('accept', key.name)
+        ) {
+            return this.emit('key press', ch, key);
         }
 
         super.onKeyPress(ch, key);
@@ -824,6 +942,7 @@ class MenuView extends View {
                 break;
             case 'focusItemIndex':
                 this.focusedItemIndex = value;
+                this._skipFocusedItem();
                 this.invalidateRenderCache();
                 this._focusFrameIndexSet();
                 break;
@@ -836,6 +955,12 @@ class MenuView extends View {
 
             case 'sort':
                 this.setSort(value);
+                break;
+
+            case 'skipEmptyItems':
+                this.skipEmptyItems = true === value;
+                this._skipFocusedItem();
+                this.invalidateRenderCache();
                 break;
         }
 

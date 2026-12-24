@@ -61,6 +61,7 @@ everything above **plus** the following. The Table View does not support
 | `itemHorizSpacing` | Horizontal spacing between items where the view lays out in columns |
 | `textOverflow` | String used to indicate a truncated item, e.g. `"..."` |
 | `sort` | Sort the items. `true` sorts on the displayed text, or supply a key name to sort on that field |
+| `skipEmptyItems` | If `true`, items whose text is blank are separator lines: the cursor keys, Page Up, Page Down, Home, End, hot keys and the first focus pass over them. Vertical and Horizontal only. See **Separators and Unselectable Items** below |
 
 :::note
 Both tables are derived from `View` and `MenuView` in `core/`, so anything listed
@@ -104,6 +105,34 @@ element can be omitted and the items given as a plain list:
 ```hjson
 items: [ "First item", "Second item", "Third Item" ]
 ```
+
+### Separators and Unselectable Items
+
+In the [Vertical](vertical_menu_view.md) and [Horizontal](horizontal_menu_view.md)
+menu views an item can be passed over by focus: the cursor keys, Page Up, Page
+Down, Home and End move past it (wrapping at the ends as usual), the first focus
+and `focusItemIndex` move on to the next item that can be focused (or the one
+before, at the end of the list), and a hot key that points at it does nothing.
+That is an item with `selectable: false`, or, with `skipEmptyItems: true`, any
+item whose text is blank once its colour codes are gone.
+
+A blank item is a separator line. `itemSpacing` puts the same gap between every
+pair of items, so to leave one empty row in a list, as a box ported from Mystic
+does with an empty entry, make it an item of its own:
+
+```hjson
+VM1: {
+  skipEmptyItems: true
+  items: [ "1- BBSLink", "2- Door Party", "", "Q- Return to menu" ]
+}
+```
+
+Down from `2- Door Party` goes straight to `Q- Return to menu`. A heading can be
+kept from focus the same way: `{ text: "-- Chat --", selectable: false }`.
+
+If every item is passed over, focus stays where it is and Enter submits nothing.
+Without either setting every item can be focused, blank ones included. The
+[Table View](table_view.md) has its own `selectable` and group rows.
 
 ### Animated Focused Item
 
@@ -392,6 +421,8 @@ classDiagram
         +focusLast()
         +setHotKeys(keys)
         +setSort(sort)
+        +skipEmptyItems bool
+        +isItemSkipped(index)
     }
 
     class HorizontalMenuView {

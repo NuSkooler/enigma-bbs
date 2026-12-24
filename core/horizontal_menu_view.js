@@ -175,6 +175,10 @@ class HorizontalMenuView extends MenuView {
         return true;
     }
 
+    skipItemsSupported() {
+        return true;
+    }
+
     //  Laid out, on the terminal, and drawn as the focused item
     isFocusItemFrameVisible(index) {
         const item = this.items[index];
@@ -234,12 +238,13 @@ class HorizontalMenuView extends MenuView {
         this.positionCacheExpired = true;
     }
 
+    //  Moves pass over skipped items (see MenuView) and wrap at the ends
     focusNext() {
-        if (this.items.length - 1 === this.focusedItemIndex) {
-            this.focusedItemIndex = 0;
-        } else {
-            this.focusedItemIndex++;
+        const target = this._stepFocusable(this.focusedItemIndex, 1);
+        if (-1 === target) {
+            return; //  empty, or every item skipped
         }
+        this.focusedItemIndex = target;
 
         //  :TODO: Optimize this in cases where we only need to redraw two items. Always the case now, somtimes
         this.redraw();
@@ -248,11 +253,11 @@ class HorizontalMenuView extends MenuView {
     }
 
     focusPrevious() {
-        if (0 === this.focusedItemIndex) {
-            this.focusedItemIndex = this.items.length - 1;
-        } else {
-            this.focusedItemIndex--;
+        const target = this._stepFocusable(this.focusedItemIndex, -1);
+        if (-1 === target) {
+            return; //  empty, or every item skipped
         }
+        this.focusedItemIndex = target;
 
         //  :TODO: Optimize this in cases where we only need to redraw two items. Always the case now, somtimes
         this.redraw();

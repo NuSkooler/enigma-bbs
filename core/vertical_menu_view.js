@@ -50,6 +50,20 @@ class VerticalMenuView extends MenuView {
         };
     }
 
+    //  |index| as the top of the window, moved up over the skipped items
+    //  right above it (a separator, a heading) while |index| stays in view
+    _windowTopFor(index) {
+        let top = index;
+        while (
+            top > 0 &&
+            this.isItemSkipped(top - 1) &&
+            index - (top - 1) < this.maxVisibleItems
+        ) {
+            --top;
+        }
+        return top;
+    }
+
     autoAdjustHeightIfEnabled() {
         if (this.autoAdjustHeight) {
             this.dimens.height =
@@ -64,7 +78,8 @@ class VerticalMenuView extends MenuView {
     updateViewVisibleItems() {
         this.maxVisibleItems = Math.ceil(this.dimens.height / (this.itemSpacing + 1));
 
-        const topIndex = (this.focusItemAtTop ? this.focusedItemIndex : 0) || 0;
+        const topIndex =
+            (this.focusItemAtTop ? this._windowTopFor(this.focusedItemIndex) : 0) || 0;
 
         this.viewWindow = this._windowFromTop(topIndex);
     }
@@ -150,6 +165,10 @@ class VerticalMenuView extends MenuView {
     }
 
     focusItemFramesSupported() {
+        return true;
+    }
+
+    skipItemsSupported() {
         return true;
     }
 
@@ -256,13 +275,14 @@ class VerticalMenuView extends MenuView {
         super.setFocusItemIndex(index); //  sets this.focusedItemIndex, clamped
 
         //  use the clamped value, not the caller's raw |index|
+        const topIndex =
+            (this.focusItemAtTop ? this._windowTopFor(this.focusedItemIndex) : 0) || 0;
         const remainAfterFocus = this.focusItemAtTop
-            ? this.items.length - this.focusedItemIndex
+            ? this.items.length - topIndex
             : this.items.length;
 
         if (remainAfterFocus >= this.maxVisibleItems) {
             //  enough items below focus to fill a full window — anchor at focus
-            const topIndex = (this.focusItemAtTop ? this.focusedItemIndex : 0) || 0;
             this.viewWindow = this._windowFromTop(topIndex);
         } else {
             //  near the end of the list — anchor window to show as many items as possible
@@ -353,24 +373,33 @@ class VerticalMenuView extends MenuView {
         this.drawItem(this.focusedItemIndex);
     }
 
+    //  Moves pass over skipped items (see MenuView); with none, one step
     focusNext() {
         if (!this.items.length) {
             return; //  nothing to move to; don't emit a bogus index update
         }
 
-        if (this.items.length - 1 === this.focusedItemIndex) {
+        const target = this._stepFocusable(this.focusedItemIndex, 1);
+        if (-1 === target) {
+            return; //  every item is skipped: nothing to move to
+        }
+
+        if (target <= this.focusedItemIndex) {
             //  wrap-around: viewWindow changes — full redraw
-            this.focusedItemIndex = 0;
-            this.viewWindow = this._windowFromTop(0);
+            this.focusedItemIndex = target;
+            this.viewWindow = this._windowFromTop(
+                target < this.maxVisibleItems ? 0 : this._windowTopFor(target)
+            );
             this.redraw();
         } else {
             const prevIndex = this.focusedItemIndex;
-            this.focusedItemIndex++;
+            this.focusedItemIndex = target;
 
             if (this.focusedItemIndex > this.viewWindow.bottom) {
                 //  scrolled — full redraw
-                this.viewWindow.top++;
-                this.viewWindow.bottom++;
+                const by = this.focusedItemIndex - this.viewWindow.bottom;
+                this.viewWindow.top += by;
+                this.viewWindow.bottom += by;
                 this.redraw();
             } else {
                 //  focus moved within the visible window — redraw only the two changed items
@@ -386,19 +415,33 @@ class VerticalMenuView extends MenuView {
             return; //  nothing to move to; don't emit a bogus index update
         }
 
-        if (0 === this.focusedItemIndex) {
+        const target = this._stepFocusable(this.focusedItemIndex, -1);
+        if (-1 === target) {
+            return; //  every item is skipped: nothing to move to
+        }
+
+        if (target >= this.focusedItemIndex) {
             //  wrap-around: viewWindow changes — full redraw
-            this.focusedItemIndex = this.items.length - 1;
+            this.focusedItemIndex = target;
             this.viewWindow = this._windowToBottom();
+            if (target < this.viewWindow.top) {
+                //  more skipped items after it than the window holds
+                this.viewWindow = this._windowFromTop(this._windowTopFor(target));
+            }
             this.redraw();
         } else {
             const prevIndex = this.focusedItemIndex;
-            this.focusedItemIndex--;
+            this.focusedItemIndex = target;
 
-            if (this.focusedItemIndex < this.viewWindow.top) {
+            //  skipped items right above the new focus (a separator)
+            //  scroll into view with it
+            const newTop = Math.min(this.viewWindow.top, this._windowTopFor(target));
+
+            if (newTop < this.viewWindow.top) {
                 //  scrolled — full redraw
-                this.viewWindow.top--;
-                this.viewWindow.bottom--;
+                const by = this.viewWindow.top - newTop;
+                this.viewWindow.top -= by;
+                this.viewWindow.bottom -= by;
 
                 //  when scrolling up from a partial last page, expand the window
                 //  to show as many items as possible below the new top
@@ -420,63 +463,69 @@ class VerticalMenuView extends MenuView {
     }
 
     focusPreviousPageItem() {
-        if (!this.items.length) {
-            return;
+        const first = this._firstFocusable();
+        if (-1 === first) {
+            return; //  empty, or every item skipped
         }
 
         //
         //  Jump to current - up to page size or top
         //  If already at the top, jump to bottom
         //
-        if (0 === this.focusedItemIndex) {
+        if (this.focusedItemIndex <= first) {
             return this.focusPrevious(); //  will jump to bottom
         }
 
-        const index = Math.max(this.focusedItemIndex - this.maxVisibleItems, 0);
+        const candidate = Math.max(this.focusedItemIndex - this.maxVisibleItems, 0);
+        const index = this._lastFocusable(candidate);
 
-        this.setFocusItemIndex(index);
+        this.setFocusItemIndex(-1 === index ? first : index);
 
         return super.focusPreviousPageItem();
     }
 
     focusNextPageItem() {
-        if (!this.items.length) {
-            return;
+        const last = this._lastFocusable();
+        if (-1 === last) {
+            return; //  empty, or every item skipped
         }
 
         //
         //  Jump to current + up to page size or bottom
         //  If already at the bottom, jump to top
         //
-        if (this.items.length - 1 === this.focusedItemIndex) {
+        if (this.focusedItemIndex >= last) {
             return this.focusNext(); //  will jump to top
         }
 
-        const index = Math.min(
+        const candidate = Math.min(
             this.focusedItemIndex + this.maxVisibleItems,
             this.items.length - 1
         );
+        const index = this._firstFocusable(candidate);
 
-        this.setFocusItemIndex(index);
+        this.setFocusItemIndex(-1 === index ? last : index);
 
         return super.focusNextPageItem();
     }
 
     focusFirst() {
-        if (!this.items.length) {
+        const first = this._firstFocusable();
+        if (-1 === first) {
             return;
         }
 
-        this.setFocusItemIndex(0);
+        this.setFocusItemIndex(first);
         return super.focusFirst();
     }
 
     focusLast() {
-        if (!this.items.length) {
+        const last = this._lastFocusable();
+        if (-1 === last) {
             return;
         }
 
-        this.setFocusItemIndex(this.items.length - 1);
+        this.setFocusItemIndex(last);
         return super.focusLast();
     }
 
@@ -501,6 +550,10 @@ class VerticalMenuView extends MenuView {
     setPropertyValue(propName, value) {
         if (propName === 'focusItemAtTop' && _.isBoolean(value)) {
             this.focusItemAtTop = value;
+        }
+
+        if (propName === 'skipEmptyItems') {
+            this.positionCacheExpired = true; //  the window may start elsewhere
         }
 
         super.setPropertyValue(propName, value);
