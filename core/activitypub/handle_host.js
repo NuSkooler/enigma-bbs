@@ -6,9 +6,10 @@ const encodedLabel = /(?:^|\.)xn--/i;
 
 //  Only display a decoded label if we can verify it uses a single script.
 //  Start with the Unicode TR39 recommended scripts; unknowns stay in ASCII.
+//  Armenian is left out: labels such as օօօ or ոսս read as Latin.
 const singleScripts = (
     'Latin Cyrillic Greek Han Hangul Hiragana Katakana Bopomofo Arabic Hebrew ' +
-    'Armenian Bengali Devanagari Ethiopic Georgian Gujarati Gurmukhi Kannada ' +
+    'Bengali Devanagari Ethiopic Georgian Gujarati Gurmukhi Kannada ' +
     'Khmer Lao Malayalam Myanmar Oriya Sinhala Tamil Telugu Thaana Thai Tibetan'
 )
     .split(' ')

@@ -146,6 +146,16 @@ describe('actorUrlToHandle()', function () {
         );
     });
 
+    it('keeps every Armenian label in punycode', () => {
+        for (const [host, ascii] of [
+            ['օօօ.com', 'xn--zbbaa.com'],
+            ['ոսս.com', 'xn--mbbka.com'],
+            ['հայաստան.example', 'xn--y9aaa1d0ai1cq.example'],
+        ]) {
+            assert.equal(actorUrlToHandle(`https://${host}/@alice`), `@alice@${ascii}`);
+        }
+    });
+
     it('shows distinct scripts in separate labels and ignores digits and hyphens', () => {
         assert.equal(
             actorUrlToHandle('https://книга-2.παράδειγμα.例子/@alice'),
