@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **A file replaced by a TIC is dequeued from every outbound flavour the mailer sends from** ([#1046](https://github.com/NuSkooler/enigma-bbs/issues/1046)). When a TIC's `Replaces` or `oputil fb hatch --replaces` superseded a file, only the flow file of the downlink's current `exportType` was cleaned. A copy queued before `exportType` was changed stayed queued with its old TIC, and pointed at a missing file when the replacement had another name. The `.ilo`, `.clo`, `.dlo`, `.flo` and `.hlo` files are now all checked. References left behind before this change are not cleaned up; `oputil bso prune ADDRESS --yes` removes those whose file is gone.
+
 * **A scrolled sysop chat line keeps its colour** ([#1055](https://github.com/NuSkooler/enigma-bbs/issues/1055)). Once the pipe colour code had scrolled out of an input field on the left, the rest of the line was drawn in the default colour. The colour in effect at the left edge now carries into the visible part. No action needed. Thanks to Kernel-Hunter for the fix.
 
 * **FTN import reads the `CODEPAGE` kludge of an `IBMPC` message** ([#1307](https://github.com/NuSkooler/enigma-bbs/issues/1307)). A message marked `CHRS: IBMPC 2` was always read as CP437, so one that also said `CODEPAGE: 866` came out as the wrong letters. FTS-5003 says `CODEPAGE` overrides `IBMPC`, and import now follows it. Messages already stored do not change. No action needed. Thanks to Kernel-Hunter for the fix.
