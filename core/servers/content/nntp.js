@@ -47,6 +47,9 @@ const { LRUCache: LRU } = require('lru-cache');
 const paths = require('path');
 const tls = require('tls');
 const { performance } = require('perf_hooks');
+const { Readable } = require('stream');
+const { setImmediate } = require('timers/promises');
+const { promisify } = require('util');
 
 //
 //  Network News Transfer Protocol (NNTP)
@@ -900,54 +903,48 @@ class NNTPServer extends NNTPServerBase {
         });
     }
 
-    _getRange(session, first, last /*options*/) {
-        return new Promise(resolve => {
-            //
-            //  Build an array of message objects that can later
-            //  be used with the various _build* methods.
-            //
-            //  :TODO: Handle |options|
-            if (!this.isGroupSelected(session)) {
-                return resolve(null);
+    async _getRange(session, first, last /*options*/) {
+        //
+        //  A stream of message objects that can later be used with the
+        //  various _build* methods.
+        //
+        //  :TODO: Handle |options|
+        if (!this.isGroupSelected(session)) {
+            return null;
+        }
+
+        const { group, groupInfo } = session;
+        const range = groupInfo.messageList.filter(
+            m => m.areaTag === groupInfo.areaTag && m.index >= first && m.index <= last
+        );
+
+        //  the client may select another group while this is being sent
+        return Readable.from(this._loadRange({ group, groupInfo }, range), {
+            highWaterMark: 1,
+        });
+    }
+
+    async *_loadRange(session, range) {
+        for (const { messageUuid, index } of range) {
+            //  loading and preparing are synchronous: let other callers run
+            await setImmediate();
+
+            const message = new Message();
+            try {
+                await promisify(message.load).call(message, { uuid: messageUuid });
+            } catch (err) {
+                this.log.debug(
+                    { error: err.message, messageUuid },
+                    'Skipping message that failed to load'
+                );
+                continue;
             }
 
-            const uuids = session.groupInfo.messageList
-                .filter(m => {
-                    if (m.areaTag !== session.groupInfo.areaTag) {
-                        return false;
-                    }
-                    if (m.index < first || m.index > last) {
-                        return false;
-                    }
-                    return true;
-                })
-                .map(m => {
-                    return { uuid: m.messageUuid, index: m.index };
-                });
-
-            asyncMap(
-                uuids,
-                (msgInfo, nextMessageUuid) => {
-                    const message = new Message();
-                    message.load({ uuid: msgInfo.uuid }, err => {
-                        if (err) {
-                            return nextMessageUuid(err);
-                        }
-
-                        message.index = msgInfo.index;
-
-                        this.populateNNTPHeaders(session, message, () => {
-                            this.prepareMessageBody(message, () => {
-                                return nextMessageUuid(null, message);
-                            });
-                        });
-                    });
-                },
-                (err, messages) => {
-                    return resolve(err ? null : messages);
-                }
-            );
-        });
+            message.index = index;
+            await promisify(this.populateNNTPHeaders).call(this, session, message);
+            await promisify(this.prepareMessageBody).call(this, message);
+            yield message;
+        }
     }
 
     _selectGroup(session, groupName) {

@@ -101,7 +101,9 @@ function enterOrKick(callingMenu, cb) {
 //  exception is only logged) must not keep the caller from logging in on
 //  that connection. The hold is therefore only for the menu that started
 //  the step, and for at most loginInFlightMaxMs(): a step from another menu
-//  (the caller has moved on), or one submitted after that, goes ahead.
+//  (the caller has moved on), or one submitted after that, goes ahead. The
+//  step it replaces is superseded: it is not to touch the connection's User
+//  from then on (#1288).
 //  Until then the menu that started it is held as its own form is (see
 //  ViewController.handleActionWrapper()).
 //
@@ -122,8 +124,9 @@ function loginInFlightMaxMs() {
 }
 
 //
-//  Starts a login on |callingMenu|'s client: returns the function that ends
-//  it, or null if another login holds the client.
+//  Starts a login on |callingMenu|'s client: returns |end|, which ends it,
+//  and |isSuperseded|, true once another login has taken the client over, or
+//  null if another login holds the client.
 //
 function beginLogin(callingMenu) {
     const client = callingMenu.client;
@@ -142,11 +145,15 @@ function beginLogin(callingMenu) {
 
     const login = { menu: callingMenu, startedAt: now };
     loginsInFlight.set(client, login);
-    return () => {
-        //  not a later login's hold (see above)
-        if (loginsInFlight.get(client) === login) {
-            loginsInFlight.delete(client);
-        }
+    const isSuperseded = () => loginsInFlight.get(client) !== login;
+    return {
+        isSuperseded,
+        end: () => {
+            //  not a later login's hold (see above)
+            if (!isSuperseded()) {
+                loginsInFlight.delete(client);
+            }
+        },
     };
 }
 
@@ -159,7 +166,7 @@ function beginLogin(callingMenu) {
 const loginsCompleted = new WeakSet();
 
 //
-//  Runs a login step, |step(done)|, on |callingMenu|'s client unless the
+//  Runs a login step, |step(done, isSuperseded)|, on |callingMenu|'s client unless the
 //  login has completed or another step holds the client, and sends the
 //  caller on from its answer.
 //
@@ -171,15 +178,15 @@ function loginStep(callingMenu, cb, step) {
         return cb(null);
     }
 
-    const endLogin = beginLogin(callingMenu);
-    if (!endLogin) {
+    const attempt = beginLogin(callingMenu);
+    if (!attempt) {
         client.log.info('Login ignored: another login is under way on this connection');
         return cb(null);
     }
 
     try {
         step(err => {
-            endLogin();
+            attempt.end();
 
             if (err) {
                 return handleAuthFailures(callingMenu, err, cb);
@@ -192,20 +199,21 @@ function loginStep(callingMenu, cb, step) {
 
             //  success!
             return enterOrKick(callingMenu, cb);
-        });
+        }, attempt.isSuperseded);
     } catch (e) {
-        endLogin();
+        attempt.end();
         throw e;
     }
 }
 
 function login(callingMenu, formData, extraArgs, cb) {
     cb = cb || _.noop;
-    return loginStep(callingMenu, cb, done =>
+    return loginStep(callingMenu, cb, (done, isSuperseded) =>
         userLogin(
             callingMenu.client,
             formData.value.username,
             formData.value.password,
+            { isSuperseded },
             done
         )
     );
@@ -213,8 +221,8 @@ function login(callingMenu, formData, extraArgs, cb) {
 
 function login2FA_OTP(callingMenu, formData, extraArgs, cb) {
     cb = cb || _.noop;
-    return loginStep(callingMenu, cb, done =>
-        loginFactor2_OTP(callingMenu.client, formData.value.token, done)
+    return loginStep(callingMenu, cb, (done, isSuperseded) =>
+        loginFactor2_OTP(callingMenu.client, formData.value.token, { isSuperseded }, done)
     );
 }
 
