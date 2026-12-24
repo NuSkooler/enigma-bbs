@@ -786,9 +786,13 @@ describe('account lockout (users.failedLogin)', function () {
         let savedModules;
         let menuMethods;
         let otpModule;
+        let loginModule;
 
         const stubs = {
-            './theme.js': { setClientTheme: () => {} },
+            './theme.js': {
+                setClientTheme: () => {},
+                getPreLoginThemeId: () => 'default',
+            },
             './client_connections.js': { clientConnections: [] },
             './logger.js': { log: { child: () => makeLog() } },
             './message_area.js': {
@@ -835,7 +839,7 @@ describe('account lockout (users.failedLogin)', function () {
                 return originalLoad(request, parent, isMain);
             };
             try {
-                require(paths[0]);
+                loginModule = require(paths[0]);
                 otpModule = require(paths[1]);
                 menuMethods = require(paths[2]);
             } finally {
@@ -1270,6 +1274,266 @@ describe('account lockout (users.failedLogin)', function () {
                 });
                 assert.deepEqual(await menuOTP(client, rightCode(), {}), {
                     logoff: true,
+                });
+            });
+
+            //  as 0.7.0 shipped them, for mods that call them
+            it('completeLogin() takes a callback with no options', async () => {
+                const { username } = addUser();
+                const client = newClient();
+                await new Promise((resolve, reject) =>
+                    client.user.authenticateFactor1(
+                        {
+                            username,
+                            password: RightPass,
+                            type: User.AuthFactor1Types.Password,
+                        },
+                        err => (err ? reject(err) : resolve())
+                    )
+                );
+                const err = await new Promise(resolve =>
+                    loginModule.completeLogin(client, resolve)
+                );
+                assert.ifError(err);
+            });
+
+            it('loginFactor2_OTP() takes options left undefined', async () => {
+                const { username } = addUser(otpProps());
+                const client = await afterFactor1(username);
+                const err = await new Promise(resolve =>
+                    otpModule.loginFactor2_OTP(client, rightCode(), undefined, resolve)
+                );
+                assert.ifError(err);
+                assert.equal(client.user.isAuthenticated(), true);
+            });
+
+            //  a step from another menu sets the one under way aside (#1288)
+            describe('a login set aside by another menu', () => {
+                const menu = (client, onNext = () => {}) => ({
+                    client,
+                    menuConfig: { config: {} },
+                    gotoMenu: (name, cb) => cb(null),
+                    prevMenu: cb => cb(null),
+                    nextMenu: cb => {
+                        onNext();
+                        cb(null);
+                    },
+                });
+                const passwordStep = (client, username, onNext) =>
+                    new Promise(resolve =>
+                        menuMethods.login(
+                            menu(client, onNext),
+                            { value: { username, password: RightPass } },
+                            {},
+                            resolve
+                        )
+                    );
+                const codeStep = (client, token = rightCode()) =>
+                    new Promise(resolve =>
+                        menuMethods.login2FA_OTP(
+                            menu(client),
+                            { value: { token } },
+                            {},
+                            resolve
+                        )
+                    );
+
+                //  the first password check from here on finishes |ms| late
+                function slowFirstCheck(ms) {
+                    const derive = User.generatePasswordDerivedKey;
+                    User.generatePasswordDerivedKey = (...args) => {
+                        User.generatePasswordDerivedKey = derive;
+                        setTimeout(() => derive.apply(User, args), ms);
+                    };
+                    return () => (User.generatePasswordDerivedKey = derive);
+                }
+
+                function newMenuClient() {
+                    const client = newClient();
+                    client.session.uniqueId = 'set-aside';
+                    client.acs = {
+                        hasMessageConfRead: () => true,
+                        hasMessageAreaRead: () => true,
+                        hasFileAreaRead: () => true,
+                    };
+                    client.term = { write: () => {} };
+                    return client;
+                }
+
+                it('does not overwrite the User the other login filled in', async () => {
+                    const first = addUser();
+                    const second = addUser();
+                    const client = newMenuClient();
+                    const restore = slowFirstCheck(300);
+                    try {
+                        await Promise.all([
+                            passwordStep(client, first.username),
+                            passwordStep(client, second.username),
+                        ]);
+                    } finally {
+                        restore();
+                    }
+                    assert.equal(client.user.userId, second.userId);
+                    assert.equal(client.user.isAuthenticated(), true);
+                });
+
+                it('does not switch a completed 2FA login to another account', async () => {
+                    const two = addUser(otpProps());
+                    const other = addUser(otpProps());
+                    const client = newMenuClient();
+                    await passwordStep(client, two.username);
+                    const restore = slowFirstCheck(300);
+                    try {
+                        await Promise.all([
+                            passwordStep(client, other.username),
+                            codeStep(client),
+                        ]);
+                    } finally {
+                        restore();
+                    }
+                    assert.equal(client.user.userId, two.userId);
+                    assert.equal(client.user.isAuthenticated(), true);
+                });
+
+                it('does not complete a code step set aside by a password', async () => {
+                    const two = addUser(otpProps());
+                    const other = addUser(otpProps());
+                    const client = newMenuClient();
+                    await passwordStep(client, two.username);
+
+                    const clear = client.user.clearFailedLogins;
+                    client.user.clearFailedLogins = cb => {
+                        client.user.clearFailedLogins = clear;
+                        setTimeout(() => clear.call(client.user, cb), 300);
+                    };
+                    const restore = slowFirstCheck(600);
+                    try {
+                        const code = codeStep(client);
+                        const password = passwordStep(client, other.username);
+                        await code;
+                        assert.equal(client.user.userId, two.userId);
+                        assert.equal(client.user.isAuthenticated(), false);
+                        await password;
+                    } finally {
+                        restore();
+                    }
+                });
+
+                //  |owner|[|name|] is held before it calls back, once, for
+                //  the call |match| takes; |held| settles when it is reached
+                function hold(owner, name, match = () => true) {
+                    const original = owner[name];
+                    let release;
+                    const held = new Promise(reached => {
+                        owner[name] = function (...args) {
+                            if (!match(...args)) {
+                                return original.apply(this, args);
+                            }
+                            owner[name] = original;
+                            const cb = args.pop();
+                            original.call(this, ...args, err => {
+                                release = (failure = err) => cb(failure);
+                                reached();
+                            });
+                        };
+                    });
+                    return { held, release: failure => release(failure) };
+                }
+
+                it('does not clear the count of the account a set aside code step finds on the User', async () => {
+                    const two = addUser(otpProps());
+                    const other = addUser(
+                        otpProps({ [UserProps.FailedLoginAttempts]: 2 })
+                    );
+                    const client = newMenuClient();
+                    await passwordStep(client, two.username);
+
+                    //  a backup code is used up before the code step goes on
+                    const consume = hold(client.user, 'persistProperty');
+                    const code = codeStep(client, BackupCodes[0]);
+                    await consume.held;
+                    await passwordStep(client, other.username);
+                    consume.release();
+                    await code;
+
+                    assert.equal(client.user.userId, other.userId);
+                    assert.equal(client.user.isAuthenticated(), false);
+                    assert.equal(
+                        getProp(other.userId, UserProps.FailedLoginAttempts),
+                        '2'
+                    );
+                });
+
+                it('skips the setup for a step set aside once its password checked out', async () => {
+                    const first = addUser();
+                    const second = addUser();
+                    const client = newMenuClient();
+                    let setups = 0;
+                    client.acs.hasFileAreaRead = () => {
+                        ++setups;
+                        return true;
+                    };
+                    const clear = hold(client.user, 'clearFailedLogins');
+                    const older = passwordStep(client, first.username);
+                    await clear.held;
+                    await passwordStep(client, second.username);
+                    clear.release();
+                    await older;
+
+                    assert.equal(setups, 1);
+                    assert.equal(client.user.userId, second.userId);
+                });
+
+                it('does not reset the User when a step set aside during login setup then fails', async () => {
+                    const first = addUser();
+                    const second = addUser();
+                    const client = newMenuClient();
+                    //  the first login has a file area to be moved out of
+                    client.acs.hasFileAreaRead = () => {
+                        client.acs.hasFileAreaRead = () => true;
+                        return false;
+                    };
+                    const setup = hold(
+                        client.user,
+                        'persistProperty',
+                        name => UserProps.FileAreaTag === name
+                    );
+                    const older = passwordStep(client, first.username);
+                    await setup.held;
+                    await passwordStep(client, second.username);
+                    setup.release(new Error('setup failed'));
+                    await older;
+
+                    assert.equal(client.user.userId, second.userId);
+                    assert.equal(client.user.isAuthenticated(), true);
+                });
+
+                [
+                    ['is then recorded', undefined],
+                    ['then fails to be recorded', new Error('record failed')],
+                ].forEach(([what, failure]) => {
+                    it(`leaves the client to the other login when one set aside ${what}`, async () => {
+                        const first = addUser();
+                        const second = addUser(otpProps());
+                        const client = newMenuClient();
+                        const menusLeft = [];
+                        const record = hold(
+                            stubs['./stat_log.js'],
+                            'appendSystemLogEntry'
+                        );
+                        const older = passwordStep(client, first.username, () =>
+                            menusLeft.push('older')
+                        );
+                        await record.held;
+                        await passwordStep(client, second.username, () =>
+                            menusLeft.push('newer')
+                        );
+                        record.release(failure);
+                        await older;
+
+                        assert.deepEqual(menusLeft, ['newer']);
+                        assert.equal(client.user.userId, second.userId);
+                    });
                 });
             });
         });

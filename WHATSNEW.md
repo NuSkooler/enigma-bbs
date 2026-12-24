@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **A login set aside by another menu no longer changes the connection's user** ([#1288](https://github.com/NuSkooler/enigma-bbs/issues/1288)). When a second menu (or a submit after the login timeout) took over from a login still under way, the first one kept running and could reset or switch the connection's user. It now stops when its password check or one-time password step answers. No action needed. Thanks to enezmeric for the fix.
+
 * **A scrolled sysop chat line keeps its colour** ([#1055](https://github.com/NuSkooler/enigma-bbs/issues/1055)). Once the pipe colour code had scrolled out of an input field on the left, the rest of the line was drawn in the default colour. The colour in effect at the left edge now carries into the visible part. No action needed. Thanks to Kernel-Hunter for the fix.
 
 * **FTN import reads the `CODEPAGE` kludge of an `IBMPC` message** ([#1307](https://github.com/NuSkooler/enigma-bbs/issues/1307)). A message marked `CHRS: IBMPC 2` was always read as CP437, so one that also said `CODEPAGE: 866` came out as the wrong letters. FTS-5003 says `CODEPAGE` overrides `IBMPC`, and import now follows it. Messages already stored do not change. No action needed. Thanks to Kernel-Hunter for the fix.
