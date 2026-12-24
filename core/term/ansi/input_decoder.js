@@ -54,12 +54,14 @@
 //                                        instances only; see
 //                                        createAnsiInputDecoder)
 //
-//  |host| supplies the one piece of terminal state key naming needs:
+//  |host| supplies the terminal state decoding needs:
 //
 //      host.isNixTerm()    true when 0x7f means backspace (xterm class)
+//      host.encoding()     the session's encoding, 'utf8' or a name iconv
+//                          knows; optional, see textOf() below
 //
-//  It is asked per key, not once per chunk, because a reply handled earlier
-//  in the same chunk can change the answer.
+//  isNixTerm() is asked per key, not once per chunk, because a reply handled
+//  earlier in the same chunk can change the answer.
 //
 const {
     getTermClientFromDeviceAttr,
@@ -67,6 +69,7 @@ const {
 } = require('./device_attributes.js');
 const { createRipReplyScanner } = require('../rip/reply_scanner.js');
 const assert = require('assert');
+const iconv = require('iconv-lite');
 
 //
 //  Resources & Standards:
@@ -232,16 +235,47 @@ function getKeyComponentsFromCode(code) {
     return components ? Object.assign({}, components) : undefined;
 }
 
-function decode(data, host, emit) {
-    //  create a uniform format that can be parsed below. A lone byte above
-    //  0x7F is a meta key: ESC + (byte - 128). |data| itself is left as it
-    //  is: the same Buffer goes on to every other 'data' listener (a door).
-    if (data[0] > 127 && undefined === data[1]) {
-        data = '\u001b' + String.fromCharCode(data[0] - 128);
-    } else {
-        data = data.toString('utf-8');
-    }
+//
+//  ── Input encoding (#1394) ───────────────────────────────────────────────
+//
+//  What is typed arrives in the session's encoding, the one output is sent in.
+//
+//      UTF-8       a byte above 0x7F that comes on its own is no character. It
+//                  is a meta key, ESC + (byte - 0x80), as some terminals send
+//                  Alt. When it could also be the start of a character split
+//                  across chunks, createCsiTailHolder() waits for the rest.
+//      any other   a byte above 0x7F is the character typed, on its own or not:
+//                  CP437 0x81 is u-umlaut. BBS terminals send those as is, so
+//                  the byte cannot be a meta key too. Alt sent as ESC and the
+//                  key is one in every encoding.
+//
+//  A host with no encoding() is read as UTF-8, and nothing is held for it.
+//
+const UTF8 = 'utf8';
 
+function encodingOf(host) {
+    const encoding = 'function' === typeof host.encoding ? host.encoding() : UTF8;
+    return iconv.encodingExists(encoding) ? encoding : UTF8;
+}
+
+//  |bytes| in the uniform format decode() parses. They are left as they are:
+//  the same Buffer goes on to every other 'data' listener (a door).
+function textOf(bytes, host) {
+    const encoding = encodingOf(host);
+    if (UTF8 !== encoding && Buffer.isBuffer(bytes)) {
+        return iconv.decode(bytes, encoding, { stripBOM: false });
+    }
+    if (bytes[0] > 127 && undefined === bytes[1]) {
+        return '\u001b' + String.fromCharCode(bytes[0] - 128);
+    }
+    return bytes.toString('utf-8');
+}
+
+function decode(data, host, emit) {
+    decodeText(textOf(data, host), host, emit);
+}
+
+function decodeText(data, host, emit) {
     if (isMouseInput(data)) {
         return;
     }
@@ -412,6 +446,10 @@ function decode(data, host, emit) {
 //  reply keys. An Escape key pressed in that window arrives up to holdMs
 //  late. Outside it nothing changes.
 //
+//  On a UTF-8 session (host.encoding()) the start of a character at the end of
+//  a chunk is held in the same way, until a chunk whose first byte carries it
+//  on (0x80-0xBF). See "Input encoding" above.
+//
 //  When nothing comes within holdMs (default 100) the held bytes are decoded
 //  on their own: what decode() gives for them today, a little later. The
 //  timer is unref()ed and cleared by the next chunk and by dispose(). A tail
@@ -449,9 +487,30 @@ function unfinishedCsiStart(buf) {
     return at;
 }
 
+const isUtf8Continuation = byte => byte >= 0x80 && byte <= 0xbf;
+
+//  How many bytes the UTF-8 character that starts with |byte| has; 0 when none
+//  starts with it
+function utf8Length(byte) {
+    if (byte >= 0xc2 && byte <= 0xdf) return 2;
+    if (byte >= 0xe0 && byte <= 0xef) return 3;
+    if (byte >= 0xf0 && byte <= 0xf4) return 4;
+    return 0;
+}
+
+//  Where an unfinished UTF-8 character that ends |buf| starts, or -1
+function unfinishedUtf8Start(buf) {
+    let at = buf.length - 1;
+    while (at > 0 && isUtf8Continuation(buf[at])) {
+        --at;
+    }
+    return utf8Length(buf[at]) > buf.length - at ? at : -1;
+}
+
 //  |onError(err)| receives errors from decoding held bytes on the timer
 function createCsiTailHolder({ holdMs, onError }) {
-    let held = null; //  Buffer: an unfinished CSI
+    let held = null; //  Buffer: an unfinished CSI or UTF-8 character
+    let heldApart = false; //  bytes before |held| in its chunk went on already
     let heldHost = null;
     let heldEmit = null;
     let timer = null;
@@ -475,6 +534,15 @@ function createCsiTailHolder({ holdMs, onError }) {
         return bytes;
     };
 
+    //  Held bytes nothing came to carry on
+    function decodeHeld(bytes, host, emit) {
+        if (heldApart && bytes[0] > 0x7f) {
+            //  typed with others, so not a meta key
+            return decodeText(bytes.toString('utf-8'), host, emit);
+        }
+        return decode(bytes, host, emit);
+    }
+
     function flushHeld() {
         timer = null;
         const host = heldHost;
@@ -482,7 +550,7 @@ function createCsiTailHolder({ holdMs, onError }) {
         const bytes = takeHeld();
         if (bytes) {
             try {
-                decode(bytes, host, emit);
+                decodeHeld(bytes, host, emit);
             } catch (e) {
                 //  a timer must never throw: report it, if anyone listens
                 try {
@@ -504,17 +572,22 @@ function createCsiTailHolder({ holdMs, onError }) {
                 --at;
             }
         }
+        const readsUtf8 = UTF8 === encodingOf(host);
+        if (-1 === at && readsUtf8 && 'function' === typeof host.encoding) {
+            at = unfinishedUtf8Start(buf);
+        }
         if (
             -1 === at ||
             buf.length - at > MAX_HELD_CSI_BYTES ||
             //  decode() reads a chunk that is one byte above 0x7F as a meta
             //  key; a byte like that ahead of the tail is not one
-            (1 === at && buf[0] > 0x7f)
+            (readsUtf8 && 1 === at && buf[0] > 0x7f)
         ) {
             return decode(data, host, emit);
         }
 
         held = Buffer.from(buf.subarray(at));
+        heldApart = at > 0;
         heldHost = host;
         heldEmit = emit;
         timer = setTimeout(flushHeld, holdMs);
@@ -538,11 +611,12 @@ function createCsiTailHolder({ holdMs, onError }) {
         cancelTimer();
         const prior = takeHeld();
         if (prior) {
-            if (canContinueCsi(chunk[0])) {
+            const canContinue = ESC === prior[0] ? canContinueCsi : isUtf8Continuation;
+            if (canContinue(chunk[0])) {
                 const joined = Buffer.concat([prior, chunk]);
                 return decodeHoldingTail(joined, joined, host, emit);
             }
-            decode(prior, host, emit);
+            decodeHeld(prior, host, emit);
         }
 
         return decodeHoldingTail(chunk, data, host, emit);
@@ -573,8 +647,9 @@ function createCsiTailHolder({ holdMs, onError }) {
 //          It can hold back a few bytes that might start a reply split
 //          across chunks.
 //      the unfinished CSI holder (createCsiTailHolder() above)
-//          holds an unfinished ESC [ ... at the end of a chunk, for up to
-//          holdMs, so a reply or key split across chunks decodes whole.
+//          holds an unfinished ESC [ ... or UTF-8 character at the end of a
+//          chunk, for up to holdMs, so a reply, key or character split
+//          across chunks decodes whole.
 //
 //  The scanner hands what is not a reply to the holder, which hands it to
 //  decode(). Both let go of held bytes in stream order. dispose() drops what
