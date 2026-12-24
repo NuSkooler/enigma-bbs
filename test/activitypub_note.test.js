@@ -1594,6 +1594,122 @@ describe('Actor fetch: the id must belong to the URL fetched', function () {
             assert.equal(cachedSubject(VICTIM), '@alice@good.example');
         });
 
+        it('confirms a Unicode subject for a punycode actor URL', async () => {
+            const id = 'https://xn--bcher-kva.example/users/alice';
+            served.set(id, { doc: actorDoc(id, {}, { preferredUsername: 'alice' }) });
+            finger('@alice@xn--bcher-kva.example', 'acct:Alice@bücher.example', id);
+
+            const { err, subject } = await fromIdSubject(id);
+
+            assert.ifError(err);
+            assert.equal(subject, '@Alice@bücher.example');
+            assert.equal(cachedSubject(id), subject);
+            served.clear();
+            const cached = await fromIdSubject('alice@xn--bcher-kva.example');
+            assert.ifError(cached.err);
+            assert.equal(cached.actor.id, id);
+        });
+
+        it('confirms a lookalike host but displays and caches its ASCII form', async () => {
+            const id = 'https://xn--80ak6aa92e.com/users/alice';
+            const handle = '@alice@xn--80ak6aa92e.com';
+            served.set(id, { doc: actorDoc(id, {}, { preferredUsername: 'alice' }) });
+            finger(handle, 'acct:alice@аррӏе.com', id);
+
+            const { err, subject } = await fromIdSubject(id);
+            assert.ifError(err);
+            assert.equal(subject, handle);
+            assert.equal(cachedSubject(id), handle);
+
+            served.clear();
+            const cached = await fromIdSubject('alice@аррӏе.com');
+            assert.ifError(cached.err);
+            assert.equal(cached.actor.id, id);
+            assert.equal(cached.subject, handle);
+        });
+
+        it('reuses a Unicode handle lookup that names a punycode subject', async () => {
+            const id = 'https://bücher.example:8443/users/alice';
+            const handle = '@alice@bücher.example:8443';
+            served.set(id, { doc: actorDoc(id, {}, { preferredUsername: 'alice' }) });
+            finger(handle, 'acct:alice@xn--bcher-kva.example:8443', id);
+
+            const { err, subject } = await fromIdSubject(handle);
+
+            assert.ifError(err);
+            assert.equal(subject, handle);
+        });
+
+        it('accepts a split domain confirmed in the other IDN form', async () => {
+            const id = `${GOOD}/users/hana`;
+            served.set(id, { doc: actorDoc(id, {}, { preferredUsername: 'hana' }) });
+            finger('@hana@good.example', 'acct:hana@xn--bcher-kva.example', id);
+            finger('@hana@xn--bcher-kva.example', 'acct:hana@bücher.example', id);
+
+            const { err, subject } = await fromIdSubject(id);
+
+            assert.ifError(err);
+            assert.equal(subject, '@hana@bücher.example');
+        });
+
+        for (const host of [
+            'bücher.other',
+            'bücher.example:8443',
+            'bücher.example?other',
+            'xn--.example',
+        ]) {
+            it(`does not equate xn--bcher-kva.example with ${host}`, async () => {
+                const id = 'https://xn--bcher-kva.example/users/alice';
+                served.set(id, { doc: actorDoc(id, {}, { preferredUsername: 'alice' }) });
+                finger('@alice@xn--bcher-kva.example', `acct:alice@${host}`, id);
+
+                const { err, subject } = await fromIdSubject(id);
+
+                assert.ifError(err);
+                assert.equal(subject, id);
+            });
+        }
+
+        it('rejects a malformed host even if WebFinger repeats it', async () => {
+            const id = `${GOOD}/users/alice`;
+            served.set(id, { doc: actorDoc(id, {}, { preferredUsername: 'alice' }) });
+            finger('@alice@good.example', 'acct:alice@xn--.example', id);
+            finger('@alice@xn--.example', 'acct:alice@xn--.example', id);
+
+            const { err, subject } = await fromIdSubject(id);
+
+            assert.ifError(err);
+            assert.equal(subject, id);
+        });
+
+        it('confirms an actor webfinger property against a punycode subject', async () => {
+            const id = `${GOOD}/users/hana`;
+            served.set(id, {
+                doc: actorDoc(id, {}, { webfinger: 'hana@bücher.example' }),
+            });
+            finger('@hana@bücher.example', 'acct:hana@xn--bcher-kva.example', id);
+
+            const { err, subject } = await fromIdSubject(id);
+
+            assert.ifError(err);
+            assert.equal(subject, '@hana@bücher.example');
+        });
+
+        it('requires the exact actor id even for an equivalent IDN handle', async () => {
+            const id = 'https://xn--bcher-kva.example/users/alice';
+            served.set(id, { doc: actorDoc(id, {}, { preferredUsername: 'alice' }) });
+            finger(
+                '@alice@xn--bcher-kva.example',
+                'acct:alice@bücher.example',
+                'https://bücher.example/users/alice'
+            );
+
+            const { err, subject } = await fromIdSubject(id);
+
+            assert.ifError(err);
+            assert.equal(subject, id);
+        });
+
         it('takes a split domain subject the handle host confirms', async () => {
             const social = 'https://social.good.example/users/hana';
             served.set(social, {
