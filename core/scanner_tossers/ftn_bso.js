@@ -146,6 +146,8 @@ function FTNMessageScanTossModule() {
     //  how often a running export is reported as still running; see
     //  performExport() (tests shorten it)
     this.exportWatchdogMs = EXPORT_WATCHDOG_MS;
+    //  the same for a running import; see performImport()
+    this.importWatchdogMs = IMPORT_WATCHDOG_MS;
 
     const config = Config();
     if (_.has(config, 'scannerTossers.ftn_bso')) {
@@ -7565,42 +7567,13 @@ function withFtnBsyFlag(dir, fn, cb) {
 }
 
 //
-//  Watchdog wrapper: runs |fn(done)| and guarantees |cb| fires exactly once —
-//  either when |done| is invoked, or after |watchdogMs| if not.  Exists so a
-//  missed callback inside |fn| cannot wedge the caller forever.
-//
-function guardedCall(watchdogMs, label, fn, cb) {
-    let called = false;
-    const timer = setTimeout(() => {
-        if (called) return;
-        Log.error({ label, watchdogMs }, 'FTN watchdog timeout; forcing completion');
-        called = true;
-        cb(Errors.General(`Watchdog timeout: ${label}`));
-    }, watchdogMs);
-
-    try {
-        fn(err => {
-            if (called) return;
-            called = true;
-            clearTimeout(timer);
-            cb(err);
-        });
-    } catch (e) {
-        if (called) return;
-        called = true;
-        clearTimeout(timer);
-        cb(e);
-    }
-}
-
-//
 //  Watchdog that only watches: runs |fn(done)| and calls |cb| exactly once,
 //  when |done| is invoked (or |fn| throws) -- never before. Every |watchdogMs|
 //  until then it logs that |label| is still running.
 //
-//  For work that cannot be interrupted. guardedCall() gives up on such work
-//  and lets the caller carry on as if it had ended, while it is in fact still
-//  running; anything the caller then starts runs alongside it (#1079).
+//  For work that cannot be interrupted. Giving up on such work would let the
+//  caller carry on as if it had ended, while it is in fact still running;
+//  anything the caller then starts would run alongside it (#1079, #1102).
 //
 function watchedCall(watchdogMs, label, fn, cb) {
     const startedAt = Date.now();
@@ -8265,8 +8238,10 @@ FTNMessageScanTossModule.prototype.performImport = function (cb) {
 
     const self = this;
 
-    guardedCall(
-        IMPORT_WATCHDOG_MS,
+    //  Watched, not guarded, as the export is: a toss given up on early would
+    //  still be running when the next one started (#1102).
+    watchedCall(
+        self.importWatchdogMs,
         'FTN import',
         done => {
             //
