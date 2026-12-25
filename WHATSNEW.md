@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **A login set aside after its password checked out no longer leaves the connection logged in** ([#1429](https://github.com/NuSkooler/enigma-bbs/issues/1429)). If the login that took over then failed, the connection could stay logged in as the first user, with no login recorded. A one-time password could also complete a login that the rest of the board was never told about. The first login's user is now cleared, and its one-time password is refused. The stock menus don't reach this. No action needed.
+
 * **A login set aside by another menu no longer changes the connection's user** ([#1288](https://github.com/NuSkooler/enigma-bbs/issues/1288)). When a second menu (or a submit after the login timeout) took over from a login still under way, the first one kept running and could reset or switch the connection's user. It now stops when its password check or one-time password step answers. No action needed. Thanks to enezmeric for the fix.
 
 * **NNTP overviews of a large area no longer load every message first** ([#1301](https://github.com/NuSkooler/enigma-bbs/issues/1301)). `XOVER`, `XHDR` and `LISTGROUP` loaded and prepared all messages in the range before the first line was sent, holding them all in memory and other callers up. Messages are now read one at a time as the reply goes out. One that was deleted meanwhile is left out instead of failing the reply. No action needed. Thanks to jeevanparajuli856 for the fix.

@@ -964,11 +964,12 @@ describe('userLogin(): a login that fails once the credentials check out (#1252,
                 const second = menuLogin(two.callingMenu); //  goes ahead
                 assert.equal(releases.length, 2);
 
-                //  the first answers (refused: already logged in)
+                //  the first answers: set aside, so its menu goes nowhere,
+                //  not even for a user already logged in
                 alreadyOnline();
                 releases[0]();
                 assert.ifError(await first);
-                assert.deepEqual(one.calls, ['loginTooNode']);
+                assert.deepEqual(one.calls, []);
                 connections.length = 0;
 
                 //  the second still holds its menu
