@@ -642,8 +642,8 @@ const DefaultGeneratedWriteTimeoutMs = 60 * 1000;
 //  settles would block every later one *permanently* -- worse than the
 //  overlap it exists to prevent. So a synchronous throw becomes an error, and
 //  a callback that never arrives becomes a timeout, either of which lets the
-//  queue move on. That mirrors guardedCall() in the FTN scanner/tosser, which
-//  bounds the import cycle around this for the same reason.
+//  queue move on. The import cycle around this is only watched (see
+//  watchedCall() in the FTN scanner/tosser), so this bound is what frees it.
 //
 function serializeGeneratedWrite(label, fn, cb) {
     let settled = false;

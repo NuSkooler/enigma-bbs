@@ -249,7 +249,7 @@ describe('FTN BSO inbound bundle import', () => {
         seedBacklog(h.backlogDir, N);
 
         //  Cycle 1: runs until the stalled bundle, then we abandon the caller
-        //  (mirrors guardedCall firing cb on watchdog timeout).
+        //  (stands for a pass cut short, as by a restart).
         cycle = 1;
         callInCycle = 0;
         await new Promise(resolve => {
