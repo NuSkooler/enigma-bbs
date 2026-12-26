@@ -206,3 +206,5 @@ Users can now authenticate with SSH public keys in addition to passwords. Each a
 3. Optional: use **remove key** to clear the stored key and fall back to password logins.
 
 Once saved, ENiGMA½ will require clients connecting with the `publickey` SSH method to prove possession of the corresponding private key. The upload menu is blocked on insecure transports to prevent man-in-the-middle attacks that could replace a user's public key.
+
+To wire the screen into your own menus or theme it, see [SSH Public Key Config](../../modules/user-ssh-key-config.md). A sysop can also set or clear a user's key with `oputil.js user import-ssh-key` and `remove-ssh-key`; see [oputil](../../admin/oputil.md#user).
