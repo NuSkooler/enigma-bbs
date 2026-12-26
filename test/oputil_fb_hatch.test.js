@@ -20,8 +20,12 @@ const fsp = require('fs/promises');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 
 const REPO_ROOT = path.join(__dirname, '..');
+
+//  A path as a quoted HJSON string: a Windows path has backslashes to escape
+const hjsonPath = (...parts) => JSON.stringify(path.join(...parts));
 
 //  21:1/200 -> net 1 (0001), node 200 (00c8)
 const FLOW_BASE = '000100c8';
@@ -58,13 +62,10 @@ describe('oputil fb hatch', function () {
             path.join(root, 'config.hjson'),
             `{
                 general: { boardName: "Hatch Test" }
-                paths: { db: "${path.join(root, 'db')}", logs: "${path.join(
-                    root,
-                    'logs'
-                )}" }
+                paths: { db: ${hjsonPath(root, 'db')}, logs: ${hjsonPath(root, 'logs')} }
                 loginServers: { telnet: { enabled: false }, ssh: { enabled: false } }
                 fileBase: {
-                    areaStoragePrefix: "${path.join(root, 'filebase')}/"
+                    areaStoragePrefix: ${hjsonPath(root, 'filebase', path.sep)}
                     storageTags: { nodelist_main: "nodelist" }
                     areas: {
                         fsx_nodelist: {
@@ -80,7 +81,7 @@ describe('oputil fb hatch', function () {
                 scannerTossers: {
                     ftn_bso: {
                         defaultNetwork: "fsxnet"
-                        paths: { outbound: "${path.join(root, 'ob')}" }
+                        paths: { outbound: ${hjsonPath(root, 'ob')} }
                         nodes: { "21:1/200": { tic: { password: "DOWNPASS" } } }
                         ticAreas: {
                             fsx_nodelist: {
@@ -316,7 +317,8 @@ describe('oputil fb hatch', function () {
         );
     });
 
-    it('copies through a symlink rather than storing the link', async () => {
+    it('copies through a symlink rather than storing the link', async function () {
+        skipWithoutSymlinks(this);
         //
         //  fs.stat() follows a link, but fs-extra's copy does not -- it copies
         //  the link, target string and all. A relative one then dangles in the

@@ -345,7 +345,8 @@ describe('Archive member names given to archivers', function () {
         let probe;
 
         before(function () {
-            if (!isGnuTar()) {
+            //  GNU tar on Windows reads "C:\..." as a file on the host "C"
+            if ('win32' === process.platform || !isGnuTar()) {
                 this.skip();
             }
         });
@@ -579,7 +580,11 @@ describe('Non-batch upload file names', () => {
             ['ünïcødé.zip', 'ünïcødé.zip'],
         ].forEach(([typed, expected]) => {
             it(`uses ${JSON.stringify(typed)} as ${JSON.stringify(expected)}, in the receive directory`, () => {
-                const { fileName, error } = FileUtil.checkRecvFileName(typed, recvDir);
+                const { fileName, error } = FileUtil.checkRecvFileName(
+                    typed,
+                    recvDir,
+                    'linux'
+                );
                 assert.ifError(error);
                 assert.equal(fileName, expected);
                 assert.equal(FileUtil.safeRecvFileName(typed), expected);

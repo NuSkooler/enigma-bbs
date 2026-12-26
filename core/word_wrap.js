@@ -63,9 +63,14 @@ function wordWrapText(text, options) {
     //  options.client: the client the wrapped text is rendered with, so MCI
     //  codes measure as their values
     //  (each distinct MCI code is resolved once for the whole wrap)
-    const measure = options.client
-        ? { client: options.client, mciMemo: new Map() }
+    //  options.pipeCodeSupport may also be an opts object for pipe_codes.js,
+    //  e.g. { dialect: 'color' }
+    const pipeOpts = _.isObject(options.pipeCodeSupport)
+        ? options.pipeCodeSupport
         : undefined;
+    const measure = options.client
+        ? { ...pipeOpts, client: options.client, mciMemo: new Map() }
+        : pipeOpts;
     const lenFunc = options.pipeCodeSupport
         ? s => renderStringLength(s, measure)
         : ansiRenderStringLength;
@@ -89,7 +94,7 @@ function wordWrapText(text, options) {
             return word.split(REGEXP_CODE);
         }
         const parts = [''];
-        PipeCodes.walk(word, undefined, (type, start, end) => {
+        PipeCodes.walk(word, pipeOpts, (type, start, end) => {
             if (PipeCodes.T.TEXT === type) {
                 parts[parts.length - 1] += word.slice(start, end);
             } else {
@@ -199,7 +204,7 @@ function wordWrapText(text, options) {
     //  inherit the correct colour when pipeCodeSupport is enabled.
     function trackColor(w) {
         if (options.pipeCodeSupport && -1 !== w.indexOf('|')) {
-            PipeCodes.walk(w, undefined, (type, start, end) => {
+            PipeCodes.walk(w, pipeOpts, (type, start, end) => {
                 if (PipeCodes.T.COLOR === type) {
                     lastColorCode = w.slice(start, end);
                 }

@@ -237,7 +237,10 @@ describe('ftn_bso — EchoMail export loads and flags each message once', functi
         ]);
     });
 
-    it('reuses the stored MSGID when a failed export is retried', async () => {
+    it('reuses the stored MSGID when a failed export is retried', async function () {
+        if ('win32' === process.platform) {
+            return this.skip(); //  chmod() does not make a directory read-only
+        }
         const message = await h.addLocal({ subject: 'retry me' });
         const outboundDir = path.join(h.root, 'outbound', 'outbound');
         await fsp.mkdir(outboundDir, { recursive: true });

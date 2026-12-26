@@ -293,7 +293,10 @@ describe('file scanning quarantine (#291)', function () {
             assert.ok(byName['gone.zip'].sidecar);
         });
 
-        it('never gives a quarantined file a sidecar name', async () => {
+        it('never gives a quarantined file a sidecar name', async function () {
+            if ('win32' === process.platform) {
+                return this.skip(); //  names differing only in case are one file
+            }
             //  the uploader sends "evil.json" first, forging a sidecar for
             //  the "evil" they send next
             const forged = JSON.stringify({
@@ -540,7 +543,10 @@ describe('file scanning quarantine (#291)', function () {
             ['trailing.zip.', 'trailing.zip'],
             ['.hidden', '.hidden'],
         ]) {
-            it(`refuses the original name ${JSON.stringify(hostile)} unless given --name`, async () => {
+            it(`refuses the original name ${JSON.stringify(hostile)} unless given --name`, async function () {
+                if ('a:b' === hostile && 'win32' === process.platform) {
+                    return this.skip(); //  not a name a file can have
+                }
                 assert.equal(await quarantine(hostile, `EICAR ${hostile}`), quarantined);
 
                 let { err } = await release(quarantined);

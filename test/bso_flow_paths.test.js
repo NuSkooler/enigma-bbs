@@ -19,6 +19,7 @@ const {
     flowPathSettings,
     FlowPathPolicy,
 } = require('../core/bso_flow_paths.js');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 
 describe('bso_flow_paths', function () {
     describe('isControlFileName', () => {
@@ -225,12 +226,12 @@ describe('bso_flow_paths', function () {
                 '/bbs/db/',
                 '/bbs/db/mods/',
                 '/bbs/logs/',
-                '/etc/enigma',
+                paths.resolve('/etc/enigma'),
             ]);
             assert.deepEqual(settings.storeDirs, [
                 '/bbs/file_base/',
-                '/bbs/file_base/area_a',
-                '/srv/files',
+                paths.resolve('/bbs/file_base/area_a'),
+                paths.resolve('/srv/files'),
             ]);
             assert.deepEqual(settings.dispositionRoots, ['/srv/husky/in']);
         });
@@ -313,7 +314,8 @@ describe('bso_flow_paths', function () {
             );
         });
 
-        it('classifies by real path, through symlinks', async () => {
+        it('classifies by real path, through symlinks', async function () {
+            skipWithoutSymlinks(this);
             const secret = at('install/config/secret');
             await fsp.writeFile(secret, 'S');
             const link = at('install/mail/out/outbound/link.pkt');
