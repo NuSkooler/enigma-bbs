@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **DoorParty can send a password other than the user name**. The `door_party` module sent each user's name as the rlogin client-user-name, which DoorParty reads as the user's DoorParty password. The new `userPassword` option sends a value of your own instead, so a board moving from another BBS can keep its users' DoorParty accounts. Without it nothing changes. See [Door Servers](https://enigma-bbs.github.io/doors/door-servers/). No action needed. Thanks to baconlive for this.
+
 * **A long FTN import is no longer joined by a second one** ([#1102](https://github.com/NuSkooler/enigma-bbs/issues/1102)). After 5 minutes the import watchdog gave up waiting, and the next trigger or scheduled run started another toss over the same inbound directories while the first was still running. It now only logs that the import is still running, and the next one waits for it to end. No action needed. Thanks to enezmeric for the fix.
 
 * **The email library is updated to nodemailer 10.6.11.** This takes in the upstream fixes since 10.1.4, several of them to how email addresses are parsed. Email sent by the board (password resets, notifications) works as before. No action needed.
