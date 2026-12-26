@@ -640,6 +640,10 @@ though nothing is queued. It is not counted as queued, and the mailer removes it
 successful session with that node (see [BinkP: Poll requests](../messageareas/binkp.md#poll-requests)).
 `bso list` shows the file as `POLL`.
 
+`bso status --stale 30` adds a `Stale` column, marking the nodes whose oldest entry is more than 30
+days old. Like `Oldest`, it goes by the date of the queued file, so an old file queued today counts
+as old.
+
 Note that a node whose queued entries have *all* gone missing still appears here, even
 though the mailer correctly stops polling it — that node is exactly the one you need to
 know about.
