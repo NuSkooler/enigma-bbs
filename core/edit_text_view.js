@@ -364,11 +364,12 @@ class EditTextView extends TextView {
             );
         }
         //  Cursor still visible — clamp offset to valid buffer index. The
-        //  window starts no earlier than maxOffDisplay, so the end of the text
-        //  (and a cursor there) stays in view; with a wide character on that
-        //  column, after it. Where both branches land on a wide character they
-        //  then agree, so a redraw draws what the last write drew.
-        const maxOffDisplay = textDisplayLen - this.dimens.width;
+        //  window starts no earlier than maxOffDisplay, which leaves the last
+        //  cell of the field for a cursor at the end of the text, as the
+        //  branch above does; with a wide character on that column, after it.
+        //  Where both branches land on a wide character they then agree, so a
+        //  redraw draws what the last write drew.
+        const maxOffDisplay = textDisplayLen - this.dimens.width + 1;
         return Math.min(cur, this._bufferIndexFrom(chars, maxOffDisplay));
     }
 

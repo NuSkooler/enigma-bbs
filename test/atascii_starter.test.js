@@ -1022,9 +1022,17 @@ describe('oputil config new and the starters (#593)', function () {
 
         it('an ATASCII theme that cannot be copied leaves only its setting out', async () => {
             const { AtasciiStarter } = require('../core/oputil/oputil_config.js');
+            //  fail the copy from inside: moving the real directory would break
+            //  another run of the suite on this checkout
             const source = AtasciiStarter.themeSourceDir;
-            const moved = `${source}.moved-by-test`;
-            fs.renameSync(source, moved);
+            const gfs = require('graceful-fs');
+            const realLstat = gfs.lstatSync;
+            gfs.lstatSync = (path, ...args) => {
+                if (path === source) {
+                    throw new Error('ENOENT: theme source (test)');
+                }
+                return realLstat(path, ...args);
+            };
             try {
                 const result = await runConfigNew(true, true);
                 assert.deepEqual(result.config.theme.emulations, {
@@ -1041,7 +1049,7 @@ describe('oputil config new and the starters (#593)', function () {
                 );
                 assert.equal(login.menus.telnetConnected.next.length, 3);
             } finally {
-                fs.renameSync(moved, source);
+                gfs.lstatSync = realLstat;
             }
         });
 
