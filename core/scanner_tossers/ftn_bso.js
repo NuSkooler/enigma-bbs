@@ -7254,22 +7254,39 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
     Events.on(Events.getSystemEvents().ConfigChanged, this._onConfigChanged);
 
     let importing = false;
+    //  A trigger that arrives while a toss is running is not dropped: one more
+    //  pass runs when it ends, however many arrived, so what was delivered
+    //  meanwhile does not wait for the next trigger or scheduled run (#1102).
+    let importAgain = false;
 
     let self = this;
 
     function tryImportNow(reasonDesc, extraInfo) {
-        if (!importing) {
-            importing = true;
-
-            Log.info(
-                Object.assign({ module: exports.moduleInfo.name }, extraInfo),
-                reasonDesc
-            );
-
-            self.performImport(() => {
-                importing = false;
-            });
+        if (self.shuttingDown) {
+            return;
         }
+
+        if (importing) {
+            importAgain = true;
+            return;
+        }
+
+        importing = true;
+
+        Log.info(
+            Object.assign({ module: exports.moduleInfo.name }, extraInfo),
+            reasonDesc
+        );
+
+        self.performImport(() => {
+            importing = false;
+            if (importAgain) {
+                importAgain = false;
+                setImmediate(() =>
+                    tryImportNow('Import/toss again: more arrived while the last one ran')
+                );
+            }
+        });
     }
 
     //  Immediate import when native BinkP session delivers files, or when
@@ -7427,6 +7444,9 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
 
 FTNMessageScanTossModule.prototype.shutdown = function (cb) {
     Log.info('FidoNet Scanner/Tosser shutting down');
+
+    //  no import starts after this, including one asked for during the last
+    this.shuttingDown = true;
 
     if (this._onConfigChanged) {
         Events.removeListener(
