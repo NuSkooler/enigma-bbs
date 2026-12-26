@@ -105,6 +105,12 @@ function logMessages(dir) {
 describe('shutdown on a signal (live)', function () {
     this.timeout(40000);
 
+    before(function () {
+        if ('win32' === process.platform) {
+            this.skip(); //  signals end a program there, with no handler run
+        }
+    });
+
     ['SIGTERM', 'SIGINT'].forEach(signal => {
         describe(signal, () => {
             let dir;

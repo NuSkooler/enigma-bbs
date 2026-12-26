@@ -9,6 +9,7 @@ const zlib = require('zlib');
 
 const configModule = require('../core/config.js');
 const configDefault = require('../core/config_default.js');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 
 const FakeUnarc = paths.join(__dirname, 'fixtures', 'archive_util', 'fake_unarc.js');
 
@@ -216,7 +217,8 @@ describe('ArchiveUtil', () => {
             });
         });
 
-        it('does not follow a symbolic link out of the directory', done => {
+        it('does not follow a symbolic link out of the directory', function (done) {
+            skipWithoutSymlinks(this);
             fs.symlinkSync(outside, paths.join(dir, 'x', 'linked.pdf'));
             find('linked.pdf', err => {
                 assert.ok(err);

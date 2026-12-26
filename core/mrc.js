@@ -5,7 +5,7 @@
 const Log = require('./logger.js').log;
 const { MenuModule } = require('./menu_module.js');
 const { pipeToAnsi } = require('./color_codes.js');
-const { colorCodeAt } = require('./pipe_codes.js');
+const { colorCodeAt, render } = require('./pipe_codes.js');
 const stringFormat = require('./string_format.js');
 const StringUtil = require('./string_util.js');
 const Config = require('./config.js').get;
@@ -64,6 +64,10 @@ const MciViewIds = {
 };
 
 const CTCP_ROOM = 'ctcp_echo_channel';
+
+//  MRC text has |## colours only: other clients have no '||' escape, so
+//  '||07' is a '|' and colour 07
+const MRC_TEXT = { dialect: 'color' };
 
 // TODO: this is a bit shit, could maybe do it with an ansi instead
 const helpText = `
@@ -540,13 +544,13 @@ exports.getModule = class mrcModule extends MenuModule {
         lines.forEach(line => {
             const { wrapped } = wordWrapText(line, {
                 width: viewWidth,
-                pipeCodeSupport: true,
+                pipeCodeSupport: MRC_TEXT,
             });
             wrapped.forEach(wline => {
                 const converted = glyphSmiliesAllowed(this.userPrefs, this.client)
                     ? smiliesToGlyphs(wline)
                     : wline;
-                chatLogView.addText(pipeToAnsi(converted), {
+                chatLogView.addText(render(converted, MRC_TEXT), {
                     scrollMode: 'end',
                     redraw: false,
                 });

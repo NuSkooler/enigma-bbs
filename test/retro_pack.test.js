@@ -28,6 +28,7 @@ const dbModule = require('../core/database.js');
 const loggerModule = require('../core/logger.js');
 
 const RetroPack = require('../.github/scripts/retro-pack.js');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 const {
     PackError,
     packName,
@@ -106,6 +107,8 @@ function makeRepo(dir) {
         GIT_COMMITTER_DATE: COMMIT_DATE,
     };
     run('git', ['init', '-q', dir], { env });
+    //  the pack is built with the machine's own git settings
+    run('git', ['-C', dir, 'config', 'core.autocrlf', 'false'], { env });
     run('git', ['-C', dir, 'add', '-A'], { env });
     run('git', ['-C', dir, 'commit', '-q', '-m', 'release'], { env });
 }
@@ -593,7 +596,10 @@ describe('Retro scene pack', function () {
             assert.ok(!names.some(n => n.includes('dev_only.txt')), names.join(' '));
         });
 
-        it('keeps the executable bits, and makes EXTRACT.SH executable', async () => {
+        it('keeps the executable bits, and makes EXTRACT.SH executable', async function () {
+            if ('win32' === process.platform) {
+                return this.skip(); //  no executable bits on files
+            }
             const { entries, inner } = readPack((await build()).path);
             const mode = (list, name) => list.find(e => e.name === name).mode;
             assert.equal(mode(inner, `${PREFIX}main.js`), 0o100755);
@@ -765,7 +771,9 @@ describe('Retro scene pack', function () {
                     encoding: 'utf8',
                 });
 
-            const isExec = path => 0 !== (fs.statSync(path).mode & 0o111);
+            //  files have no executable bits on Windows
+            const hasModes = 'win32' !== process.platform;
+            const isExec = path => !hasModes || 0 !== (fs.statSync(path).mode & 0o111);
 
             it('unpacks into DIR, keeping the executable bits, and says what to do next', () => {
                 const x = paths.join(work, 'x');
@@ -778,12 +786,18 @@ describe('Retro scene pack', function () {
                     isExec(paths.join(top, 'oputil.js')),
                     'oputil.js is executable'
                 );
-                assert.ok(!isExec(paths.join(top, 'core', 'a.js')));
+                assert.ok(!hasModes || !isExec(paths.join(top, 'core', 'a.js')));
                 assert.equal(
                     fs.readFileSync(paths.join(top, 'README.md'), 'utf8'),
                     'The repository README\n'
                 );
-                assert.ok(res.stdout.includes(`cd "${top}"`), res.stdout);
+                //  a shell on Windows says it its own way: /c/... or /tmp/...
+                assert.ok(
+                    hasModes
+                        ? res.stdout.includes(`cd "${top}"`)
+                        : /cd ".*\/x\/enigma-bbs-0\.7\.0"/.test(res.stdout),
+                    res.stdout
+                );
                 assert.match(res.stdout, /npm ci/);
                 assert.match(res.stdout, /Node\.js 22\+/);
             });
@@ -811,6 +825,7 @@ describe('Retro scene pack', function () {
             });
 
             it('fails before creating DIR when there is no unzip or bsdtar', function () {
+                skipWithoutSymlinks(this);
                 //  only what the script needs before it looks for an unpacker
                 //  (pwd and command are built in)
                 const bin = paths.join(work, 'bin');
@@ -1038,7 +1053,10 @@ describe('Retro scene pack', function () {
                     );
                 });
 
-            it('takes FILE_ID.DIZ as the description and ENIGMA.NFO as the long one', async () => {
+            it('takes FILE_ID.DIZ as the description and ENIGMA.NFO as the long one', async function () {
+                if ('win32' === process.platform) {
+                    return this.skip(); //  node-pty needs a program's full file name
+                }
                 const result = await build({ out: 'scan' });
                 const { entries } = readZip(fs.readFileSync(result.path));
                 const text = name =>
@@ -1053,7 +1071,10 @@ describe('Retro scene pack', function () {
                 assert.equal(fileEntry.descLong, text('ENIGMA.NFO'));
             });
 
-            it('takes FILE_ID.ANS over FILE_ID.DIZ when there is one', async () => {
+            it('takes FILE_ID.ANS over FILE_ID.DIZ when there is one', async function () {
+                if ('win32' === process.platform) {
+                    return this.skip(); //  node-pty needs a program's full file name
+                }
                 const ansSrc = paths.join(dir, 'src-ans-scan');
                 makeSrc(ansSrc, { ans: true });
                 const result = await build({ srcDir: ansSrc, out: 'scan-ans' });
