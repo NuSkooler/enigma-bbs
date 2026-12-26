@@ -21,7 +21,7 @@ const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
 
-const { createHarness, NODES, U1, U2, LOCAL } = require('./ftn_export_harness.js');
+const { AREAS, createHarness, NODES, U1, U2, LOCAL } = require('./ftn_export_harness.js');
 const Address = require('../core/ftn_address.js');
 
 describe('ftn_bso — EchoMail bundle names (#1027)', function () {
@@ -170,17 +170,82 @@ describe('ftn_bso — EchoMail bundle names (#1027)', function () {
         assert.equal(mod.claimedBundleNames.size, 0, 'every claim was released');
     }
 
-    it('two areas sharing a bundled uplink in one export scan get separate bundles', async () => {
-        //  Each compress waits for the other, so both areas have picked a
-        //  name before either bundle exists.
-        const { mod, calls } = makeBundlingModule({ holdUntil: 2 });
-        await h.addLocal({ areaTag: 'local_a', subject: 'from area A' });
-        await h.addLocal({ areaTag: 'relay_a', subject: 'from area B' });
+    describe('one export scan (#1077)', () => {
+        const manyAreas = Array.from({ length: 40 }, (_, i) => `many_${i}`);
+        before(() =>
+            manyAreas.forEach(tag => {
+                AREAS[tag] = { network: 'testnet', tag, uplinks: [U1] };
+            })
+        );
+        after(() => manyAreas.forEach(tag => delete AREAS[tag]));
 
-        const { err } = await h.runExportScan(mod);
-        assert.ok(!err, err && err.message);
+        async function u1Bundles() {
+            return Promise.all((await u1Refs()).map(f => fsp.readFile(f, 'latin1')));
+        }
 
-        await assertTwoSeparateBundles(mod, calls, ['from area A', 'from area B']);
+        it('sends an uplink one bundle for more areas than there are bundle names', async () => {
+            const { mod, calls } = makeBundlingModule();
+            for (const areaTag of manyAreas) {
+                await h.addLocal({ areaTag, subject: `<${areaTag}>` });
+            }
+
+            await h.runExportScan(mod);
+
+            assert.deepEqual(failures(), []);
+            assert.equal(calls.length, 1);
+            const bundles = await u1Bundles();
+            assert.equal(bundles.length, 1);
+            manyAreas.forEach(tag => assert.ok(bundles[0].includes(`<${tag}>`), tag));
+            assert.equal(pendingRows(), 0);
+            assert.equal(mod.claimedBundleNames.size, 0);
+            assert.deepEqual(await fsp.readdir(tempDir()), []);
+        });
+
+        it('owes every area of a bundle that failed, and sends them with new mail in one', async () => {
+            await h.addLocal({ areaTag: 'many_0', subject: 'from area A' });
+            await h.addLocal({ areaTag: 'many_1', subject: 'from area B' });
+
+            await h.runExportScan(makeBundlingModule({ failCompress: true }).mod);
+            assert.deepEqual(await u1Refs(), []);
+            assert.equal(pendingRows(), 2);
+            assert.deepEqual(await fsp.readdir(tempDir()), []);
+
+            await h.addLocal({ areaTag: 'many_0', subject: 'new mail' });
+            await h.runExportScan(makeBundlingModule().mod);
+
+            const bundles = await u1Bundles();
+            assert.equal(bundles.length, 1);
+            for (const subject of ['from area A', 'from area B', 'new mail']) {
+                assert.equal(bundles[0].split(subject).length - 1, 1, subject);
+            }
+            assert.equal(pendingRows(), 0);
+        });
+
+        it('a message that cannot be exported holds back only its own area', async () => {
+            const { mod } = makeBundlingModule();
+            await h.addLocal({ areaTag: 'many_0', subject: 'cannot be prepared' });
+            await h.addLocal({ areaTag: 'many_1', subject: 'from area B' });
+            const prepareMessage = mod.prepareMessage;
+            mod.prepareMessage = (message, options) => {
+                if ('cannot be prepared' === message.subject) {
+                    throw new Error('bad message');
+                }
+                return prepareMessage.call(mod, message, options);
+            };
+
+            await h.runExportScan(mod);
+
+            const bundles = await u1Bundles();
+            assert.equal(bundles.length, 1);
+            assert.ok(bundles[0].includes('from area B'));
+
+            mod.prepareMessage = prepareMessage;
+            await h.runExportScan(mod);
+            const retried = await u1Bundles();
+            assert.equal(retried.length, 2);
+            assert.ok(retried[1].includes('cannot be prepared'));
+            assert.ok(!retried[1].includes('from area B'));
+        });
     });
 
     it('two export calls running at once for the same area get separate bundles', async () => {
