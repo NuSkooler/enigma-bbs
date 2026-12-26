@@ -17,6 +17,7 @@ const {
 const { SnapshotCache } = require('../core/amiga_door/snapshot_cache.js');
 const { _test } = require('../core/amiga_door/amiga_door.js');
 const { checkPackage, versionAtLeast } = require('../core/amiga_door/vamiga_package.js');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 const {
     normalizeConfig,
     PersistOnIgnored,
@@ -544,7 +545,8 @@ describe('amiga_door config', () => {
         assert.deepEqual(normalizeConfig(BASE).warnings, []);
     });
 
-    it('wants an .hdf image, after symlinks', () => {
+    it('wants an .hdf image, after symlinks', function () {
+        skipWithoutSymlinks(this);
         assert.deepEqual(problemsOf({ image: '/doors/x.HDF' }), []);
         for (const image of ['/doors/x.img', '/doors/x.hdz', '/doors/x']) {
             assert.ok(
@@ -929,7 +931,8 @@ describe('amiga_door snapshot cache', () => {
         assert.equal(cache.size, 0);
     });
 
-    it('shares one entry between two spellings of a file, symlinks included', () => {
+    it('shares one entry between two spellings of a file, symlinks included', function () {
+        skipWithoutSymlinks(this);
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amiga_door_cache_'));
         try {
             const real = path.join(dir, 'a.hdf');
@@ -1855,7 +1858,8 @@ describe('amiga_door image lock', () => {
         );
     });
 
-    it('follows a symlink to the image', async () => {
+    it('follows a symlink to the image', async function () {
+        skipWithoutSymlinks(this);
         const link = path.join(dir, 'link.hdf');
         fs.symlinkSync(image, link);
         assert.equal(await startModule(makeModule({ image })), 'ran');

@@ -5403,7 +5403,7 @@ function FTNMessageScanTossModule() {
                     //  The TIC we just wrote would otherwise sit in the
                     //  outbound with nothing referencing it.
                     if (ticPath) {
-                        fs.unlink(ticPath, () => {});
+                        return fs.unlink(ticPath, () => cb(err));
                     }
                     return cb(err);
                 }

@@ -468,7 +468,7 @@ describe('.github/workflows/docker.yml cache (#814)', () => {
     let text;
 
     before(() => {
-        text = fs.readFileSync(WORKFLOW, 'utf8');
+        text = fs.readFileSync(WORKFLOW, 'utf8').replace(/\r\n/g, '\n');
     });
 
     it('exports the build stage layers with mode=max, since mode=min drops discarded stages', () => {
@@ -508,7 +508,7 @@ describe('.github/workflows/docker.yml version string (#1194)', () => {
     let text;
 
     before(() => {
-        text = fs.readFileSync(WORKFLOW, 'utf8');
+        text = fs.readFileSync(WORKFLOW, 'utf8').replace(/\r\n/g, '\n');
     });
 
     it('checks out every commit and tag, so git describe can find the release tag', () => {
@@ -539,7 +539,7 @@ describe('.github/workflows/docker.yml image tags (#1197)', () => {
     let lines;
 
     before(() => {
-        text = fs.readFileSync(WORKFLOW, 'utf8');
+        text = fs.readFileSync(WORKFLOW, 'utf8').replace(/\r\n/g, '\n');
         lines = text.split('\n');
     });
 

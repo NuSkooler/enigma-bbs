@@ -368,6 +368,9 @@ exit 0
             });
 
             it("prints git's words and the path literally, and quotes the path", function () {
+                if ('win32' === process.platform) {
+                    return this.skip(); //  "\\" separates directories
+                }
                 const d = paths.join(tmp, 'we ird\\nname');
                 fs.mkdirSync(paths.join(d, '.git'), { recursive: true });
                 const r = run(

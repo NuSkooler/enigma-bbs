@@ -49,6 +49,11 @@ const FRESH = ['../core/file_base_area.js', '../core/archive_util.js'];
 
 const haveCache = {};
 function installed(cmd) {
+    if ('win32' === process.platform) {
+        //  node-pty needs a program's full file name there ("unzip.exe"), which
+        //  the stock archivers don't give
+        return false;
+    }
     if (!(cmd in haveCache)) {
         haveCache[cmd] =
             0 ===
