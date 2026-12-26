@@ -49,6 +49,7 @@ const FILE_DB_SCHEMA = `
 `;
 
 const sha256 = data => require('crypto').createHash('sha256').update(data).digest('hex');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 
 describe('file base rescan (#291)', function () {
     let FileScanner;
@@ -494,7 +495,7 @@ describe('file base rescan (#291)', function () {
                 paths.join(outside(), 'precious.exe'),
                 'EICAR operator file'
             );
-            fs.symlinkSync(outside(), paths.join(storageDir(), 'sub'));
+            fs.symlinkSync(outside(), paths.join(storageDir(), 'sub'), 'junction');
             const id = insertRaw('precious.exe', 'sub');
 
             const summary = await run();
@@ -505,7 +506,8 @@ describe('file base rescan (#291)', function () {
             assert.equal(entryExists(id), true);
         });
 
-        it('never reads a file that is itself a symbolic link', async () => {
+        it('never reads a file that is itself a symbolic link', async function () {
+            skipWithoutSymlinks(this);
             fs.mkdirSync(outside());
             fs.writeFileSync(paths.join(outside(), 'x.exe'), 'EICAR');
             fs.symlinkSync(
@@ -523,7 +525,7 @@ describe('file base rescan (#291)', function () {
             const real = paths.join(dir, 'realstore');
             fs.mkdirSync(real);
             fs.writeFileSync(paths.join(real, 'OK.ZIP'), 'clean');
-            fs.symlinkSync(real, paths.join(prefix(), 'linked'));
+            fs.symlinkSync(real, paths.join(prefix(), 'linked'), 'junction');
             config.fileBase.storageTags.linked = 'linked';
             addFile('OK.ZIP', null, { storageTag: 'linked' });
             const summary = await run();
@@ -547,7 +549,10 @@ describe('file base rescan (#291)', function () {
             );
         });
 
-        it('PoC B: a directory swapped for a link during the scan records nothing', async () => {
+        it('PoC B: a directory swapped for a link during the scan records nothing', async function () {
+            if ('win32' === process.platform) {
+                return this.skip(); //  a directory with an open file cannot be moved
+            }
             fs.mkdirSync(outside());
             fs.writeFileSync(paths.join(outside(), 'X.EXE'), 'clean outside');
             const id = addFile('X.EXE', 'EICAR', { relPath: 'sub' });
@@ -556,7 +561,7 @@ describe('file base rescan (#291)', function () {
                     paths.join(storageDir(), 'sub'),
                     paths.join(dir, 'moved_away')
                 );
-                fs.symlinkSync(outside(), paths.join(storageDir(), 'sub'));
+                fs.symlinkSync(outside(), paths.join(storageDir(), 'sub'), 'junction');
             };
             const summary = await run();
             assert.equal(summary.counts.error, 1);
@@ -586,7 +591,8 @@ describe('file base rescan (#291)', function () {
             assert.deepEqual(meta(id, 'scan_result'), []);
         });
 
-        it('PoC B2: the file swapped for a link during the scan records nothing', async () => {
+        it('PoC B2: the file swapped for a link during the scan records nothing', async function () {
+            skipWithoutSymlinks(this);
             fs.mkdirSync(outside());
             fs.writeFileSync(paths.join(outside(), 'target.txt'), 'outside clean data');
             const id = addFile('Y.EXE', 'clean inside');
@@ -628,30 +634,56 @@ describe('file base rescan (#291)', function () {
         }
 
         it('accepts a rel path whose case differs from the directory on disk', async () => {
-            const fake = fakeFs(['/base', '/base/Games', '/base/Games/DOS']);
+            const fake = fakeFs([
+                paths.normalize('/base'),
+                paths.normalize('/base/Games'),
+                paths.normalize('/base/Games/DOS'),
+            ]);
             assert.equal(
-                await Rescan._checkParentDir('/base', '/base/games/dos', fake),
-                '/base/Games/DOS'
+                await Rescan._checkParentDir(
+                    paths.normalize('/base'),
+                    paths.normalize('/base/games/dos'),
+                    fake
+                ),
+                paths.normalize('/base/Games/DOS')
             );
         });
 
         it('still refuses a symlinked component, whatever its case', async () => {
             const fake = fakeFs(
-                ['/base', '/base/Games', '/base/Games/DOS'],
-                ['/base/Games']
+                [
+                    paths.normalize('/base'),
+                    paths.normalize('/base/Games'),
+                    paths.normalize('/base/Games/DOS'),
+                ],
+                [paths.normalize('/base/Games')]
             );
             assert.equal(
-                await Rescan._checkParentDir('/base', '/base/games/dos', fake),
+                await Rescan._checkParentDir(
+                    paths.normalize('/base'),
+                    paths.normalize('/base/games/dos'),
+                    fake
+                ),
                 null
             );
         });
 
         it('refuses a real path outside the storage directory', async () => {
             const fake = {
-                realpath: async p => (p === '/base' ? '/base' : '/elsewhere/sub'),
+                realpath: async p =>
+                    p === paths.normalize('/base')
+                        ? paths.normalize('/base')
+                        : paths.normalize('/elsewhere/sub'),
                 lstat: async () => ({ isSymbolicLink: () => false }),
             };
-            assert.equal(await Rescan._checkParentDir('/base', '/base/sub', fake), null);
+            assert.equal(
+                await Rescan._checkParentDir(
+                    paths.normalize('/base'),
+                    paths.normalize('/base/sub'),
+                    fake
+                ),
+                null
+            );
         });
     });
 

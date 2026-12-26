@@ -23,6 +23,7 @@ const configModule = require('../core/config.js');
 const CRC32 = require('../core/crc.js').CRC32;
 const ticPassthrough = require('../core/tic_passthrough.js');
 const _ = require('lodash');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 
 const OUR_ADDR = '21:1/151';
 const UPLINK = '21:1/100';
@@ -498,7 +499,8 @@ describe('TIC passthrough end to end', function () {
             );
         });
 
-        it('sweeps nothing while a flow file is a link the mailer does not read', async () => {
+        it('sweeps nothing while a flow file is a link the mailer does not read', async function () {
+            skipWithoutSymlinks(this);
             //  A flow file linked into a protected directory is not read, so
             //  what it names is unknown -- the same as unreadable, and for
             //  the same reason: a payload it still owes must not look unwanted.

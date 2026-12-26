@@ -930,14 +930,17 @@ describe('TIC reader fuzzing', () => {
             //  no layer between the wire and paths.join() decodes them -- a
             //  file really does end up named "%2e%2e%2fetc%2fpasswd".
             //
-            const dir = '/inbound/secure';
+            const dir = paths.resolve('/inbound/secure');
             LITERAL_BUT_ODD.concat(['NODELIST.Z21', 'a-long-name.zip']).forEach(name => {
                 assert.ok(
                     TicFileInfo.isSafeFileName(name),
                     `expected "${name}" to be accepted`
                 );
                 const joined = paths.resolve(paths.join(dir, name));
-                assert.ok(joined.startsWith(`${dir}/`), `"${name}" escaped to ${joined}`);
+                assert.ok(
+                    joined.startsWith(dir + paths.sep),
+                    `"${name}" escaped to ${joined}`
+                );
             });
         });
 
