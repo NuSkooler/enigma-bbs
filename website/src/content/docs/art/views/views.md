@@ -114,7 +114,8 @@ Down, Home and End move past it (wrapping at the ends as usual), the first focus
 and `focusItemIndex` move on to the next item that can be focused (or the one
 before, at the end of the list), and a hot key that points at it does nothing.
 That is an item with `selectable: false`, or, with `skipEmptyItems: true`, any
-item whose text is blank once its colour codes are gone.
+item whose text is blank once its colour codes are gone. The text is the one
+drawn: for items given as objects, what `itemFormat` makes of them.
 
 A blank item is a separator line. `itemSpacing` puts the same gap between every
 pair of items, so to leave one empty row in a list, as a box ported from Mystic

@@ -99,7 +99,8 @@ const FOCUS_FRAME_MODES = ['loop', 'pingpong'];
 //  focus, focusItemIndex and hot keys pass over an item that has
 //  `selectable: false` and, with skipEmptyItems, one whose text is blank
 //  once its colour codes are gone: a separator line drawn as an item of
-//  its own. Movement wraps as it does for any item. If every item is
+//  its own. The text is the one drawn: for items given as objects, the
+//  result of itemFormat. Movement wraps as it does for any item. If every item is
 //  skipped, focus stays where it is and Enter submits nothing. The
 //  subclass moves the focus; it opts in with skipItemsSupported() (VM,
 //  HM). Neither option set (the default): every item can be focused, as
@@ -531,7 +532,16 @@ class MenuView extends View {
         if (false === item.selectable) {
             return true;
         }
-        return this.skipEmptyItems && isBlankItemText(item.text);
+        return this.skipEmptyItems && isBlankItemText(this._skipTestText(item));
+    }
+
+    //  What the blank test looks at: the text the item is drawn with. A
+    //  complex item is drawn from its fields through itemFormat and may
+    //  have no `text` at all ({ userName, ts } with "{userName}").
+    _skipTestText(item) {
+        return this.complexItems && this.itemFormat
+            ? this.renderItemFormat(this.itemFormat, item)
+            : item.text;
     }
 
     hasSkippedItems() {
@@ -950,6 +960,8 @@ class MenuView extends View {
             case 'itemFormat':
             case 'focusItemFormat':
                 this[propName] = value;
+                //  which complex items are blank depends on itemFormat
+                this._skipFocusedItem();
                 this.invalidateRenderCache();
                 break;
 

@@ -202,6 +202,54 @@ describe('Menu views: skipped items', () => {
         });
     });
 
+    describe('items given as objects, drawn through itemFormat', () => {
+        //  as a module's list: fields of its own, and no `text`
+        const USERS = [
+            { userName: 'alice', ts: '10:00' },
+            { userName: '', ts: '' },
+            { userName: 'bob', ts: '10:05' },
+        ];
+
+        it('an item is blank when what itemFormat draws is blank', () => {
+            const view = vm(USERS, { itemFormat: '{userName}' });
+            assert.equal(view.isItemSkipped(0), false);
+            assert.equal(view.isItemSkipped(1), true);
+            assert.equal(view.isItemSkipped(2), false);
+            assert.equal(view.focusedItemIndex, 0);
+            assert.deepEqual(walk(view, 'focusNext', 3), [2, 0, 2]);
+            assert.deepEqual(walk(view, 'focusPrevious', 2), [0, 2]);
+        });
+
+        it('a format with fixed text leaves nothing blank', () => {
+            const view = vm(USERS, { itemFormat: '{userName} at {ts}' });
+            assert.deepEqual(walk(view, 'focusNext', 3), [1, 2, 0]);
+        });
+
+        it('takes an itemFormat set after the items', () => {
+            const view = vm(USERS);
+            //  drawn as "{text}" until then: every item is blank
+            assert.equal(view.isItemSkipped(0), true);
+            view.setPropertyValue('itemFormat', '{userName}');
+            assert.equal(view.isItemSkipped(0), false);
+            assert.deepEqual(walk(view, 'focusNext', 2), [2, 0]);
+        });
+
+        it('a `text` member still counts when it is what is drawn', () => {
+            const view = vm([{ text: 'Doors' }, { text: '|08 ' }, { text: 'Quit' }]);
+            assert.deepEqual(walk(view, 'focusNext', 2), [2, 0]);
+        });
+
+        it('the horizontal menu does the same', () => {
+            const view = makeView(
+                HorizontalMenuView,
+                USERS,
+                {},
+                { skipEmptyItems: true, itemFormat: '{userName}' }
+            );
+            assert.deepEqual(walk(view, 'focusNext', 2), [2, 0]);
+        });
+    });
+
     describe('every item skipped', () => {
         it('nothing moves, nothing loops, no index update', () => {
             const view = vm(['', '', '']);
