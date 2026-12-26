@@ -6,9 +6,11 @@ const { MenuModule } = require('./menu_module.js');
 const { resetScreen } = require('./ansi_term.js');
 const { Errors } = require('./enig_error.js');
 const { trackDoorRunBegin, trackDoorRunEnd } = require('./door_util.js');
+const { UNRESOLVED_SPEC } = require('./config/validate.js');
 
 //  deps
 const async = require('async');
+const _ = require('lodash');
 const SSHClient = require('ssh2').Client;
 
 exports.moduleInfo = {
@@ -16,6 +18,24 @@ exports.moduleInfo = {
     desc: 'DoorParty Access Module',
     author: 'NuSkooler',
 };
+
+//
+//  Build the rlogin handshake sent through the tunnel:
+//      NUL client-user-name NUL server-user-name NUL terminal-type NUL
+//
+//  DoorParty wants the server-user-name in the format of [BBS_TAG]USERNAME,
+//  e.g. [XA]nuskooler. The client-user-name is the user's DoorParty
+//  *password*: DoorParty creates the account with the value sent on the first
+//  visit and expects the same value on every visit after that. It is the
+//  configured |userPassword| when there is one, and the user name otherwise,
+//  which is what this module has always sent.
+//
+function rloginHandshake({ userName, userPassword, bbsTag, termType }) {
+    const clientUserName = userPassword || userName;
+    return `\x00${clientUserName}\x00[${bbsTag}]${userName}\x00${termType}\x00`;
+}
+
+exports.rloginHandshake = rloginHandshake;
 
 exports.getModule = class DoorPartyModule extends MenuModule {
     constructor(options) {
@@ -43,6 +63,15 @@ exports.getModule = class DoorPartyModule extends MenuModule {
                             bbsTag: 'string',
                             sshPort: 'number',
                             rloginPort: 'number',
+                            //  an @file: or @environment: spec that could not
+                            //  be read is left as its own text: refuse it, or
+                            //  that text becomes the user's DoorParty password
+                            userPassword: (key, config) =>
+                                undefined === config[key] ||
+                                (_.isString(config[key]) &&
+                                    config[key].length > 0 &&
+                                    !config[key].includes('\x00') &&
+                                    !UNRESOLVED_SPEC.test(config[key])),
                         },
                         callback
                     );
@@ -94,13 +123,14 @@ exports.getModule = class DoorPartyModule extends MenuModule {
 
                                 doorTracking = trackDoorRunBegin(self.client);
 
-                                //
-                                //  Send rlogin
-                                //  DoorParty wants the "server username" portion to be in the format of [BBS_TAG]USERNAME, e.g.
-                                //  [XA]nuskooler
-                                //
-                                const rlogin = `\x00${self.client.user.username}\x00[${self.config.bbsTag}]${self.client.user.username}\x00${self.client.term.termType}\x00`;
-                                stream.write(rlogin);
+                                stream.write(
+                                    rloginHandshake({
+                                        userName: self.client.user.username,
+                                        userPassword: self.config.userPassword,
+                                        bbsTag: self.config.bbsTag,
+                                        termType: self.client.term.termType,
+                                    })
+                                );
 
                                 pipedStream = stream; //  :TODO: this is hacky...
                                 self.client.term.output.pipe(stream);
