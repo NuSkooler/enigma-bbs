@@ -228,6 +228,14 @@ describe('pipe code measuring (#1022)', () => {
             });
             assert.deepEqual(wrapped, ['|15aaa', '|15||07', '|15bbb']);
         });
+
+        it('takes a dialect: in "color", "||07" is a pipe and a colour', () => {
+            const { wrapped } = wordWrapText('|15aa ||07 bbb', {
+                width: 4,
+                pipeCodeSupport: { dialect: 'color' },
+            });
+            assert.deepEqual(wrapped, ['|15aa ||07', '|07bbb']);
+        });
     });
 
     describe('isFormattedLine()', () => {

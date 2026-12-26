@@ -236,7 +236,8 @@ describe('SSH handshake logging', function () {
                 host: '127.0.0.1',
                 port,
                 username: 'nobody',
-                password: 'unused',
+                //  never answered: a refused password would end the connection
+                authHandler: () => {},
                 algorithms,
                 readyTimeout: 5000,
             });

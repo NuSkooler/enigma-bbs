@@ -14,6 +14,7 @@ const {
 const { BinkpSession } = require('../core/binkp/session');
 const { FlowLockSet } = require('../core/bso_lock');
 const { listQueued } = require('./helpers/bso_listing');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 
 // ── test fixtures ─────────────────────────────────────────────────────────────
 
@@ -1149,9 +1150,9 @@ describe('BsoSpool — basename rescue applies only where it belongs', () => {
             defaultNetwork: 'testnet',
         });
         for (const stored of [
-            path.join('/old', 'fsxnet', 'moved.pkt'),
-            path.join('/old', 'fsxnet.015', 'moved.pkt'),
-            path.join('/old', 'outbound', '00680001.pnt', 'moved.pkt'),
+            '/old/fsxnet/moved.pkt',
+            '/old/fsxnet.015/moved.pkt',
+            '/old/outbound/00680001.pnt/moved.pkt',
         ]) {
             await cleanOutbound();
             const here = path.join(outboundDir(tmpDir), 'moved.pkt');
@@ -1335,7 +1336,8 @@ describe('BsoSpool — deletes and truncates only inside the mail directories', 
         assert.equal(await exists(file), false);
     });
 
-    it('judges a symlink by where it leads: no truncating a file outside through a link', async () => {
+    it('judges a symlink by where it leads: no truncating a file outside through a link', async function () {
+        skipWithoutSymlinks(this);
         const target = path.join(outside, 'precious.db');
         await fsp.writeFile(target, 'PRECIOUS');
         const link = path.join(outboundDir(tmpDir), 'innocent.mo1');
@@ -1349,7 +1351,8 @@ describe('BsoSpool — deletes and truncates only inside the mail directories', 
         assert.equal(await fsp.readFile(target, 'utf8'), 'PRECIOUS');
     });
 
-    it('removes a ^ symlink in the outbound, not what it points to', async () => {
+    it('removes a ^ symlink in the outbound, not what it points to', async function () {
+        skipWithoutSymlinks(this);
         //  unlink() removes the entry, never its target, so a delete is judged
         //  by where the entry is.
         const target = path.join(outside, 'elsewhere.zip');
@@ -1367,7 +1370,8 @@ describe('BsoSpool — deletes and truncates only inside the mail directories', 
         assert.equal(await fsp.readFile(target, 'utf8'), 'TARGET', 'the target is not');
     });
 
-    it('never truncates through a symlink, even one inside the outbound', async () => {
+    it('never truncates through a symlink, even one inside the outbound', async function () {
+        skipWithoutSymlinks(this);
         const target = path.join(outboundDir(tmpDir), 'real.txt');
         await fsp.writeFile(target, 'REAL');
         const link = path.join(outboundDir(tmpDir), 'link.txt');
@@ -1502,7 +1506,8 @@ describe('BsoSpool — protected directories', () => {
         assert.deepEqual(removed, []);
     });
 
-    it('refuses a link in the outbound that leads into one', async () => {
+    it('refuses a link in the outbound that leads into one', async function () {
+        skipWithoutSymlinks(this);
         const link = path.join(outboundDir(tmpDir), 'harmless.pkt');
         await fsp.symlink(secret, link);
         await fsp.writeFile(flowPath(), `${link}\n`);
@@ -1510,7 +1515,8 @@ describe('BsoSpool — protected directories', () => {
         assert.deepEqual(await listFiles(guarded, TEST_ADDR), []);
     });
 
-    it('refuses a direct-attach netmail file that is a link into one', async () => {
+    it('refuses a direct-attach netmail file that is a link into one', async function () {
+        skipWithoutSymlinks(this);
         await fsp.symlink(secret, path.join(outboundDir(tmpDir), '00680001.out'));
 
         assert.deepEqual(await listFiles(guarded, TEST_ADDR), []);
@@ -2285,7 +2291,10 @@ describe('BsoSpool — upper case outbound (FTS-5005.003 §2)', () => {
         assert.match(files[0].name, /^[0-9a-f]{8}\.pkt$/);
     });
 
-    it('prefers the lower case spelling when both cases are present', async () => {
+    it('prefers the lower case spelling when both cases are present', async function () {
+        if ('win32' === process.platform) {
+            return this.skip(); //  names differing only in case are one file
+        }
         //  Possible only on a case-sensitive filesystem; take the lower case
         //  spelling the spec prefers rather than queueing the node's mail twice.
         //
@@ -2899,7 +2908,10 @@ describe('BsoSpool — every directive, read the way other mailers read it', () 
         );
     });
 
-    it('a path that is not UTF-8 is not sent; listed as invalid while there, missing when gone', async () => {
+    it('a path that is not UTF-8 is not sent; listed as invalid while there, missing when gone', async function () {
+        if ('win32' === process.platform) {
+            return this.skip(); //  every file name is Unicode
+        }
         const dir = outboundDir(tmpDir);
         const name = latin1('caf\xe9.pkt');
         await fsp.writeFile(Buffer.concat([Buffer.from(`${dir}/`), name]), 'PKT');
@@ -3265,7 +3277,10 @@ describe('BsoSpool — the session locks every directory holding the node', () =
         }
 
         for (const createDirs of [false, true]) {
-            it(`is locked and read where it is, with no second spelling made (createDirs: ${createDirs})`, async () => {
+            it(`is locked and read where it is, with no second spelling made (createDirs: ${createDirs})`, async function () {
+                if ('win32' === process.platform) {
+                    return this.skip(); //  names differing only in case are one file
+                }
                 const pkt = await queuePointMail();
                 const lock = spool.newLockSet();
                 assert.ok(await spool.lockNode(POINT, lock, { createDirs }));
@@ -3506,6 +3521,9 @@ describe('BsoSpool — review follow-ups', () => {
 });
 
 describe('BsoSpool — a flow file that is a symlink', () => {
+    before(function () {
+        skipWithoutSymlinks(this);
+    });
     beforeEach(cleanOutbound);
 
     async function linkedFlow(targetDir) {
@@ -3649,7 +3667,8 @@ describe('BsoSpool — poll requests (zero-length flow files)', () => {
         assert.deepEqual(await pending(), ['1:104/1']);
     });
 
-    it('a symlink to an empty file is not a poll request', async () => {
+    it('a symlink to an empty file is not a poll request', async function () {
+        skipWithoutSymlinks(this);
         const target = path.join(tmpDir, 'empty-target');
         await fsp.writeFile(target, '');
         await fsp.symlink(target, ob('00680001.clo'));

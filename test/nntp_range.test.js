@@ -8,6 +8,8 @@
 const { strict: assert } = require('assert');
 const net = require('net');
 
+const { Errors } = require('../core/enig_error.js');
+
 describe('NNTP message ranges', function () {
     this.timeout(10000);
 
@@ -17,10 +19,12 @@ describe('NNTP message ranges', function () {
 
     const COUNT = 200;
     const MISSING = 3;
+    const BROKEN = 5;
 
+    let logged = [];
     const log = { child: () => log };
     for (const lvl of ['trace', 'debug', 'info', 'warn', 'error', 'fatal']) {
-        log[lvl] = () => {};
+        log[lvl] = (obj, msg) => logged.push({ lvl, uuid: obj.messageUuid, msg });
     }
 
     let previousConfig;
@@ -50,7 +54,10 @@ describe('NNTP message ranges', function () {
             loaded += 1;
             const index = parseInt(uuid.split('-')[1]);
             if (MISSING === index) {
-                return cb(new Error('no longer available'));
+                return cb(Errors.DoesNotExist('no longer available'));
+            }
+            if (BROKEN === index) {
+                return cb(new Error('database is locked'));
             }
             this.messageId = index;
             this.messageUuid = uuid;
@@ -75,6 +82,7 @@ describe('NNTP message ranges', function () {
 
     beforeEach(async function () {
         loaded = 0;
+        logged = [];
         const { NNTPServer } = require(NNTPPath);
         server = new NNTPServer({ secure: false }, 'NNTP');
         server._selectGroup = async (session, name) => {
@@ -112,7 +120,7 @@ describe('NNTP message ranges', function () {
     }
 
     const indexes = Array.from({ length: COUNT }, (_, i) => i + 1).filter(
-        i => MISSING !== i
+        i => MISSING !== i && BROKEN !== i
     );
 
     it('XOVER sends each message before loading the whole range', async function () {
@@ -142,6 +150,19 @@ describe('NNTP message ranges', function () {
         assert.deepEqual(
             headers,
             indexes.map(i => `${i} a`)
+        );
+    });
+
+    it('warns of a message that fails to load, but not of a deleted one', async function () {
+        await run('GROUP a', 'XOVER 1-');
+        assert.deepEqual(
+            logged
+                .filter(l => /failed to load/.test(l.msg))
+                .map(({ lvl, uuid }) => [lvl, uuid]),
+            [
+                ['debug', `a-${MISSING}`],
+                ['warn', `a-${BROKEN}`],
+            ]
         );
     });
 

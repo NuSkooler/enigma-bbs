@@ -5,7 +5,11 @@
 const UserProps = require('./user_property.js');
 const { Errors, ErrorReasons } = require('./enig_error.js');
 const User = require('./user.js');
-const { completeLogin, transformFactor2Error } = require('./user_login.js');
+const {
+    completeLogin,
+    dropSupersededUser,
+    transformFactor2Error,
+} = require('./user_login.js');
 const Config = require('./config.js').get;
 
 //  deps
@@ -723,6 +727,9 @@ function loginFactor2_OTP(client, token, options, cb) {
     options = options || {};
     const user = client.user;
 
+    //  a login this one sets aside is not one that waits for its code (#1429)
+    dropSupersededUser(client);
+
     //
     //  Only for a login waiting for its second factor: not before the first,
     //  and not once the login has completed (a code submitted again, or two
@@ -774,6 +781,7 @@ function loginFactor2_OTP(client, token, options, cb) {
             }
             user.authFactor = User.AuthFactors.Factor2;
             user.authenticated = true;
+            user.loginToken = options.isSuperseded; //  until completeLogin() is done
             //  UserLogin went out at the end of factor 1 (see userLogin());
             //  if recording the login fails, the User is reset (#1182)
             return completeLogin(client, options, cb);
