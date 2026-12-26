@@ -11,7 +11,11 @@ const {
     addressKey,
     findBestNodeMatch,
     buildSpool,
+    sessionInfo,
 } = require('../core/binkp/util.js');
+const StatLog = require('../core/stat_log.js');
+const SysProps = require('../core/system_property.js');
+const { getCleanEnigmaVersion } = require('../core/misc_util.js');
 const Address = require('../core/ftn_address.js');
 
 describe('binkp/util — localAddresses', () => {
@@ -207,5 +211,114 @@ describe('binkp/util — buildSpool', () => {
     it('tolerates an empty or absent config rather than throwing', () => {
         assert.doesNotThrow(() => buildSpool({}));
         assert.doesNotThrow(() => buildSpool(undefined));
+    });
+});
+
+describe('binkp/util — sessionInfo', () => {
+    const sysopStats = [
+        SysProps.SysOpRealName,
+        SysProps.SysOpUsername,
+        SysProps.SysOpLocation,
+    ];
+    let saved;
+
+    beforeEach(() => {
+        saved = sysopStats.map(name => StatLog.systemStats[name]);
+        sysopStats.forEach(name => delete StatLog.systemStats[name]);
+    });
+
+    afterEach(() => {
+        sysopStats.forEach((name, i) => {
+            if (undefined === saved[i]) {
+                delete StatLog.systemStats[name];
+            } else {
+                StatLog.systemStats[name] = saved[i];
+            }
+        });
+    });
+
+    const binkpConfig = binkp => ({
+        general: { boardName: 'Test Board' },
+        scannerTossers: { ftn_bso: { binkp } },
+    });
+
+    it('takes the board name and the sysop user name from the system', () => {
+        StatLog.systemStats[SysProps.SysOpUsername] = 'jane';
+
+        assert.deepEqual(sessionInfo(binkpConfig({})), {
+            systemName: 'Test Board',
+            sysopName: 'jane',
+            location: undefined,
+            mailerVer: `ENiGMA/${getCleanEnigmaVersion()}`,
+        });
+    });
+
+    it('does not send the real name or location of the user record', () => {
+        StatLog.systemStats[SysProps.SysOpRealName] = 'Jane Doe';
+        StatLog.systemStats[SysProps.SysOpUsername] = 'jane';
+        StatLog.systemStats[SysProps.SysOpLocation] = 'Somewhere';
+
+        const info = sessionInfo(binkpConfig({}));
+        assert.equal(info.sysopName, 'jane');
+        assert.equal(info.location, undefined);
+    });
+
+    it('prefers the binkp settings', () => {
+        StatLog.systemStats[SysProps.SysOpUsername] = 'jane';
+
+        const info = sessionInfo(
+            binkpConfig({
+                systemName: 'Mail Hub',
+                sysopName: 'Jane Doe',
+                location: 'Elsewhere',
+            })
+        );
+        assert.equal(info.systemName, 'Mail Hub');
+        assert.equal(info.sysopName, 'Jane Doe');
+        assert.equal(info.location, 'Elsewhere');
+    });
+
+    it('leaves out what nothing supplies', () => {
+        const info = sessionInfo({});
+        assert.equal(info.systemName, undefined);
+        assert.equal(info.sysopName, undefined);
+        assert.equal(info.location, undefined);
+        assert.equal(info.mailerVer, `ENiGMA/${getCleanEnigmaVersion()}`);
+    });
+
+    it('keeps each value on one line', () => {
+        const info = sessionInfo(
+            binkpConfig({ systemName: 'Mail\r\nHub', location: '   ' })
+        );
+        assert.equal(info.systemName, 'Mail  Hub');
+        assert.equal(info.location, undefined);
+    });
+
+    it('removes pipe colour codes', () => {
+        const info = sessionInfo(
+            binkpConfig({ systemName: '|09Mail |15Hub|07', sysopName: '|11jane' })
+        );
+        assert.equal(info.systemName, 'Mail Hub');
+        assert.equal(info.sysopName, 'jane');
+    });
+
+    it('folds every value to 7-bit ASCII', () => {
+        StatLog.systemStats[SysProps.SysOpUsername] = 'Zoë';
+
+        const info = sessionInfo({
+            general: { boardName: 'ENiGMA½ BBS' },
+            scannerTossers: { ftn_bso: { binkp: { location: 'Århus, Danmark' } } },
+        });
+        assert.equal(info.systemName, 'ENiGMA1/2 BBS');
+        assert.equal(info.sysopName, 'Zoe');
+        assert.equal(info.location, 'Arhus, Danmark');
+        Object.values(info).forEach(value => assert.match(value, /^[\x20-\x7e]+$/));
+    });
+
+    it('cuts a value that is too long for a frame', () => {
+        const info = sessionInfo(
+            binkpConfig({ systemName: `${'A'.repeat(63)} ${'B'.repeat(100)}` })
+        );
+        assert.equal(info.systemName, 'A'.repeat(63));
     });
 });

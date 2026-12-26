@@ -4,6 +4,11 @@ const _ = require('lodash');
 const Address = require('../ftn_address.js');
 const { BsoSpool } = require('./bso_spool.js');
 const { flowPathSettings } = require('../bso_flow_paths.js');
+const { getCleanEnigmaVersion } = require('../misc_util.js');
+const StatLog = require('../stat_log.js');
+const SysProps = require('../system_property.js');
+const anyAscii = require('../anyascii/any-ascii.js');
+const { stripMciColorCodes } = require('../color_codes.js');
 
 //  Helpers shared across the BinkP module surface (caller, scanner_tosser).
 //  Anything reaching for `messageNetworks.ftn.networks` or the in-memory
@@ -82,4 +87,56 @@ function buildSpool(config) {
     });
 }
 
-module.exports = { localAddresses, addressKey, findBestNodeMatch, buildSpool };
+//
+//  What a session tells the other side about this system: the options
+//  BinkpSession takes for the SYS, ZYZ, LOC and VER frames of its banner.
+//
+//  SYS is binkp.systemName, or the board name. ZYZ is binkp.sysopName, or the
+//  sysop's user name. LOC is binkp.location and nothing else. The real name
+//  and location in the sysop's user record were entered for the board itself,
+//  so they are sent to other nodes only when the sysop writes them here. A
+//  value nothing supplies is left undefined, and the session then falls back
+//  to its own placeholder.
+//
+//  A frame is one line of 7-bit ASCII: pipe colour codes are removed, other
+//  scripts and symbols are folded to ASCII, control characters are dropped
+//  (so a stray newline in a name cannot break the frame), and a value is cut
+//  at SESSION_INFO_MAX_LEN characters.
+//
+//  |config| is the full Config() object, as with localAddresses() above.
+//
+const SESSION_INFO_MAX_LEN = 64;
+
+function sessionInfo(config) {
+    const binkpCfg = _.get(config, 'scannerTossers.ftn_bso.binkp', {});
+    const clean = value => {
+        if (!_.isString(value)) {
+            return undefined;
+        }
+        const text = anyAscii(stripMciColorCodes(value))
+            .replace(/[^\x20-\x7e]/g, ' ')
+            .trim()
+            .slice(0, SESSION_INFO_MAX_LEN)
+            .trim();
+        return text.length > 0 ? text : undefined;
+    };
+    const first = (...values) => values.map(clean).find(Boolean);
+
+    return {
+        systemName: first(binkpCfg.systemName, _.get(config, 'general.boardName')),
+        sysopName: first(
+            binkpCfg.sysopName,
+            StatLog.getSystemStat(SysProps.SysOpUsername)
+        ),
+        location: first(binkpCfg.location),
+        mailerVer: `ENiGMA/${getCleanEnigmaVersion()}`,
+    };
+}
+
+module.exports = {
+    localAddresses,
+    addressKey,
+    findBestNodeMatch,
+    buildSpool,
+    sessionInfo,
+};

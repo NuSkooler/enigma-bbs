@@ -1527,6 +1527,18 @@ module.exports = () => {
                         //  }
                     },
 
+                    //  What a session tells the other side about this system
+                    //  (the SYS, ZYZ and LOC lines of the BinkP banner). Left
+                    //  out, SYS is the board name (general.boardName), ZYZ
+                    //  the sysop's user name, and LOC is not filled in: the
+                    //  real name and location of the sysop's user record are
+                    //  only sent if written here. Sent as plain ASCII,
+                    //  without colour codes, at most 64 characters each.
+                    //
+                    //  systemName: "My BBS"
+                    //  sysopName: "Jane Doe"
+                    //  location: "Somewhere, Earth"
+
                     //  Pull cycle: dial every configured peer on this schedule
                     //  regardless of whether we have outbound mail for them.
                     //  Keeps echo mail flowing in from quiet hubs that wait for
