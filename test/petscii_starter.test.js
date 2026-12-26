@@ -627,10 +627,17 @@ describe('oputil config new and the PETSCII starter (#593)', function () {
 
         it('a theme that cannot be copied leaves the theme setting out', async () => {
             const { PetsciiStarter } = require('../core/oputil/oputil_config.js');
-            //  make the source unusable for the length of the run
+            //  fail the copy from inside: moving the real directory would break
+            //  another run of the suite on this checkout
             const source = PetsciiStarter.themeSourceDir;
-            const moved = `${source}.moved-by-test`;
-            fs.renameSync(source, moved);
+            const gfs = require('graceful-fs');
+            const realLstat = gfs.lstatSync;
+            gfs.lstatSync = (path, ...args) => {
+                if (path === source) {
+                    throw new Error('ENOENT: theme source (test)');
+                }
+                return realLstat(path, ...args);
+            };
             try {
                 const result = await runConfigNew(true);
                 assert.equal(_.get(result.config, 'theme.emulations'), undefined);
@@ -638,7 +645,7 @@ describe('oputil config new and the PETSCII starter (#593)', function () {
                 assert.match(result.petsciiNotes[0], /could not be copied/);
                 assert.deepEqual(result.themes, []);
             } finally {
-                fs.renameSync(moved, source);
+                gfs.lstatSync = realLstat;
             }
         });
 
