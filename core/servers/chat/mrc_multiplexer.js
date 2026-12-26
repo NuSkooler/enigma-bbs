@@ -155,8 +155,12 @@ exports.getModule = class MrcModule extends ServerModule {
             .split(/\s+/)
             .map(v => (/^\d+$/.test(v) ? parseInt(v, 10) : NaN));
 
+        //  digits only, and few enough of them to be an exact number: a longer
+        //  run would be kept imprecise, or shown as 1e+21
         const [boardCount, roomCount, userCount, activityLevel = 0] = values;
-        if ([boardCount, roomCount, userCount, activityLevel].some(isNaN)) {
+        if (
+            ![boardCount, roomCount, userCount, activityLevel].every(Number.isSafeInteger)
+        ) {
             this.log.debug({ body }, 'Ignoring malformed STATS from MRC server');
             return;
         }

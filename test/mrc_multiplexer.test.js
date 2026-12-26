@@ -523,6 +523,27 @@ describe('MRC multiplexer network statistics', () => {
         assert.equal(networkStats().roomCount, 34);
     });
 
+    it('ignores a count too long to be an exact number', async () => {
+        await start();
+        answer('STATS:12 34 56 2');
+        await until(() => networkStats(), 'the statistics');
+
+        const alice = await connect('alice');
+        answer('STATS:12 34 9007199254740993 2');
+        answer(`STATS:12 34 56 ${'9'.repeat(30)}`);
+        answer('done');
+        await until(() => received(alice, 'done'), 'the lines to arrive');
+        assert.equal(networkStats().userCount, 56);
+        assert.equal(networkStats().activityLevel, 2);
+
+        //  the largest exact one is still taken
+        answer(`STATS:12 34 ${Number.MAX_SAFE_INTEGER} 2`);
+        await until(
+            () => networkStats().userCount === Number.MAX_SAFE_INTEGER,
+            'the statistics'
+        );
+    });
+
     it('takes only an answer from the server', async () => {
         await start();
         const alice = await connect('alice');
