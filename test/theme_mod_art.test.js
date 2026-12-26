@@ -211,7 +211,8 @@ exports.getModule = class extends MenuModule {};
         );
     }
 
-    const from = info => (info ? paths.relative(tmp, info.fromPath) : 'none');
+    const from = info =>
+        info ? paths.relative(tmp, info.fromPath).split(paths.sep).join('/') : 'none';
 
     describe('finding the folder', function () {
         it('a folder mod: <mods>/<name>/art', function () {

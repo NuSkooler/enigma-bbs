@@ -559,7 +559,9 @@ describe('art: native ATASCII (.ata)', function () {
                     if (err) {
                         return cb('none');
                     }
-                    return cb(paths.relative(tmp, info.fromPath));
+                    return cb(
+                        paths.relative(tmp, info.fromPath).split(paths.sep).join('/')
+                    );
                 }
             );
         }

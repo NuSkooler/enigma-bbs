@@ -640,7 +640,7 @@ exports.getModule = class WebServerModule extends ServerModule {
 
                 const headers = {
                     'Content-Type': contentType || mimeTypes.contentType('.html'),
-                    'Content-Length': finalPage.length,
+                    'Content-Length': Buffer.byteLength(finalPage),
                 };
 
                 resp.writeHead(200, headers);

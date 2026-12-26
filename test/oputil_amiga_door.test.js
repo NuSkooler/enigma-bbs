@@ -302,6 +302,9 @@ describe('oputil amiga-door', function () {
         });
 
         it('create warns on stderr and still builds the image', function () {
+            if ('win32' === process.platform) {
+                return this.skip(); //  no "|" in file names
+            }
             this.timeout(30000);
             const bad = path.join(dir, 'Odd|Door');
             fs.mkdirSync(bad);

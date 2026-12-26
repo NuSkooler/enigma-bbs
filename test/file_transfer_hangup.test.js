@@ -180,7 +180,9 @@ describe('File transfer: kill the protocol program on hang-up', function () {
         );
         assert.ok(!isAlive(pid), 'the protocol program is still alive');
         assert.equal(result.err.reasonCode, 'EBADEXIT');
-        assert.ok(result.exitInfo.signal, 'expected the exit to record a signal');
+        if ('win32' !== process.platform) {
+            assert.ok(result.exitInfo.signal, 'expected the exit to record a signal');
+        }
         assert.equal(Events.listenerCount(DisconnectEvent), baseline);
     });
 
@@ -208,7 +210,10 @@ describe('File transfer: kill the protocol program on hang-up', function () {
         assert.equal(Events.listenerCount(DisconnectEvent), baseline);
     });
 
-    it('sends SIGKILL to a program that ignores the hangup', async () => {
+    it('sends SIGKILL to a program that ignores the hangup', async function () {
+        if ('win32' === process.platform) {
+            return this.skip(); //  there is no SIGKILL to report
+        }
         const baseline = Events.listenerCount(DisconnectEvent);
         const client = makeClient('node1-session');
         const transfer = makeTransfer(client, sendExternal(HANGUP_IGNORER), {

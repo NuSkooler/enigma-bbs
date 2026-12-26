@@ -29,6 +29,8 @@ const TEMPLATE_DIR = paths.join(ROOT, 'misc/menu_templates');
 const STARTER_DIR = paths.join(ROOT, 'misc/atascii_starter');
 const PETSCII_STARTER_DIR = paths.join(ROOT, 'misc/petscii_starter');
 
+//  a Windows checkout may have CR LF line ends
+const lf = text => text.replace(/\r\n/g, '\n');
 const readHjson = path => hjson.parse(fs.readFileSync(path, 'utf8'));
 const tree = () => readHjson(paths.join(TEMPLATE_DIR, 'atascii.in.hjson'));
 const petsciiTree = () => readHjson(paths.join(TEMPLATE_DIR, 'petscii.in.hjson'));
@@ -633,7 +635,7 @@ describe('Connect menu branches for the starters (#593)', () => {
     });
 
     const loginText = () =>
-        fs.readFileSync(paths.join(TEMPLATE_DIR, 'login.in.hjson'), 'utf8');
+        lf(fs.readFileSync(paths.join(TEMPLATE_DIR, 'login.in.hjson'), 'utf8'));
 
     function nextFor(menus, emulation) {
         const ACS = require('../core/acs.js');
@@ -886,10 +888,11 @@ describe('oputil config new and the starters (#593)', function () {
         //  master's login: the stock template with master's PETSCII branch
         const login = out.file('login').toString('utf8');
         assert.equal(
-            login,
-            template('login')
-                .toString('utf8')
-                .replace(STOCK_TELNET_CONNECTED, MASTER_PETSCII_TELNET_CONNECTED)
+            lf(login),
+            lf(template('login').toString('utf8')).replace(
+                STOCK_TELNET_CONNECTED,
+                MASTER_PETSCII_TELNET_CONNECTED
+            )
         );
         assert.notEqual(login, template('login').toString('utf8'));
         assert.deepEqual(
@@ -1019,9 +1022,17 @@ describe('oputil config new and the starters (#593)', function () {
 
         it('an ATASCII theme that cannot be copied leaves only its setting out', async () => {
             const { AtasciiStarter } = require('../core/oputil/oputil_config.js');
+            //  fail the copy from inside: moving the real directory would break
+            //  another run of the suite on this checkout
             const source = AtasciiStarter.themeSourceDir;
-            const moved = `${source}.moved-by-test`;
-            fs.renameSync(source, moved);
+            const gfs = require('graceful-fs');
+            const realLstat = gfs.lstatSync;
+            gfs.lstatSync = (path, ...args) => {
+                if (path === source) {
+                    throw new Error('ENOENT: theme source (test)');
+                }
+                return realLstat(path, ...args);
+            };
             try {
                 const result = await runConfigNew(true, true);
                 assert.deepEqual(result.config.theme.emulations, {
@@ -1038,7 +1049,7 @@ describe('oputil config new and the starters (#593)', function () {
                 );
                 assert.equal(login.menus.telnetConnected.next.length, 3);
             } finally {
-                fs.renameSync(moved, source);
+                gfs.lstatSync = realLstat;
             }
         });
 

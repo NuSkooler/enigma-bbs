@@ -205,9 +205,21 @@ describe('BinkpSession — options and VER after M_OK (#1261)', function () {
             optsAfterOk: true,
             optsAfterOkDelayMs: 50,
         });
+        //  the file may well be done before the OPT arrives: stay until it has
+        session.holdEOB();
         session.queueFile(f.filePath, f.name, f.size, f.timestamp, 'keep');
+        const release = setInterval(() => {
+            if (session._useNR) {
+                clearInterval(release);
+                session.releaseEOB();
+            }
+        }, 5);
 
-        await run(session);
+        try {
+            await run(session);
+        } finally {
+            clearInterval(release);
+        }
 
         const headers = peer.fileHeaders(f.name);
         assert.deepEqual(

@@ -103,7 +103,8 @@ function enterOrKick(callingMenu, cb) {
 //  the step, and for at most loginInFlightMaxMs(): a step from another menu
 //  (the caller has moved on), or one submitted after that, goes ahead. The
 //  step it replaces is superseded: it is not to touch the connection's User
-//  from then on (#1288).
+//  from then on (#1288), and if it had authenticated that User already, the
+//  User goes back to nobody (#1429).
 //  Until then the menu that started it is held as its own form is (see
 //  ViewController.handleActionWrapper()).
 //

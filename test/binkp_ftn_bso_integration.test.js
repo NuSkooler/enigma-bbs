@@ -964,7 +964,10 @@ describe('ftn_bso ↔ BinkP integration', function () {
             );
         });
 
-        it('leaves nothing in the outbound when the packet could not be referenced', done => {
+        it('leaves nothing in the outbound when the packet could not be referenced', function (done) {
+            if ('win32' === process.platform) {
+                return this.skip(); //  no tab in file names
+            }
             //  A control character in the outbound path makes every flow file
             //  reference to it unwritable. That is known before the move, so
             //  the packet stays in the temp area and the export fails rather
@@ -1238,7 +1241,10 @@ describe('ftn_bso ↔ BinkP integration', function () {
             );
         });
 
-        it('leaves nothing in the outbound when the packet could not be referenced', done => {
+        it('leaves nothing in the outbound when the packet could not be referenced', function (done) {
+            if ('win32' === process.platform) {
+                return this.skip(); //  no tab in file names
+            }
             runNetMailExport(
                 { ...CROSS_ZONE, label: `ctl${String.fromCharCode(9)}dir` },
                 (err, { root }) => {

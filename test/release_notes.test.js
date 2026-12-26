@@ -21,7 +21,9 @@ const {
 //
 
 const ROOT = path.join(__dirname, '..');
-const readRoot = name => fs.readFileSync(path.join(ROOT, name), 'utf8');
+//  a Windows checkout may have CR LF line ends
+const readRoot = name =>
+    fs.readFileSync(path.join(ROOT, name), 'utf8').replace(/\r\n/g, '\n');
 
 const WHATSNEW = `# Whats New
 This document attempts to track **major** changes and additions in ENiGMA½.

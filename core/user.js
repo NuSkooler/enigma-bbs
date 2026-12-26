@@ -151,6 +151,7 @@ module.exports = class User {
         this.groups = [];
         this.authFactor = User.AuthFactors.None;
         this.statusFlags = User.StatusFlags.None;
+        delete this.loginToken;
         delete this.authenticated;
         delete this.sessionId;
     }
@@ -1185,6 +1186,9 @@ module.exports = class User {
                     self.properties = tempAuthInfo.properties;
                     self.groups = tempAuthInfo.groups;
                     self.authFactor = User.AuthFactors.Factor1;
+                    //  the login step this User belongs to until it is done
+                    //  (see dropSupersededUser() in user_login.js)
+                    self.loginToken = authInfo.isSuperseded;
 
                     //
                     //  If 2FA/OTP is required, this user is not quite authenticated yet.

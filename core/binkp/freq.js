@@ -192,13 +192,19 @@ class FreqResolver {
     // Resolve a path that may contain glob wildcards.  When the pattern has no
     // wildcards it behaves identically to the original static magic lookup.
     async _resolveGlobPattern(pattern) {
-        if (!glob.hasMagic(pattern)) {
+        //  a Windows path's "\" separates directories, rather than escaping
+        const options = {
+            nodir: true,
+            windowsPathsNoEscape: 'win32' === process.platform,
+        };
+
+        if (!glob.hasMagic(pattern, options)) {
             return this._statFile(pattern, path.basename(pattern));
         }
 
         let matches;
         try {
-            matches = await glob(pattern, { nodir: true });
+            matches = await glob(pattern, options);
         } catch (err) {
             Log.warn(
                 { pattern, error: err.message },

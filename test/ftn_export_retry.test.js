@@ -623,7 +623,10 @@ describe('ftn_bso — EchoMail export scan eligibility and retry (#1026)', funct
             assert.deepEqual(await tally(), t);
         });
 
-        it('retries a failed move into outbound (the #818 reproduction)', async () => {
+        it('retries a failed move into outbound (the #818 reproduction)', async function () {
+            if ('win32' === process.platform) {
+                return this.skip(); //  chmod() does not make a directory read-only
+            }
             const message = await h.addLocal({ subject: 'unmovable' });
             const outboundDir = path.join(h.root, 'outbound', 'outbound');
             await fsp.mkdir(outboundDir, { recursive: true });
