@@ -1617,6 +1617,19 @@ function escapeMci(s) {
     return out;
 }
 
+function escapeOpenPipe(s) {
+    let end = s.length;
+    const last = s.charCodeAt(end - 1);
+    if (isDigit(last) || isUpper(last)) {
+        --end;
+    }
+    let start = end;
+    while (start > 0 && 124 === s.charCodeAt(start - 1)) {
+        --start;
+    }
+    return (end - start) % 2 ? `${s.slice(0, end)}|${s.slice(end)}` : s;
+}
+
 //  ── mapText ──────────────────────────────────────────────────────────────────
 
 //
@@ -1797,6 +1810,7 @@ exports.colorCodeAt = colorCodeAt;
 exports.indexOfColorCode = indexOfColorCode;
 exports.escape = escape;
 exports.escapeMci = escapeMci;
+exports.escapeOpenPipe = escapeOpenPipe;
 exports.mapText = mapText;
 exports.pipeColorSgr = pipeColorSgr;
 exports.setMciResolver = setMciResolver;

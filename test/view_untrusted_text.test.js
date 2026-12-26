@@ -18,6 +18,7 @@ const { SpinnerMenuView } = require('../core/spinner_menu_view.js');
 const { TableView } = require('../core/table_view.js');
 const { StatusBarView } = require('../core/status_bar_view.js');
 const { TickerView } = require('../core/ticker_view.js');
+const { formatThemeText } = require('../core/predefined_mci.js');
 const { ToggleMenuView } = require('../core/toggle_menu_view.js');
 
 const ESC = '\x1b';
@@ -1259,6 +1260,34 @@ describe('Views: text from elsewhere (#1248)', function () {
                 );
                 assert.equal(view.getData(), 'Hi |UN', infoFormat);
             }
+        });
+
+        it('a field value does not complete a code begun in the format', function () {
+            const client = userClient();
+            for (const [format, values, expected] of [
+                ['|{a}', { a: 'UN' }, '|UN'],
+                ['|U{a}', { a: 'N' }, '|UN'],
+                ['|{a}{b}', { a: 'U', b: 'N' }, '|UN'],
+                ['|{a}', { a: '05x' }, '|05x'],
+                ['|{a}', { a: 5 }, '|5'],
+                ['|0{a}', { a: 5 }, '|05'],
+                ['||{a}', { a: 'UN' }, '|UN'],
+                ['|||{a}', { a: 'UN' }, '||UN'],
+                ['{a}|{b}', { a: 'x|', b: 'UN' }, 'x||UN'],
+                ['|{a}UN', { a: '' }, 'viewer'],
+                ['|UN{a}', { a: 'x' }, 'viewerx'],
+            ]) {
+                const view = new TextView(viewOptions(client));
+                view.setText(formatThemeText(client, format, values), false, {
+                    formatted: true,
+                });
+                assert.equal(view.getData(), expected, format);
+            }
+        });
+
+        it('a colour in a field value after a lone pipe stays a colour', function () {
+            const client = userClient();
+            assert.equal(formatThemeText(client, '|{a}', { a: '|05x' }), '|||05x');
         });
 
         it('info format MCI codes are expanded, those in field values are not', function () {

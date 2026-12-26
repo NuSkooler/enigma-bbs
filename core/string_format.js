@@ -392,11 +392,13 @@ module.exports = function format(fmt, obj, opts) {
                     value = PipeCodes.escapeMci(value);
                 }
 
-                if (_.isNumber(value)) {
-                    out += formatNumber(value, tokens);
-                } else {
-                    out += formatString(value, tokens, measure);
+                const text = _.isNumber(value)
+                    ? formatNumber(value, tokens)
+                    : formatString(value, tokens, measure);
+                if (opts && opts.literalValues && text) {
+                    out = PipeCodes.escapeOpenPipe(out);
                 }
+                out += text;
             } catch (e) {
                 if (e instanceof KeyError) {
                     out += match[0]; //  preserve full thing
