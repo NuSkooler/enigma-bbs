@@ -1529,9 +1529,11 @@ module.exports = () => {
 
                     //  What a session tells the other side about this system
                     //  (the SYS, ZYZ and LOC lines of the BinkP banner). Left
-                    //  out, they are the board name (general.boardName) and
-                    //  the sysop's real name and location from the user
-                    //  record.
+                    //  out, SYS is the board name (general.boardName), ZYZ
+                    //  the sysop's user name, and LOC is not filled in: the
+                    //  real name and location of the sysop's user record are
+                    //  only sent if written here. Sent as plain ASCII,
+                    //  without colour codes, at most 64 characters each.
                     //
                     //  systemName: "My BBS"
                     //  sysopName: "Jane Doe"

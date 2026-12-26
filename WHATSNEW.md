@@ -7,7 +7,7 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
-* **The BinkP banner describes your system.** Every session introduced the board as `SYS ENiGMA BBS`, `ZYZ SysOp`, `LOC Unknown` and `VER ENiGMA/0.4.0`, whatever was configured. It now sends the board name, the sysop's real name and location, and the running version. To send something else, set `systemName`, `sysopName` or `location` under `scannerTossers.ftn_bso.binkp`; see [BinkP](https://enigma-bbs.github.io/messageareas/binkp/). No action needed.
+* **The BinkP banner describes your system.** Every session introduced the board as `SYS ENiGMA BBS`, `ZYZ SysOp`, `LOC Unknown` and `VER ENiGMA/0.4.0`, whatever was configured. It now sends the board name, the sysop's user name and the running version, as plain ASCII. To send a real name or a location, or another board name, set `sysopName`, `location` or `systemName` under `scannerTossers.ftn_bso.binkp`; see [BinkP](https://enigma-bbs.github.io/messageareas/binkp/). No action needed.
 
 * **A login set aside by another menu no longer changes the connection's user** ([#1288](https://github.com/NuSkooler/enigma-bbs/issues/1288)). When a second menu (or a submit after the login timeout) took over from a login still under way, the first one kept running and could reset or switch the connection's user. It now stops when its password check or one-time password step answers. No action needed. Thanks to enezmeric for the fix.
 

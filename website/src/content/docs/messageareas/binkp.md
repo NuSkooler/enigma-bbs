@@ -142,8 +142,12 @@ What a session tells the other side about this system: the `SYS`, `ZYZ` and `LOC
 | Key | Banner line | Default |
 |-----|-------------|---------|
 | `systemName` | `SYS` | `general.boardName` |
-| `sysopName` | `ZYZ` | The sysop's real name, or user name if none is set |
-| `location` | `LOC` | The sysop's location |
+| `sysopName` | `ZYZ` | The sysop's user name |
+| `location` | `LOC` | None: the line reads `Unknown` |
+
+The sysop's real name and location are in the user record for the board's own use, and are not sent to other nodes on their own: to send them, write them in `sysopName` and `location`.
+
+Each value goes out as plain 7-bit ASCII: pipe colour codes are removed, other characters are replaced by their closest ASCII form (`½` becomes `1/2`), and a value longer than 64 characters is cut.
 
 The `VER` line carries the running ENiGMA½ version and is not configurable.
 
