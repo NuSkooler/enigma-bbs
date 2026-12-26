@@ -492,6 +492,58 @@ describe('ThemeManager._setThemeHelpers() — getTimeWarningText', () => {
     });
 });
 
+describe('ThemeManager._setThemeHelpers() — MRC network indicators', () => {
+    const helpersFor = theme => {
+        makeThemeManager({})._setThemeHelpers(theme);
+        return theme.helpers;
+    };
+
+    let previousConfig;
+    const withThemeConfig = theme => {
+        previousConfig = configModule._pushTestConfig({
+            debug: { assertsEnabled: false },
+            theme,
+            general: {},
+            paths: {},
+        });
+    };
+
+    afterEach(() => {
+        configModule._popTestConfig(previousConfig);
+    });
+
+    it('has stock indicators when nothing sets them', () => {
+        withThemeConfig({});
+        const helpers = helpersFor({});
+        assert.deepEqual(helpers.getMrcStatusIndicators(), ['Online', 'Offline']);
+        assert.deepEqual(helpers.getMrcActivityIndicators(), [' ', '░', '▒', '▓']);
+    });
+
+    it('uses the configured indicators', () => {
+        withThemeConfig({
+            mrcStatusIndicators: ['Up', 'Down'],
+            mrcActivityIndicators: ['0', '1', '2', '3'],
+        });
+        const helpers = helpersFor({});
+        assert.deepEqual(helpers.getMrcStatusIndicators(), ['Up', 'Down']);
+        assert.deepEqual(helpers.getMrcActivityIndicators(), ['0', '1', '2', '3']);
+    });
+
+    it('lets a theme override them', () => {
+        withThemeConfig({ mrcStatusIndicators: ['Up', 'Down'] });
+        const helpers = helpersFor({
+            customization: {
+                defaults: {
+                    mrcStatusIndicators: ['In linea', 'Non in linea'],
+                    mrcActivityIndicators: ['-', 'L', 'M', 'H'],
+                },
+            },
+        });
+        assert.deepEqual(helpers.getMrcStatusIndicators(), ['In linea', 'Non in linea']);
+        assert.deepEqual(helpers.getMrcActivityIndicators(), ['-', 'L', 'M', 'H']);
+    });
+});
+
 //
 //  F4: a theme alone can add a view placed by config (`position`, no marker
 //  in the art) to a stock menu, or move an art marker. mergeMciProperties()

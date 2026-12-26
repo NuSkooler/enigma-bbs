@@ -447,6 +447,9 @@
             verifyCertificate : true
             retryDelay      : 10000
             multiplexerPort : 5000
+            # how often to ask the MRC server for its network statistics,
+            # shown by the MRC MCI codes (MO, MN, MR, MU, MV, MI); 0 never asks
+            statsIntervalSeconds : 60
 
             # MRC /info display overrides - pipe codes supported
             infoWeb:    "https://some.website.com"

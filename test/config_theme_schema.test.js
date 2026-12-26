@@ -131,6 +131,20 @@ describe('theme schema', () => {
         ]);
     });
 
+    it('takes the MRC network indicators in customization.defaults', () => {
+        assert.deepEqual(
+            validate({
+                customization: {
+                    defaults: {
+                        mrcStatusIndicators: ['In linea', 'Non in linea'],
+                        mrcActivityIndicators: [' ', '░', '▒', '▓'],
+                    },
+                },
+            }),
+            []
+        );
+    });
+
     it('catches a misspelled customization section', () => {
         const issues = validate({ customization: { menuz: {} } });
 

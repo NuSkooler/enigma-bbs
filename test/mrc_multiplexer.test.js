@@ -4,6 +4,7 @@ const { strict: assert } = require('assert');
 const { EventEmitter } = require('events');
 const net = require('net');
 const tls = require('tls');
+const _ = require('lodash');
 
 const configModule = require('../core/config.js');
 const logger = require('../core/logger.js');
@@ -369,6 +370,260 @@ describe('MRC multiplexer', () => {
             await until(() => received(alice, 'still-here'), 'the message');
             assert.equal(received(alice, '"from_user":"SERVER"'), false);
         });
+    });
+});
+
+describe('MRC multiplexer network statistics', () => {
+    let central;
+    let board;
+    let lines;
+    let port;
+    let mux;
+    let previousConfig;
+    let previousLog;
+    let previousInfo;
+    let clients;
+
+    //  required when used: other test files evict stat_log.js, and the
+    //  multiplexer gets whichever is cached when it is loaded
+    const networkStats = () =>
+        require('../core/stat_log.js').getSystemStat(
+            require('../core/system_property.js').MrcNetworkStats
+        );
+
+    const statsRequests = () => lines.filter(line => line.endsWith('~STATS~'));
+
+    const received = (socket, text) => socket.received.join('').includes(text);
+
+    const start = async mrc => {
+        lines = [];
+        clients = [];
+        central = net.createServer(socket => {
+            board = socket;
+            socket.setEncoding('utf8');
+            socket.on('error', () => {});
+            socket.on('data', data => lines.push(...data.split('\n').filter(Boolean)));
+        });
+        const serverPort = await listen(central);
+        port = await freePort();
+
+        ({ mux, previousConfig } = loadModule({
+            serverHostname: '127.0.0.1',
+            serverPort,
+            multiplexerPort: port,
+            ...mrc,
+        }));
+        require('../core/stat_log.js').setNonPersistentSystemStat(
+            require('../core/system_property.js').MrcNetworkStats,
+            null
+        );
+
+        await new Promise(resolve => mux.createServer(resolve));
+        await new Promise((resolve, reject) =>
+            mux.listen(err => (err ? reject(err) : resolve()))
+        );
+        await until(() => board, 'the board to connect');
+    };
+
+    const connect = async name => {
+        const socket = net.connect(port, '127.0.0.1');
+        socket.received = [];
+        socket.setEncoding('utf8');
+        socket.on('error', () => {});
+        socket.on('data', data => socket.received.push(data));
+        clients.push(socket);
+        await new Promise(resolve => socket.once('connect', resolve));
+        socket.write(`--DUDE-ITS--|${name}\n`);
+        socket.write(
+            `${JSON.stringify({
+                from_room: 'lobby',
+                to_user: '',
+                to_site: '',
+                to_room: 'lobby',
+                body: 'ready',
+            })}\n`
+        );
+        await until(() => lines.find(line => line.includes('ready')), name);
+        return socket;
+    };
+
+    const answer = (body, toUser = 'CLIENT') =>
+        board.write(`SERVER~~~${toUser}~testbbs~~${body}~\n`);
+
+    beforeEach(() => {
+        board = null;
+        previousLog = logger.log;
+        logger.log = quietLog;
+        previousInfo = console.info;
+        console.info = () => {};
+    });
+
+    afterEach(async () => {
+        clients.forEach(socket => socket.destroy());
+        if (mux.mrcClient) {
+            mux.mrcClient.requestedDisconnect = true;
+            mux.mrcClient.destroy();
+        }
+        mux._stopStatsRequests();
+        if (board) {
+            board.destroy();
+            board = null;
+        }
+        await new Promise(resolve => mux.server.close(resolve));
+        await new Promise(resolve => central.close(resolve));
+        delete require.cache[ModulePath];
+        console.info = previousInfo;
+        logger.log = previousLog;
+        configModule._popTestConfig(previousConfig);
+    });
+
+    it('asks the MRC server as soon as it connects, as the board', async () => {
+        await start();
+        const request = await until(() => statsRequests()[0], 'a STATS request');
+        assert.equal(request, 'CLIENT~testbbs~~SERVER~~~STATS~');
+    });
+
+    it('keeps the latest answer, and still passes it to chat sessions', async () => {
+        await start();
+        const alice = await connect('alice');
+
+        answer('STATS:12 34 56 2');
+        await until(() => networkStats(), 'the statistics');
+        assert.deepEqual(_.omit(networkStats(), 'timestamp'), {
+            boardCount: 12,
+            roomCount: 34,
+            userCount: 56,
+            activityLevel: 2,
+        });
+        assert.ok(Math.abs(Date.now() - networkStats().timestamp) < 5000);
+        await until(() => received(alice, 'STATS:12 34 56 2'), 'alice to get it');
+
+        answer('STATS:13 34 57 3', 'alice');
+        await until(() => networkStats().boardCount === 13, 'the new statistics');
+        assert.equal(networkStats().activityLevel, 3);
+    });
+
+    it('takes an answer with no activity level as level 0', async () => {
+        await start();
+        answer('STATS:1 2 3');
+        await until(() => networkStats(), 'the statistics');
+        assert.equal(networkStats().activityLevel, 0);
+    });
+
+    it('ignores a malformed answer', async () => {
+        await start();
+        answer('STATS:12 34 56 2');
+        await until(() => networkStats(), 'the statistics');
+
+        const alice = await connect('alice');
+        answer('STATS:12 lots 56 2');
+        answer('STATS:');
+        answer('done');
+        await until(() => received(alice, 'done'), 'the lines to arrive');
+        assert.equal(networkStats().roomCount, 34);
+    });
+
+    it('ignores a count too long to be an exact number', async () => {
+        await start();
+        answer('STATS:12 34 56 2');
+        await until(() => networkStats(), 'the statistics');
+
+        const alice = await connect('alice');
+        answer('STATS:12 34 9007199254740993 2');
+        answer(`STATS:12 34 56 ${'9'.repeat(30)}`);
+        answer('done');
+        await until(() => received(alice, 'done'), 'the lines to arrive');
+        assert.equal(networkStats().userCount, 56);
+        assert.equal(networkStats().activityLevel, 2);
+
+        //  the largest exact one is still taken
+        answer(`STATS:12 34 ${Number.MAX_SAFE_INTEGER} 2`);
+        await until(
+            () => networkStats().userCount === Number.MAX_SAFE_INTEGER,
+            'the statistics'
+        );
+    });
+
+    it('takes only an answer from the server', async () => {
+        await start();
+        const alice = await connect('alice');
+        board.write('bob~otherbbs~lobby~~~lobby~STATS:1 1 1 1~\n');
+        await until(() => received(alice, 'STATS:1 1 1 1'), 'the message');
+        assert.equal(networkStats(), null);
+    });
+
+    it('drops the statistics when the connection to the server closes', async () => {
+        await start();
+        answer('STATS:12 34 56 2');
+        await until(() => networkStats(), 'the statistics');
+
+        board.destroy();
+        board = null;
+        await until(() => null === networkStats(), 'the statistics to go');
+        assert.equal(mux.statsTimer, null);
+    });
+
+    it('drops statistics the server has stopped refreshing', async () => {
+        await start();
+        answer('STATS:12 34 56 2');
+        await until(() => networkStats(), 'the statistics');
+
+        //  three intervals old at the next request
+        networkStats().timestamp -= 3 * mux.mrcConfig.statsIntervalMs + 1;
+        mux._requestStats();
+        assert.equal(networkStats(), null);
+    });
+
+    it('never asks with statsIntervalSeconds 0, but keeps answers it sees', async () => {
+        await start({ statsIntervalSeconds: 0 });
+        const alice = await connect('alice');
+        assert.equal(statsRequests().length, 0);
+        assert.equal(mux.statsTimer, null);
+
+        answer('STATS:5 6 7 1', 'alice');
+        await until(() => networkStats(), 'the statistics');
+        assert.equal(networkStats().userCount, 7);
+        assert.equal(received(alice, 'STATS:5 6 7 1'), true);
+    });
+});
+
+describe('MRC multiplexer statistics interval', () => {
+    let previousConfig;
+    let previousLog;
+
+    beforeEach(() => {
+        previousLog = logger.log; //  the constructor takes a child of it
+        logger.log = quietLog;
+    });
+
+    afterEach(() => {
+        logger.log = previousLog;
+        configModule._popTestConfig(previousConfig);
+        delete require.cache[ModulePath];
+    });
+
+    const intervalFor = statsIntervalSeconds => {
+        let mux;
+        ({ mux, previousConfig } = loadModule(
+            undefined === statsIntervalSeconds ? {} : { statsIntervalSeconds }
+        ));
+        return mux.mrcConfig.statsIntervalMs;
+    };
+
+    it('is a minute by default', () => {
+        assert.equal(intervalFor(), 60000);
+    });
+
+    it('is the configured number of seconds', () => {
+        assert.equal(intervalFor(300), 300000);
+    });
+
+    it('is never under ten seconds', () => {
+        assert.equal(intervalFor(1), 10000);
+    });
+
+    it('is off at 0', () => {
+        assert.equal(intervalFor(0), 0);
     });
 });
 
