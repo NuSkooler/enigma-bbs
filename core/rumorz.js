@@ -79,7 +79,9 @@ function bindPreviewUpdates(menu, entryView, previewView) {
                 preview.timer = null;
                 const focused = menu.viewControllers.add.getFocusedView();
                 if (focused === preview.entryView) {
-                    preview.previewView.setText(preview.entryView.getData());
+                    preview.previewView.setText(preview.entryView.getData(), undefined, {
+                        literal: true,
+                    });
                     focused.setFocus(true);
                 }
             }, 500);

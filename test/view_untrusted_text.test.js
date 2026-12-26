@@ -18,6 +18,7 @@ const { SpinnerMenuView } = require('../core/spinner_menu_view.js');
 const { TableView } = require('../core/table_view.js');
 const { StatusBarView } = require('../core/status_bar_view.js');
 const { TickerView } = require('../core/ticker_view.js');
+const { formatThemeText } = require('../core/predefined_mci.js');
 const { ToggleMenuView } = require('../core/toggle_menu_view.js');
 
 const ESC = '\x1b';
@@ -1149,6 +1150,202 @@ describe('Views: text from elsewhere (#1248)', function () {
             const X = `${ESC}]8;;${SHORT}\x9cVISIBLE-TEXT-THAT-IS-LONG${ESC}\\`;
             const row = strUtil.stripRowControls(fmt('{s:<10.10}|next', { s: X }));
             assert.ok(strUtil.renderStringLength(row) <= 15, JSON.stringify(row));
+        });
+    });
+
+    describe('predefined tokens in text from elsewhere (#1268)', function () {
+        const SUBJECT = 'Hi {UN}';
+        let MenuModule;
+        let MCIViewFactory;
+        before(() => {
+            ({ MenuModule } = require('../core/menu_module.js'));
+            ({ MCIViewFactory } = require('../core/mci_view_factory.js'));
+        });
+
+        function userClient(username = 'viewer') {
+            return Object.assign(makeClient(), { user: { username } });
+        }
+
+        function viewOptions(client) {
+            return {
+                client,
+                id: 10,
+                position: { row: 1, col: 1 },
+                dimens: { width: 60, height: 1 },
+            };
+        }
+
+        function menuWith(client, view) {
+            const mod = Object.create(MenuModule.prototype);
+            mod.client = client;
+            mod.viewControllers = { main: { getView: () => view } };
+            mod.getCustomViewsWithFilter = () => [view];
+            return mod;
+        }
+
+        it('TextView expands its own text and leaves literal text', function () {
+            const view = new TextView(viewOptions(userClient()));
+            view.setText(SUBJECT);
+            assert.equal(view.getData(), 'Hi viewer');
+            view.setText(SUBJECT, false, { literal: true });
+            assert.equal(view.getData(), SUBJECT);
+        });
+
+        it('TickerView leaves literal text', function () {
+            const view = new TickerView(
+                Object.assign(viewOptions(userClient()), { motion: 'none' })
+            );
+            view.setText(SUBJECT, false, { literal: true });
+            assert.equal(view.getText(), SUBJECT);
+            view.destroy && view.destroy();
+        });
+
+        for (const Type of [TextView, TickerView]) {
+            it(`${Type.name}: info format tokens are expanded, field values are not`, function () {
+                const client = userClient();
+                const view = new Type(
+                    Object.assign(viewOptions(client), { motion: 'none' })
+                );
+                view.infoFormat = '{UN}: {subject}';
+                menuWith(client, view).updateCustomViewTextsWithFilter('main', 10, {
+                    subject: SUBJECT,
+                });
+                const shown = Type === TickerView ? view.getText() : view.getData();
+                assert.equal(shown, `viewer: ${SUBJECT}`);
+                view.destroy && view.destroy();
+            });
+        }
+
+        for (const Type of [TextView, TickerView]) {
+            it(`${Type.name}: literal text expands no pipe MCI and keeps its colour`, function () {
+                const view = new Type(
+                    Object.assign(viewOptions(userClient()), { motion: 'none' })
+                );
+                view.setText('|12Hi |UN |LC', false, { literal: true });
+                const shown = Type === TickerView ? view._plainText : view.getData();
+                assert.ok(shown.endsWith('Hi |UN |LC'), JSON.stringify(shown));
+                assert.ok(!shown.includes('viewer'), JSON.stringify(shown));
+                assert.ok(!shown.includes('|12'), JSON.stringify(shown));
+                view.destroy && view.destroy();
+            });
+        }
+
+        for (const Type of [TextView, TickerView]) {
+            it(`${Type.name}: a code split by a line feed is not joined`, function () {
+                const view = new Type(
+                    Object.assign(viewOptions(userClient()), { motion: 'none' })
+                );
+                for (const text of ['Hi |\nUN', 'Hi |U\nN', 'Hi |\u2028UN']) {
+                    view.setText(text, false, { literal: true });
+                    const shown = Type === TickerView ? view._plainText : view.getData();
+                    assert.equal(shown, 'Hi |UN', JSON.stringify(text));
+                }
+                view.destroy && view.destroy();
+            });
+        }
+
+        it('field values do not join into a code', function () {
+            const client = userClient();
+            const view = new TextView(viewOptions(client));
+            for (const [infoFormat, values] of [
+                ['{a}{b}', { a: 'Hi |', b: 'UN' }],
+                ['{a}{b}', { a: 'Hi |U', b: 'N' }],
+                ['{a}UN', { a: 'Hi |' }],
+            ]) {
+                view.infoFormat = infoFormat;
+                menuWith(client, view).updateCustomViewTextsWithFilter(
+                    'main',
+                    10,
+                    values
+                );
+                assert.equal(view.getData(), 'Hi |UN', infoFormat);
+            }
+        });
+
+        it('a field value does not complete a code begun in the format', function () {
+            const client = userClient();
+            for (const [format, values, expected] of [
+                ['|{a}', { a: 'UN' }, '|UN'],
+                ['|U{a}', { a: 'N' }, '|UN'],
+                ['|{a}{b}', { a: 'U', b: 'N' }, '|UN'],
+                ['|{a}', { a: '05x' }, '|05x'],
+                ['|{a}', { a: 5 }, '|5'],
+                ['|0{a}', { a: 5 }, '|05'],
+                ['||{a}', { a: 'UN' }, '|UN'],
+                ['|||{a}', { a: 'UN' }, '||UN'],
+                ['{a}|{b}', { a: 'x|', b: 'UN' }, 'x||UN'],
+                ['|{a}UN', { a: '' }, 'viewer'],
+                ['|UN{a}', { a: 'x' }, 'viewerx'],
+            ]) {
+                const view = new TextView(viewOptions(client));
+                view.setText(formatThemeText(client, format, values), false, {
+                    formatted: true,
+                });
+                assert.equal(view.getData(), expected, format);
+            }
+        });
+
+        it('a colour in a field value after a lone pipe stays a colour', function () {
+            const client = userClient();
+            assert.equal(formatThemeText(client, '|{a}', { a: '|05x' }), '|||05x');
+        });
+
+        it('info format MCI codes are expanded, those in field values are not', function () {
+            const client = userClient();
+            const view = new TextView(viewOptions(client));
+            view.infoFormat = '|UN: {subject:<8}.';
+            menuWith(client, view).updateCustomViewTextsWithFilter('main', 10, {
+                subject: 'Hi |UN',
+            });
+            assert.equal(view.getData(), 'viewer: Hi |UN  .');
+        });
+
+        it('a multi line view given pipe text gets field values with MCI escaped', function () {
+            const {
+                MultiLineEditTextView,
+            } = require('../core/multi_line_edit_text_view.js');
+            const view = Object.create(MultiLineEditTextView.prototype);
+            let given;
+            view._terminalControlOptions = () => ({});
+            view.setPipeText = text => (given = text);
+            view.infoFormat = '{subject}';
+            menuWith(userClient(), view).updateCustomViewTextsWithFilter(
+                'main',
+                10,
+                { subject: '|07Hi |UN' },
+                { pipeSupport: true }
+            );
+            assert.equal(given, '|07Hi ||UN');
+        });
+
+        it('a field named like a token wins over the token', function () {
+            const client = userClient();
+            const view = new TextView(viewOptions(client));
+            view.infoFormat = '{UN:<4}|';
+            menuWith(client, view).updateCustomViewTextsWithFilter('main', 10, {
+                UN: '{UN}',
+            });
+            assert.equal(view.getData(), '{UN}|');
+        });
+
+        it('setViewText can pass a value as literal text', function () {
+            const client = userClient();
+            const view = new TextView(viewOptions(client));
+            menuWith(client, view).setViewText('main', 10, SUBJECT, false, {
+                literal: true,
+            });
+            assert.equal(view.getData(), SUBJECT);
+        });
+
+        it('the value of a predefined MCI code is literal', function () {
+            const client = userClient('a{UN}b');
+            const view = new MCIViewFactory(client).createFromMCI({
+                code: 'UN',
+                id: 1,
+                position: [1, 1],
+                args: [],
+            });
+            assert.equal(view.getData(), 'a{UN}b');
         });
     });
 });

@@ -12,10 +12,11 @@ const stringFormat = require('../core/string_format.js');
 const MultiLineEditTextView =
     require('../core/multi_line_edit_text_view.js').MultiLineEditTextView;
 const { TextView } = require('../core/text_view.js');
+const { TickerView } = require('../core/ticker_view.js');
 const { View } = require('./view');
 const ScreenCover = require('./screen_cover.js');
 const { Errors, ErrorReasons } = require('../core/enig_error.js');
-const { getPredefinedMCIValue } = require('../core/predefined_mci.js');
+const { getPredefinedMCIValue, formatThemeText } = require('../core/predefined_mci.js');
 const EnigAssert = require('./enigma_assert');
 const { stripTerminalControls, stripRowFields } = require('./string_util.js');
 
@@ -1136,7 +1137,7 @@ exports.MenuModule = class MenuModule extends PluginModule {
     //
     showOutcome(text, statusView) {
         if (statusView) {
-            statusView.setText(text);
+            statusView.setText(text, undefined, { literal: true });
         } else {
             //  an outcome can name what came from elsewhere (a packet's
             //  conference tags): colour and line breaks only
@@ -1363,7 +1364,7 @@ exports.MenuModule = class MenuModule extends PluginModule {
         );
     }
 
-    setViewText(formName, mciId, text, appendMultiLine) {
+    setViewText(formName, mciId, text, appendMultiLine, options) {
         const view = this.getView(formName, mciId);
         if (!view) {
             return;
@@ -1371,6 +1372,8 @@ exports.MenuModule = class MenuModule extends PluginModule {
 
         if (appendMultiLine && view instanceof MultiLineEditTextView) {
             view.setAnsi(text);
+        } else if (options) {
+            view.setText(text, undefined, options);
         } else {
             view.setText(text);
         }
@@ -1496,15 +1499,32 @@ exports.MenuModule = class MenuModule extends PluginModule {
 
         views.forEach(view => {
             const format = view.infoFormat;
+            const expands = MenuModule.expandsPredefinedTokens(view);
             //  measured with the client the view renders it with
-            const text = stringFormat(format, fieldsFor(view), { client: this.client });
+            const rendersPipeText =
+                view instanceof MultiLineEditTextView &&
+                options.pipeSupport &&
+                !options.appendMultiLine;
+            const text = expands
+                ? formatThemeText(this.client, format, fieldsFor(view))
+                : stringFormat(format, fieldsFor(view), {
+                      client: this.client,
+                      literalValues: rendersPipeText,
+                  });
+            const setText = redraw => {
+                if (expands) {
+                    view.setText(text, redraw, { formatted: true });
+                } else {
+                    view.setText(text, redraw);
+                }
+            };
 
             if (options.skipUnchanged && MenuModule.canSkipUnchangedText(view)) {
                 //  getData() is the text as setText() leaves it -- predefined
                 //  MCI resolved, pipe codes converted, clipped and styled --
                 //  which is exactly what redraw() puts on screen
                 const prev = view.getData();
-                view.setText(text, false); //  false=do not draw yet
+                setText(false); //  false=do not draw yet
                 if (view.getData() !== prev || !view.hasDrawnOnce) {
                     view.redraw();
                     ++drawn;
@@ -1523,14 +1543,14 @@ exports.MenuModule = class MenuModule extends PluginModule {
                         //  text, so there is nothing to compare: always set it
                         view.setPipeText(text);
                     } else if (view.getData() !== text) {
-                        view.setText(text);
+                        setText();
                     } else {
                         view.redraw();
                     }
                 }
             } else {
                 if (view.getData() !== text) {
-                    view.setText(text);
+                    setText();
                 } else {
                     view.redraw();
                 }
@@ -1546,6 +1566,13 @@ exports.MenuModule = class MenuModule extends PluginModule {
         if (drawn > 0) {
             this.repositionCursorToFocusedView(formName);
         }
+    }
+
+    static expandsPredefinedTokens(view) {
+        return (
+            view instanceof TickerView ||
+            (view instanceof TextView && view.setText === TextView.prototype.setText)
+        );
     }
 
     //
@@ -1597,7 +1624,9 @@ exports.MenuModule = class MenuModule extends PluginModule {
                     return;
                 }
 
-                v.setText(getPredefinedMCIValue(this.client, v.mciCode));
+                v.setText(getPredefinedMCIValue(this.client, v.mciCode), undefined, {
+                    literal: true,
+                });
             });
         }
     }

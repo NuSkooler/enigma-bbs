@@ -71,6 +71,7 @@ describe('WFC activity ticker', () => {
         previousConfig = configModule._pushTestConfig({
             menus: { cls: false },
             general: { boardName: 'Test Board' },
+            debug: { assertsEnabled: false },
         });
     });
 
@@ -161,6 +162,29 @@ describe('WFC activity ticker', () => {
 
         assert.equal(view.text, '42 calls');
         instance._stopActivityFeed();
+    });
+
+    it('shows a ticker notification without expanding its MCI codes', () => {
+        const { instance, client } = makeWfc({
+            notifications: { system: { sinks: ['ticker'] } },
+        });
+        client.user.username = 'viewer';
+        const view = new TickerView({
+            client,
+            id: 6,
+            position: { row: 1, col: 1 },
+            dimens: { width: 60, height: 1 },
+            motion: 'none',
+        });
+        instance.getView = (form, id) => (6 === id ? view : null);
+        instance._startActivityFeed();
+
+        instance._routeInterruptItem({ type: 'system', text: 'page |UN {UN}' });
+        instance._advanceTicker();
+
+        assert.equal(view._plainText.trim(), 'page |UN {UN}');
+        instance._stopActivityFeed();
+        view.destroy && view.destroy();
     });
 
     it('removes every listener it added', () => {

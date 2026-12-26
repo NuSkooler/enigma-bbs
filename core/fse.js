@@ -661,12 +661,14 @@ exports.FullScreenEditorModule =
                     );
                     return;
                 }
-                subjView.setText(tagged);
+                subjView.setText(tagged, undefined, { literal: true });
                 this._ansiTagAdded = true;
             } else if (this._ansiTagAdded) {
                 this._ansiTagAdded = false;
                 if (current.startsWith(ANSI_SUBJECT_TAG)) {
-                    subjView.setText(current.slice(ANSI_SUBJECT_TAG.length));
+                    subjView.setText(current.slice(ANSI_SUBJECT_TAG.length), undefined, {
+                        literal: true,
+                    });
                 }
             }
         }
@@ -1505,7 +1507,9 @@ exports.FullScreenEditorModule =
                     fromView.setText(
                         area && area.realNames
                             ? this.client.user.realName()
-                            : this.client.user.username
+                            : this.client.user.username,
+                        undefined,
+                        { literal: true }
                     );
                 }
 
@@ -1585,8 +1589,12 @@ exports.FullScreenEditorModule =
             const subjView = this.viewControllers.header.getView(
                 MciViewIds.header.subject
             );
-            if (toView && saved.headerTo) toView.setText(saved.headerTo);
-            if (subjView && saved.headerSubject) subjView.setText(saved.headerSubject);
+            if (toView && saved.headerTo) {
+                toView.setText(saved.headerTo, undefined, { literal: true });
+            }
+            if (subjView && saved.headerSubject) {
+                subjView.setText(saved.headerSubject, undefined, { literal: true });
+            }
 
             this.replyIsAnsi = !!saved.replyIsAnsi;
             //  a state saved before bodyIsAnsi existed used replyIsAnsi for both
@@ -1739,7 +1747,7 @@ exports.FullScreenEditorModule =
         }
 
         setHeaderText(id, text) {
-            this.setViewText('header', id, text);
+            this.setViewText('header', id, text, false, { literal: true });
         }
 
         _viewModeToField() {

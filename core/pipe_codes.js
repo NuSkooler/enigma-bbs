@@ -1601,6 +1601,35 @@ function escape(s) {
     return -1 === s.indexOf('|') ? s : s.replace(/\|/g, '||');
 }
 
+function escapeMci(s) {
+    if ('string' !== typeof s || -1 === s.indexOf('|')) {
+        return s;
+    }
+    let out = '';
+    walk(s, { dialect: 'ui' }, (type, start, end) => {
+        const part = s.slice(start, end);
+        if (T.TEXT === type) {
+            out += escape(part);
+        } else {
+            out += (T.MCI === type ? '|' : '') + part;
+        }
+    });
+    return out;
+}
+
+function escapeOpenPipe(s) {
+    let end = s.length;
+    const last = s.charCodeAt(end - 1);
+    if (isDigit(last) || isUpper(last)) {
+        --end;
+    }
+    let start = end;
+    while (start > 0 && 124 === s.charCodeAt(start - 1)) {
+        --start;
+    }
+    return (end - start) % 2 ? `${s.slice(0, end)}|${s.slice(end)}` : s;
+}
+
 //  ── mapText ──────────────────────────────────────────────────────────────────
 
 //
@@ -1780,6 +1809,8 @@ exports.splitPos = splitPos;
 exports.colorCodeAt = colorCodeAt;
 exports.indexOfColorCode = indexOfColorCode;
 exports.escape = escape;
+exports.escapeMci = escapeMci;
+exports.escapeOpenPipe = escapeOpenPipe;
 exports.mapText = mapText;
 exports.pipeColorSgr = pipeColorSgr;
 exports.setMciResolver = setMciResolver;

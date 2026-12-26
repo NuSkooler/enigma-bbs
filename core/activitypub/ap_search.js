@@ -531,7 +531,7 @@ exports.getModule = class ApSearchModule extends MenuModule {
                 }
             }
 
-            summaryView.setText(parts.join('\n'));
+            summaryView.setText(parts.join('\n'), undefined, { literal: true });
             summaryView.redraw();
         }
 
