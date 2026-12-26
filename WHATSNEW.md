@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **MRC chat shows pipes as other MRC clients do** ([#1062](https://github.com/NuSkooler/enigma-bbs/issues/1062)). `||` was read as ENiGMA½'s escape for one pipe, so a caller elsewhere typing `a || b` showed up as `a | b`, and a `/rainbow` word ending in `|` was followed by a stray `00`. In the chat log only `|00` to `|99` are codes now. No action needed. Thanks to jeevanparajuli856 for the fix.
+
 * **Redrawing an input field no longer shifts a line longer than the field** ([#1060](https://github.com/NuSkooler/enigma-bbs/issues/1060)). With the cursor at the end of the line, each redraw (sysop chat redraws its input line once a minute) moved the text one character back and forth. The last cell of the field is now always kept for the cursor. No action needed. Thanks to jeevanparajuli856 for the fix.
 
 * **A login set aside by another menu no longer changes the connection's user** ([#1288](https://github.com/NuSkooler/enigma-bbs/issues/1288)). When a second menu (or a submit after the login timeout) took over from a login still under way, the first one kept running and could reset or switch the connection's user. It now stops when its password check or one-time password step answers. No action needed. Thanks to enezmeric for the fix.

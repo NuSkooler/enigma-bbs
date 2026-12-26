@@ -151,6 +151,20 @@ describe('MRC chat log lines leave the cursor in the input line', () => {
         assert.ok(!out.includes('first line'), 'the row above is not redrawn');
     });
 
+    //  Other MRC clients have no '||' escape (#1062)
+    it('shows "||" as two pipes, and "||00" as a pipe and a colour', () => {
+        const { mod, term } = setup();
+        const rowText = row =>
+            Array.from({ length: 12 }, (_, i) => term.cells.get(`${row},${i + 1}`))
+                .join('')
+                .trimEnd();
+
+        mod.addMessageToChatLog('a || b');
+        mod.addMessageToChatLog('|05x||00 y');
+        assert.equal(rowText(2), 'a || b');
+        assert.equal(rowText(3), 'x| y');
+    });
+
     //  Once the scrollback is full the oldest line is trimmed as each new
     //  one arrives: the newest line must still be on the bottom row
     it('keeps the newest line on the bottom row once the scrollback trims', () => {
