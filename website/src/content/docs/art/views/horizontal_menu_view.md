@@ -4,7 +4,7 @@ description: "%HM — a single-row horizontal list of selectable items."
 sidebar:
     order: 18
 ---
-A horizontal menu view displays a list of items side by side in a single row, similar to a lightbar. Items are selected with the cursor keys, Page Up, Page Down, Home and End, or by a `hotKey`.
+A horizontal menu view displays a list of items side by side in a single row, similar to a lightbar. Items are selected with the cursor keys, Page Up, Page Down, Home and End, or by a `hotKey`. Blank separator items and unselectable items can be passed over; see `skipEmptyItems` in [Views](views.md#separators-and-unselectable-items).
 
 :::note
 A horizontal menu view is defined with a percent (%) and the characters HM, followed by the view

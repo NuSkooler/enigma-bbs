@@ -4,7 +4,7 @@ description: "%VM — a scrolling vertical lightbar list."
 sidebar:
     order: 19
 ---
-A vertical menu view displays a list of items down a single column, similar to a lightbar. It is the most common menu view in ENiGMA½. Items are selected with the cursor keys, Page Up, Page Down, Home and End, or by a `hotKey`.
+A vertical menu view displays a list of items down a single column, similar to a lightbar. It is the most common menu view in ENiGMA½. Items are selected with the cursor keys, Page Up, Page Down, Home and End, or by a `hotKey`. Blank separator lines and unselectable items can be passed over; see `skipEmptyItems` in [Views](views.md#separators-and-unselectable-items).
 
 :::note
 A vertical menu view is defined with a percent (%) and the characters VM, followed by the view

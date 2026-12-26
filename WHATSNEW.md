@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **Vertical and horizontal menus can pass over separator lines**. A blank item is the only way to leave one empty row in a list, since `itemSpacing` puts the same gap between every pair of items, but the cursor keys stopped on it and the highlight bar disappeared. With the new menu view property `skipEmptyItems: true`, blank items are separators: the cursor keys, Page Up, Page Down, Home, End, hot keys, the first focus and `focusItemIndex` pass over them, and an item with `selectable: false` is passed over with or without it. If every item is passed over, Enter submits nothing. Menus that set neither are unchanged. See [Separators and Unselectable Items](https://enigma-bbs.github.io/art/views/views/#separators-and-unselectable-items). Thanks to baconlive for the feature.
+
 * **The password reset and 2FA pages are no longer cut short by non-ASCII text**. The web server sent the number of characters as the `Content-Length`, so each `é` or `½` in the template or the board name cost bytes at the end of the page. No action needed. Thanks to monlex13 for the fix.
 
 * **A login set aside after its password checked out no longer leaves the connection logged in** ([#1429](https://github.com/NuSkooler/enigma-bbs/issues/1429)). If the login that took over then failed, the connection could stay logged in as the first user, with no login recorded. A one-time password could also complete a login that the rest of the board was never told about. The first login's user is now cleared, and its one-time password is refused. The stock menus don't reach this. No action needed. Thanks to akzarma for the fix.
