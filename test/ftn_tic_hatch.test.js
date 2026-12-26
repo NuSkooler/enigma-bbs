@@ -458,17 +458,33 @@ describe('TIC hatching into the outbound', function () {
             assert.equal(flows[FLOW_A], `${second.newPath}\n^${tics[0].path}\n`);
         });
 
-        it('waits for a busy node once for each flow file it has', async () => {
-            pushExportType('hold');
+        it('stops at the first busy flow file of a downlink and goes on to the next one', async () => {
+            const pushExportTypes = (exportTypeA, exportTypeB) =>
+                push({
+                    ticAreas: {
+                        fsx_nodelist: {
+                            areaTag: 'fsx_nodelist',
+                            network: 'fsxnet',
+                            downlinks: [DOWNLINK_A, DOWNLINK_B],
+                        },
+                    },
+                    nodes: {
+                        [DOWNLINK_A]: { tic: { exportType: exportTypeA } },
+                        [DOWNLINK_B]: { tic: { exportType: exportTypeB } },
+                    },
+                });
+            const dir = paths.join(outboundDir, 'outbound');
+            const read = name => fsp.readFile(paths.join(dir, name), 'utf8');
+
+            pushExportTypes('direct', 'crash');
+            const other = await announce({ newPath: storedPayload('other.zip') });
             await announce();
-            pushExportType('crash');
+            pushExportTypes('hold', 'hold');
             const first = await announce();
+            pushExportTypes('crash', 'crash');
 
             configModule.get().scannerTossers.ftn_bso.flowLockTimeoutMs = 50;
-            await fsp.writeFile(
-                paths.join(outboundDir, 'outbound', `${FLOW_A}.bsy`),
-                '99999'
-            );
+            await fsp.writeFile(paths.join(dir, `${FLOW_A}.bsy`), '99999');
 
             const scrubbed = [];
             const scrubFlowFileRefs = inst.scrubFlowFileRefs;
@@ -478,7 +494,28 @@ describe('TIC hatching into the outbound', function () {
             };
             await supersede(first);
 
-            assert.deepEqual(scrubbed, [`${FLOW_A}.clo`, `${FLOW_A}.hlo`]);
+            //  One .bsy covers every flow file of a node.
+            assert.deepEqual(scrubbed, [
+                `${FLOW_A}.dlo`,
+                `${FLOW_B}.clo`,
+                `${FLOW_B}.hlo`,
+            ]);
+            assert.ok((await read(`${FLOW_A}.dlo`)).includes(first.newPath));
+            assert.ok((await read(`${FLOW_A}.hlo`)).includes(first.newPath));
+            assert.ok((await read(`${FLOW_B}.clo`)).includes(other.newPath));
+            assert.ok(!(await read(`${FLOW_B}.clo`)).includes(first.newPath));
+            assert.equal(fs.existsSync(paths.join(dir, `${FLOW_B}.hlo`)), false);
+        });
+
+        it('goes on to the next flavour after an error other than busy', async () => {
+            pushExportType('hold');
+            const first = await announce();
+            pushExportType('crash');
+            const dir = paths.join(outboundDir, 'outbound');
+            await fsp.mkdir(paths.join(dir, `${FLOW_A}.clo`));
+
+            await supersede(first);
+            assert.equal(fs.existsSync(paths.join(dir, `${FLOW_A}.hlo`)), false);
         });
 
         it('does not take a flow file it cannot look at for a missing one', async () => {

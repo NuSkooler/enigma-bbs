@@ -4574,6 +4574,9 @@ function FTNMessageScanTossModule() {
     //  left waiting -- including when only '~' lines remain, as a session
     //  does after sending the last entry.
     //
+    //  Never fails: |cb| gets (null, { busy }), |busy| being true when the node
+    //  was locked and nothing was done.
+    //
     this.scrubFlowFileRefs = function (flowFilePath, targetPath, cb) {
         withFlowFileLock(
             flowFilePath,
@@ -4681,7 +4684,8 @@ function FTNMessageScanTossModule() {
                     .catch(err => done(err));
             },
             err => {
-                if (err && isBusyError(err)) {
+                const busy = isBusyError(err);
+                if (busy) {
                     //  The superseded file stays queued for this downlink.
                     Log.warn(
                         { path: flowFilePath, file: paths.basename(targetPath) },
@@ -4693,7 +4697,7 @@ function FTNMessageScanTossModule() {
                         'Failed dequeuing superseded file'
                     );
                 }
-                return cb(null); //  never fatal
+                return cb(null, { busy }); //  never fatal
             }
         );
     };
@@ -4774,8 +4778,14 @@ function FTNMessageScanTossModule() {
                             if (err && 'ENOENT' === err.code) {
                                 return nextFlavour(null);
                             }
-                            self.scrubFlowFileRefs(flowFilePath, oldPath, () =>
-                                nextFlavour(null)
+                            //  The lock is the node's, not the flow file's: once
+                            //  busy, the other flavours would only wait again.
+                            //  null and not false, which would end the series
+                            //  without calling back.
+                            self.scrubFlowFileRefs(
+                                flowFilePath,
+                                oldPath,
+                                (err, { busy }) => nextFlavour(busy || null)
                             );
                         });
                     },
