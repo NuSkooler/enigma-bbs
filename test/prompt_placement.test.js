@@ -29,7 +29,9 @@ const quietLog = {
 };
 
 async function waitFor(cond, what) {
-    for (let i = 0; i < 500 && !cond(); ++i) {
+    //  by the clock: a busy machine takes many turns to read a file
+    const deadline = performance.now() + 5000;
+    while (!cond() && performance.now() < deadline) {
         await new Promise(resolve => setImmediate(resolve));
     }
     assert.ok(cond(), `timed out waiting for ${what}`);

@@ -32,11 +32,11 @@ describe('Offline mail bulletins', () => {
                 bulletins: ['/b/one.ans', '/b/two.txt'],
             });
             assert.deepEqual(offlineMailBulletins(), [
-                { name: 'HELLO', path: '/b/hello.ans' },
-                { name: 'BBSNEWS', path: '/b/news.txt' },
-                { name: 'BLT-0.1', path: '/b/one.ans' },
-                { name: 'BLT-0.2', path: '/b/two.txt' },
-                { name: 'GOODBYE', path: '/b/bye.ans' },
+                { name: 'HELLO', path: paths.resolve('/b/hello.ans') },
+                { name: 'BBSNEWS', path: paths.resolve('/b/news.txt') },
+                { name: 'BLT-0.1', path: paths.resolve('/b/one.ans') },
+                { name: 'BLT-0.2', path: paths.resolve('/b/two.txt') },
+                { name: 'GOODBYE', path: paths.resolve('/b/bye.ans') },
             ]);
         });
 
@@ -48,8 +48,11 @@ describe('Offline mail bulletins', () => {
                 },
             });
             assert.deepEqual(offlineMailBulletins(), [
-                { name: 'HELLO', path: '/enigma-bbs/config/offline/hello.ans' },
-                { name: 'BBSNEWS', path: '/b/news.txt' },
+                {
+                    name: 'HELLO',
+                    path: paths.resolve('/enigma-bbs/config/offline/hello.ans'),
+                },
+                { name: 'BBSNEWS', path: paths.resolve('/b/news.txt') },
             ]);
         });
 

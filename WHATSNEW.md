@@ -7,11 +7,19 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
-* **The password reset and 2FA pages are no longer cut short by non-ASCII text**. The web server sent the number of characters as the `Content-Length`, so each `é` or `½` in the template or the board name cost bytes at the end of the page.
+* **The password reset and 2FA pages are no longer cut short by non-ASCII text**. The web server sent the number of characters as the `Content-Length`, so each `é` or `½` in the template or the board name cost bytes at the end of the page. No action needed. Thanks to monlex13 for the fix.
+
+* **A login set aside after its password checked out no longer leaves the connection logged in** ([#1429](https://github.com/NuSkooler/enigma-bbs/issues/1429)). If the login that took over then failed, the connection could stay logged in as the first user, with no login recorded. A one-time password could also complete a login that the rest of the board was never told about. The first login's user is now cleared, and its one-time password is refused. The stock menus don't reach this. No action needed. Thanks to akzarma for the fix.
+
+* **BinkP file requests for a magic name with wildcards work on Windows.** The backslashes of a Windows path were read as escapes, so a magic path such as `C:\nodelists\NODELIST.*` never matched a file. Other platforms are unchanged. Thanks to zerosquaredio for the fix.
+
+* **MRC chat shows pipes as other MRC clients do** ([#1062](https://github.com/NuSkooler/enigma-bbs/issues/1062)). `||` was read as ENiGMA½'s escape for one pipe, so a caller elsewhere typing `a || b` showed up as `a | b`, and a `/rainbow` word ending in `|` was followed by a stray `00`. In the chat log only `|00` to `|99` are codes now. No action needed. Thanks to jeevanparajuli856 for the fix.
+
+* **Redrawing an input field no longer shifts a line longer than the field** ([#1060](https://github.com/NuSkooler/enigma-bbs/issues/1060)). With the cursor at the end of the line, each redraw (sysop chat redraws its input line once a minute) moved the text one character back and forth. The last cell of the field is now always kept for the cursor. No action needed. Thanks to jeevanparajuli856 for the fix.
 
 * **A login set aside by another menu no longer changes the connection's user** ([#1288](https://github.com/NuSkooler/enigma-bbs/issues/1288)). When a second menu (or a submit after the login timeout) took over from a login still under way, the first one kept running and could reset or switch the connection's user. It now stops when its password check or one-time password step answers. No action needed. Thanks to enezmeric for the fix.
 
-* **NNTP overviews of a large area no longer load every message first** ([#1301](https://github.com/NuSkooler/enigma-bbs/issues/1301)). `XOVER`, `XHDR` and `LISTGROUP` loaded and prepared all messages in the range before the first line was sent, holding them all in memory and other callers up. Messages are now read one at a time as the reply goes out. One that was deleted meanwhile is left out instead of failing the reply. No action needed. Thanks to jeevanparajuli856 for the fix.
+* **NNTP overviews of a large area no longer load every message first** ([#1301](https://github.com/NuSkooler/enigma-bbs/issues/1301)). `XOVER`, `XHDR` and `LISTGROUP` loaded and prepared all messages in the range before the first line was sent, holding them all in memory and other callers up. Messages are now read one at a time as the reply goes out. One that was deleted meanwhile is left out instead of failing the reply; one left out because of any other error is logged at warn. No action needed. Thanks to jeevanparajuli856 for the fix.
 
 * **The ActivityPub images page types into the right field when opened again** ([#1153](https://github.com/NuSkooler/enigma-bbs/issues/1153)). On a second visit to the images page of the ActivityPub settings, both the image URL and the icon URL looked focused, and keys went to the field you had left from. Only the image URL has focus now. No action needed. Thanks to Kernel-Hunter for the fix.
 

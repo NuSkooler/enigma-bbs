@@ -451,7 +451,7 @@ function sourceTreeEntries(repo, commit, prefix) {
     const tmp = fs.mkdtempSync(paths.join(os.tmpdir(), 'enig-retro-pack-'));
     try {
         const tar = git(repo, ['archive', '--format=tar', commit]);
-        const res = spawnSync('tar', ['-x', '-f', '-', '-C', tmp], { input: tar });
+        const res = spawnSync('tar', ['-x', '-f', '-'], { input: tar, cwd: tmp });
         if (res.error || 0 !== res.status) {
             throw new PackError(
                 `tar -x failed: ${res.error ? res.error.message : res.stderr}`,

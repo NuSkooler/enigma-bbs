@@ -27,7 +27,7 @@ describe('ConfigLoader.getRaw()', () => {
 
     it('rawConfig is populated by _reload completion', done => {
         const loader = new ConfigLoader({ hotReload: false });
-        loader.baseConfigPath = '/fake/config.hjson';
+        loader.baseConfigPath = paths.normalize('/fake/config.hjson');
 
         //  Stub _loadConfigFile to avoid real FS; feed back a known config.
         loader._loadConfigFile = (filePath, cb) => cb(null, { key: 'value' });
@@ -46,11 +46,11 @@ describe('ConfigLoader.getRaw()', () => {
 
     it('rawConfig survives a subsequent external write to current', done => {
         const loader = new ConfigLoader({ hotReload: false });
-        loader.baseConfigPath = '/fake/config.hjson';
+        loader.baseConfigPath = paths.normalize('/fake/config.hjson');
 
         loader._loadConfigFile = (filePath, cb) => cb(null, { original: true });
         loader._resolveIncludes = (root, config, cb) => {
-            loader.configPaths = ['/fake/config.hjson'];
+            loader.configPaths = [paths.normalize('/fake/config.hjson')];
             return cb(null, config);
         };
 
@@ -70,39 +70,48 @@ describe('ConfigLoader.getRaw()', () => {
 describe('ConfigLoader._configFileChanged()', () => {
     it('does not throw when configPaths is undefined (guard against early watcher fire)', () => {
         const loader = new ConfigLoader({ hotReload: false });
-        loader.baseConfigPath = '/fake/config.hjson';
+        loader.baseConfigPath = paths.normalize('/fake/config.hjson');
         //  configPaths intentionally NOT set — simulates watcher firing before init completes
 
         assert.doesNotThrow(() => {
-            loader._configFileChanged({ fileName: 'config.hjson', fileRoot: '/fake' });
+            loader._configFileChanged({
+                fileName: 'config.hjson',
+                fileRoot: paths.normalize('/fake'),
+            });
         });
     });
 
     it('does not schedule a reload when the changed path is not tracked', () => {
         const loader = new ConfigLoader({ hotReload: false });
-        loader.baseConfigPath = '/fake/config.hjson';
-        loader.configPaths = ['/fake/config.hjson'];
+        loader.baseConfigPath = paths.normalize('/fake/config.hjson');
+        loader.configPaths = [paths.normalize('/fake/config.hjson')];
 
         let scheduled = false;
         loader._scheduleReload = () => {
             scheduled = true;
         };
 
-        loader._configFileChanged({ fileName: 'other.hjson', fileRoot: '/fake' });
+        loader._configFileChanged({
+            fileName: 'other.hjson',
+            fileRoot: paths.normalize('/fake'),
+        });
         assert.equal(scheduled, false);
     });
 
     it('schedules a reload when a tracked path changes', () => {
         const loader = new ConfigLoader({ hotReload: false });
-        loader.baseConfigPath = '/fake/config.hjson';
-        loader.configPaths = ['/fake/config.hjson'];
+        loader.baseConfigPath = paths.normalize('/fake/config.hjson');
+        loader.configPaths = [paths.normalize('/fake/config.hjson')];
 
         let scheduled = false;
         loader._scheduleReload = () => {
             scheduled = true;
         };
 
-        loader._configFileChanged({ fileName: 'config.hjson', fileRoot: '/fake' });
+        loader._configFileChanged({
+            fileName: 'config.hjson',
+            fileRoot: paths.normalize('/fake'),
+        });
         assert.equal(scheduled, true);
     });
 });
@@ -225,7 +234,7 @@ describe('ConfigLoader._resolveAtSpecs() @file integration', () => {
 
     it('leaves a non-@file @-prefixed value untouched', () => {
         const loader = new ConfigLoader({ hotReload: false });
-        loader.baseConfigPath = '/fake/config.hjson';
+        loader.baseConfigPath = paths.normalize('/fake/config.hjson');
 
         const resolved = loader._resolveAtSpecs({ key: '@unknown:something' });
         assert.equal(resolved.key, '@unknown:something');
@@ -259,8 +268,8 @@ describe('ConfigLoader debounce (_scheduleReload)', () => {
 
     it('coalesces multiple rapid _configFileChanged calls into a single _reload', () => {
         const loader = new ConfigLoader({ hotReload: false });
-        loader.baseConfigPath = '/fake/config.hjson';
-        loader.configPaths = ['/fake/config.hjson'];
+        loader.baseConfigPath = paths.normalize('/fake/config.hjson');
+        loader.configPaths = [paths.normalize('/fake/config.hjson')];
 
         let reloadCount = 0;
         //  _scheduleReload is a debounced wrapper around this._reload; replace _reload
@@ -271,9 +280,18 @@ describe('ConfigLoader debounce (_scheduleReload)', () => {
         };
 
         //  Trigger three rapid changes
-        loader._configFileChanged({ fileName: 'config.hjson', fileRoot: '/fake' });
-        loader._configFileChanged({ fileName: 'config.hjson', fileRoot: '/fake' });
-        loader._configFileChanged({ fileName: 'config.hjson', fileRoot: '/fake' });
+        loader._configFileChanged({
+            fileName: 'config.hjson',
+            fileRoot: paths.normalize('/fake'),
+        });
+        loader._configFileChanged({
+            fileName: 'config.hjson',
+            fileRoot: paths.normalize('/fake'),
+        });
+        loader._configFileChanged({
+            fileName: 'config.hjson',
+            fileRoot: paths.normalize('/fake'),
+        });
 
         //  Debounce has not fired yet
         assert.equal(reloadCount, 0);
@@ -296,13 +314,19 @@ describe('ConfigLoader debounce (_scheduleReload)', () => {
                 onReloadCount++;
             },
         });
-        loader.baseConfigPath = '/fake/config.hjson';
-        loader.configPaths = ['/fake/config.hjson'];
+        loader.baseConfigPath = paths.normalize('/fake/config.hjson');
+        loader.configPaths = [paths.normalize('/fake/config.hjson')];
 
         loader._reload = (p, cb) => cb(null);
 
-        loader._configFileChanged({ fileName: 'config.hjson', fileRoot: '/fake' });
-        loader._configFileChanged({ fileName: 'config.hjson', fileRoot: '/fake' });
+        loader._configFileChanged({
+            fileName: 'config.hjson',
+            fileRoot: paths.normalize('/fake'),
+        });
+        loader._configFileChanged({
+            fileName: 'config.hjson',
+            fileRoot: paths.normalize('/fake'),
+        });
 
         loader._scheduleReload.flush();
 
@@ -328,7 +352,7 @@ describe('ConfigLoader.getUserConfig()', () => {
             hotReload: false,
             defaultConfig: { general: { boardName: 'Default BBS', port: 23 } },
         });
-        loader.baseConfigPath = '/fake/config.hjson';
+        loader.baseConfigPath = paths.normalize('/fake/config.hjson');
 
         loader._loadConfigFile = (filePath, cb) => {
             if (filePath === loader.baseConfigPath) {
@@ -369,7 +393,11 @@ describe('ConfigLoader.getUserConfig()', () => {
     it('includes are operator content too', done => {
         const loader = stubbedLoader(
             { general: { boardName: 'Mine' }, includes: ['areas.hjson'] },
-            { '/fake/areas.hjson': { messageConferences: { local: { name: 'Local' } } } }
+            {
+                [paths.normalize('/fake/areas.hjson')]: {
+                    messageConferences: { local: { name: 'Local' } },
+                },
+            }
         );
 
         loader._reload(loader.baseConfigPath, err => {
@@ -389,7 +417,7 @@ describe('ConfigLoader hot reload', () => {
     //
     const filesLoader = (files, opts = {}) => {
         const loader = new ConfigLoader(Object.assign({ hotReload: false }, opts));
-        loader.baseConfigPath = '/fake/menu.hjson';
+        loader.baseConfigPath = paths.normalize('/fake/menu.hjson');
         loader._loadConfigFile = (filePath, cb) => {
             if (!files[filePath]) {
                 return cb(new Error(`no file ${filePath}`));
@@ -401,8 +429,13 @@ describe('ConfigLoader hot reload', () => {
 
     it('picks up a value changed in an include', done => {
         const files = {
-            '/fake/menu.hjson': { includes: ['games.hjson'], menus: { main: {} } },
-            '/fake/games.hjson': { menus: { games: { config: { first: 'Old' } } } },
+            [paths.normalize('/fake/menu.hjson')]: {
+                includes: ['games.hjson'],
+                menus: { main: {} },
+            },
+            [paths.normalize('/fake/games.hjson')]: {
+                menus: { games: { config: { first: 'Old' } } },
+            },
         };
         const loader = filesLoader(files);
 
@@ -410,7 +443,7 @@ describe('ConfigLoader hot reload', () => {
             assert.ifError(err);
             assert.equal(loader.get().menus.games.config.first, 'Old');
 
-            files['/fake/games.hjson'].menus.games.config.first = 'New';
+            files[paths.normalize('/fake/games.hjson')].menus.games.config.first = 'New';
             loader._reload(loader.baseConfigPath, err => {
                 assert.ifError(err);
                 assert.equal(loader.get().menus.games.config.first, 'New');
@@ -421,14 +454,20 @@ describe('ConfigLoader hot reload', () => {
 
     it('picks up an array changed in an include', done => {
         const files = {
-            '/fake/menu.hjson': { includes: ['games.hjson'] },
-            '/fake/games.hjson': { menus: { games: { list: ['b', 'c'] } } },
+            [paths.normalize('/fake/menu.hjson')]: { includes: ['games.hjson'] },
+            [paths.normalize('/fake/games.hjson')]: {
+                menus: { games: { list: ['b', 'c'] } },
+            },
         };
         const loader = filesLoader(files);
 
         loader._reload(loader.baseConfigPath, err => {
             assert.ifError(err);
-            files['/fake/games.hjson'].menus.games.list = ['a', 'b', 'c'];
+            files[paths.normalize('/fake/games.hjson')].menus.games.list = [
+                'a',
+                'b',
+                'c',
+            ];
             loader._reload(loader.baseConfigPath, err => {
                 assert.ifError(err);
                 assert.deepEqual(loader.get().menus.games.list, ['a', 'b', 'c']);
@@ -439,13 +478,15 @@ describe('ConfigLoader hot reload', () => {
 
     it('drops a key removed from the base file', done => {
         const files = {
-            '/fake/menu.hjson': { menus: { main: {}, gone: { desc: 'Gone' } } },
+            [paths.normalize('/fake/menu.hjson')]: {
+                menus: { main: {}, gone: { desc: 'Gone' } },
+            },
         };
         const loader = filesLoader(files);
 
         loader._reload(loader.baseConfigPath, err => {
             assert.ifError(err);
-            delete files['/fake/menu.hjson'].menus.gone;
+            delete files[paths.normalize('/fake/menu.hjson')].menus.gone;
             loader._reload(loader.baseConfigPath, err => {
                 assert.ifError(err);
                 assert.equal(loader.get().menus.gone, undefined);
@@ -457,7 +498,11 @@ describe('ConfigLoader hot reload', () => {
     it('leaves the stored default object untouched', done => {
         const defaultConfig = { general: { port: 23 } };
         const loader = filesLoader(
-            { '/fake/menu.hjson': { general: { port: 8888, boardName: 'Mine' } } },
+            {
+                [paths.normalize('/fake/menu.hjson')]: {
+                    general: { port: 8888, boardName: 'Mine' },
+                },
+            },
             { defaultConfig }
         );
 
@@ -473,7 +518,7 @@ describe('ConfigLoader hot reload', () => {
 describe('ConfigLoader validation hook', () => {
     const loaderWith = options => {
         const loader = new ConfigLoader(Object.assign({ hotReload: false }, options));
-        loader.baseConfigPath = '/fake/config.hjson';
+        loader.baseConfigPath = paths.normalize('/fake/config.hjson');
         loader._loadConfigFile = (filePath, cb) => cb(null, { a: 1 });
         return loader;
     };

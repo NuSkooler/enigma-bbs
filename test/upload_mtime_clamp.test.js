@@ -13,6 +13,7 @@ const os = require('os');
 const paths = require('path');
 
 const FileUtil = require('../core/file_util.js');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 const { isPlausibleFileTime, clampImplausibleFileTime } = FileUtil;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -115,6 +116,7 @@ describe('clampImplausibleFileTime', () => {
 
     it('resets a 2446 mtime to the time received, and logs it once', async () => {
         const p = writeDated(dir, 'upload.zip', FAR_FUTURE_SECS);
+        const original = mtimeMs(p); //  Windows stops at 2038
         const log = makeLog();
 
         const result = await clamp(p, { now: NOW, log });
@@ -125,7 +127,7 @@ describe('clampImplausibleFileTime', () => {
         assert.equal(log.entries.info.length, 1);
         const { obj } = log.entries.info[0];
         assert.equal(obj.fileName, 'upload.zip');
-        assert.equal(obj.originalMtime.getTime(), FAR_FUTURE_SECS * 1000);
+        assert.equal(obj.originalMtime.getTime(), original);
         assert.equal(obj.newMtime.getTime(), NOW.getTime());
         assert.equal(log.entries.warn.length, 0);
     });
@@ -174,6 +176,7 @@ describe('clampImplausibleFileTime', () => {
 
     it('warns and carries on when utimes() fails', async () => {
         const p = writeDated(dir, 'upload.zip', FAR_FUTURE_SECS);
+        const original = mtimeMs(p); //  Windows stops at 2038
         const log = makeLog();
         gfs.utimes = (path, atime, mtime, cb) =>
             process.nextTick(() =>
@@ -184,14 +187,12 @@ describe('clampImplausibleFileTime', () => {
 
         assert.equal(result.clamped, false);
         assert.equal(log.entries.warn.length, 1);
-        assert.equal(
-            log.entries.warn[0].obj.originalMtime.getTime(),
-            FAR_FUTURE_SECS * 1000
-        );
+        assert.equal(log.entries.warn[0].obj.originalMtime.getTime(), original);
         assert.equal(log.entries.info.length, 0);
     });
 
-    it('does not follow a link to touch what it points to', async () => {
+    it('does not follow a link to touch what it points to', async function () {
+        skipWithoutSymlinks(this);
         const outside = makeTempDir();
         try {
             const target = writeDated(outside, 'target.txt', FAR_FUTURE_SECS);
