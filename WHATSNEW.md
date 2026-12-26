@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **BinkP says it is done sending only once every file is acknowledged** ([#1087](https://github.com/NuSkooler/enigma-bbs/issues/1087)). `M_EOB` went out as soon as the last file had been sent. A node still running a version without the fix for [#1043](https://github.com/NuSkooler/enigma-bbs/issues/1043) could then hang until the session timed out when a compressed file was followed by an uncompressed one. ENiGMA½ now waits for the replies, as binkd does. No action needed. Thanks to jeevanparajuli856 for the fix.
+
 * **The password reset and 2FA pages are no longer cut short by non-ASCII text**. The web server sent the number of characters as the `Content-Length`, so each `é` or `½` in the template or the board name cost bytes at the end of the page. No action needed. Thanks to monlex13 for the fix.
 
 * **A login set aside after its password checked out no longer leaves the connection logged in** ([#1429](https://github.com/NuSkooler/enigma-bbs/issues/1429)). If the login that took over then failed, the connection could stay logged in as the first user, with no login recorded. A one-time password could also complete a login that the rest of the board was never told about. The first login's user is now cleared, and its one-time password is refused. The stock menus don't reach this. No action needed. Thanks to akzarma for the fix.

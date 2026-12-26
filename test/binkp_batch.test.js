@@ -2,6 +2,7 @@
 
 const { strict: assert } = require('assert');
 
+const { Commands } = require('../core/binkp/commands');
 const {
     makeScriptedPair,
     runAnswering,
@@ -135,6 +136,69 @@ describe('BinkpSession — binkp/1.1 batching', function () {
 });
 
 // ── Peers that do not batch ───────────────────────────────────────────────────
+
+describe('BinkpSession — M_EOB waits for the files sent (#1087)', function () {
+    this.timeout(10000);
+
+    //  Leaves a received file unanswered for a while, then sends |replies| for
+    //  it one by one, noting before each whether M_EOB is already here.
+    function lateReplies(replies) {
+        const eobSeen = [];
+        const pending = replies.slice();
+        const onComplete = (peer, file) => {
+            setTimeout(() => {
+                eobSeen.push(peer.framesIn.some(f => f.cmd === Commands.M_EOB));
+                const { cmd, offset } = pending.shift();
+                peer._send(
+                    cmd,
+                    `${file.name} ${file.size} ${file.timestamp}${offset || ''}`
+                );
+            }, 50);
+            return 'none';
+        };
+        return { eobSeen, onComplete };
+    }
+
+    const got = { cmd: Commands.M_GOT };
+    const cases = [
+        ['an M_GOT', [got]],
+        ['an M_SKIP', [{ cmd: Commands.M_SKIP }]],
+        ['an M_GET and the M_GOT after it', [{ cmd: Commands.M_GET, offset: ' 0' }, got]],
+    ];
+
+    for (const [what, replies] of cases) {
+        it(`calling, until ${what}`, async () => {
+            const f = await makeTempFile('HELD');
+            const { eobSeen, onComplete } = lateReplies(replies);
+            const { session, peer } = await makeScriptedPair({ opts: [], onComplete });
+            session.queueFile(f.filePath, f.name, f.size, f.timestamp, 'keep');
+
+            await runSession(session);
+
+            assert.deepEqual(
+                eobSeen,
+                replies.map(() => false)
+            );
+            assert.equal(peer.batches.length, 2);
+            assert.equal(peer.batches[1], 2, 'both sides count the last batch as empty');
+        });
+
+        it(`answering, until ${what}`, async () => {
+            const f = await makeTempFile('HELD');
+            const { eobSeen, onComplete } = lateReplies(replies);
+            const { peer } = await runAnswering({ opts: [], onComplete }, {}, session =>
+                session.queueFile(f.filePath, f.name, f.size, f.timestamp, 'keep')
+            );
+
+            assert.deepEqual(
+                eobSeen,
+                replies.map(() => false)
+            );
+            assert.equal(peer.batches.length, 2);
+            assert.equal(peer.batches[1], 2, 'both sides count the last batch as empty');
+        });
+    }
+});
 
 describe('BinkpSession — batching against older peers', function () {
     this.timeout(10000);

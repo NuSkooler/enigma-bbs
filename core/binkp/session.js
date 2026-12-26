@@ -891,6 +891,9 @@ class BinkpSession extends EventEmitter {
             //  .req FREQ requests) and queue responses before M_EOB goes out.
             //  _onEob will call _sendNext() again once _remoteEOB becomes true.
             if (this._opts.role === 'answering' && !this._remoteEOB) return;
+            //  Every file sent must be acknowledged first, as binkd does. Each
+            //  M_GOT, M_SKIP or M_GET for one calls _sendNext() again.
+            if (this._pendingGots.size > 0) return;
             this._localEOBSent = true;
             this._localEOB = true;
             this._sendCmd(Commands.M_EOB, '');
@@ -1170,7 +1173,7 @@ class BinkpSession extends EventEmitter {
             this._pendingGots.delete(key);
             this._applyDisposition(pending);
             this.emit('file-sent', name, parseInt(sizeStr), parseInt(tsStr));
-            this._checkDone();
+            this._sendNext();
             return;
         }
 
@@ -1858,7 +1861,7 @@ class BinkpSession extends EventEmitter {
         if (this._pendingGots.delete(key)) {
             Log.debug({ name }, '[BinkP] M_SKIP for a file awaiting M_GOT');
             skipped();
-            this._checkDone();
+            this._sendNext();
             return;
         }
 

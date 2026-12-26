@@ -97,7 +97,7 @@ class ScriptedPeer {
     //                             with it) has gone out, to send more frames
     //    eobWithoutGots: boolean — send M_EOB once the queue is empty, without
     //                             waiting for the files to be acknowledged,
-    //                             the way an ENiGMA sender does (issue #1043).
+    //                             the way ENiGMA did before #1087 (issue #1043).
     //                             The batch still only closes once they are.
     constructor(socket, opts = {}) {
         this.opts = opts;
