@@ -8,7 +8,7 @@
 //  prompt    asks for a password and waits for an answer that never comes
 //  stubborn  as prompt, but ignores SIGHUP
 //  chatty    prints forever
-//  slow      prints every 50 ms for 600 ms, then exits
+//  slow      prints every 100 ms for 3.6 s, then exits
 //
 const paths = require('path');
 
@@ -32,8 +32,8 @@ if ('ok' === mode) {
     let printed = 0;
     const timer = setInterval(() => {
         process.stdout.write('.');
-        if (++printed >= 12) {
+        if (++printed >= 36) {
             clearInterval(timer);
         }
-    }, 50);
+    }, 100);
 }

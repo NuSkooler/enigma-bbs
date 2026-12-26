@@ -41,6 +41,9 @@ const haveCommand = cmd => {
 };
 
 describe('ArchiveUtil archiver time limits', function () {
+    //  several cases wait out the idle bound, some more than once
+    this.timeout(20000);
+
     let ArchiveUtil;
     let previousConfig;
     let util;
@@ -89,8 +92,10 @@ describe('ArchiveUtil archiver time limits', function () {
         dir = fs.mkdtempSync(paths.join(os.tmpdir(), 'enig-archive-timeout-'));
 
         Object.assign(ArchiveUtil.spawnLimits, {
-            idleMs: 300,
-            maxMs: 5000,
+            //  roomy enough that a node start under CI load is not taken
+            //  for an archiver gone quiet
+            idleMs: 1500,
+            maxMs: 10000,
             killGraceMs: 300,
         });
 
@@ -157,7 +162,7 @@ describe('ArchiveUtil archiver time limits', function () {
                     assert.ok(err);
                     assert.equal(err.code, ErrorCodes.ExternalProcess);
                     assert.match(err.message, /Extraction timed out/);
-                    assert.ok(Date.now() - started >= 300);
+                    assert.ok(Date.now() - started >= 1500);
 
                     assert.equal(spawned.length, 1);
                     assert.equal(isRunning(spawned[0].pid), false);
@@ -226,7 +231,7 @@ describe('ArchiveUtil archiver time limits', function () {
 
     describe('an archiver that prints', () => {
         it('is not ended while it keeps printing, however long the run', done => {
-            //  runs 600 ms, twice the idle bound, printing every 50 ms
+            //  runs 3.6 s, over twice the idle bound, printing every 100 ms
             util.extractTo(archive('slow'), dir, FakeType, ['FILE_ID.DIZ'], err => {
                 assert.ifError(err);
                 assert.equal(warnings.length, 0);
