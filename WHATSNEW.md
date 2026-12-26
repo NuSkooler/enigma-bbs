@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **A login set aside after its password checked out no longer leaves the connection logged in** ([#1429](https://github.com/NuSkooler/enigma-bbs/issues/1429)). If the login that took over then failed, the connection could stay logged in as the first user, with no login recorded. A one-time password could also complete a login that the rest of the board was never told about. The first login's user is now cleared, and its one-time password is refused. The stock menus don't reach this. No action needed. Thanks to akzarma for the fix.
+
 * **BinkP file requests for a magic name with wildcards work on Windows.** The backslashes of a Windows path were read as escapes, so a magic path such as `C:\nodelists\NODELIST.*` never matched a file. Other platforms are unchanged. Thanks to zerosquaredio for the fix.
 
 * **MRC chat shows pipes as other MRC clients do** ([#1062](https://github.com/NuSkooler/enigma-bbs/issues/1062)). `||` was read as ENiGMA½'s escape for one pipe, so a caller elsewhere typing `a || b` showed up as `a | b`, and a `/rainbow` word ending in `|` was followed by a stray `00`. In the chat log only `|00` to `|99` are codes now. No action needed. Thanks to jeevanparajuli856 for the fix.

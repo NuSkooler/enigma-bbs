@@ -1319,11 +1319,11 @@ describe('account lockout (users.failedLogin)', function () {
                         cb(null);
                     },
                 });
-                const passwordStep = (client, username, onNext) =>
+                const passwordStep = (client, username, onNext, password = RightPass) =>
                     new Promise(resolve =>
                         menuMethods.login(
                             menu(client, onNext),
-                            { value: { username, password: RightPass } },
+                            { value: { username, password } },
                             {},
                             resolve
                         )
@@ -1533,6 +1533,245 @@ describe('account lockout (users.failedLogin)', function () {
 
                         assert.deepEqual(menusLeft, ['newer']);
                         assert.equal(client.user.userId, second.userId);
+                    });
+                });
+
+                //  the User it authenticated does not stay on the client (#1429)
+                describe('once its credentials checked out', () => {
+                    let userLogins; //  user ids UserLogin was sent for
+                    let recorded; //  user ids a login was recorded for
+                    let savedEmit;
+                    let savedSetStat;
+
+                    beforeEach(() => {
+                        userLogins = [];
+                        recorded = [];
+                        savedEmit = Events.emit;
+                        Events.emit = (name, info) => {
+                            if (Events.getSystemEvents().UserLogin === name) {
+                                userLogins.push(info.user.userId);
+                            }
+                            return true;
+                        };
+                        const statLog = stubs['./stat_log.js'];
+                        savedSetStat = statLog.setNonPersistentSystemStat;
+                        statLog.setNonPersistentSystemStat = (name, lastLogin) =>
+                            recorded.push(lastLogin.userId);
+                    });
+
+                    afterEach(() => {
+                        Events.emit = savedEmit;
+                        stubs['./stat_log.js'].setNonPersistentSystemStat = savedSetStat;
+                    });
+
+                    const wrongPassword = (client, username) =>
+                        passwordStep(client, username, undefined, 'wrong-pass');
+
+                    function assertNobody(client) {
+                        assert.equal(client.user.userId, 0);
+                        assert.equal(client.user.authFactor, User.AuthFactors.None);
+                        assert.equal(client.user.isAuthenticated(), false);
+                        assert.equal(client.user.loginToken, undefined);
+                        assert.equal(client.preLoginState, undefined);
+                    }
+
+                    //  the password step's setup, held as it moves the user
+                    //  out of their file area
+                    function holdSetup(client) {
+                        client.acs.hasFileAreaRead = () => {
+                            client.acs.hasFileAreaRead = () => true;
+                            return false;
+                        };
+                        return hold(
+                            client.user,
+                            'persistProperty',
+                            name => UserProps.FileAreaTag === name
+                        );
+                    }
+                    const holdRecording = () =>
+                        hold(stubs['./stat_log.js'], 'appendSystemLogEntry');
+
+                    [
+                        [
+                            'before its setup',
+                            client => hold(client.user, 'clearFailedLogins'),
+                        ],
+                        ['during its setup', holdSetup],
+                        ['while it is recorded', holdRecording],
+                    ].forEach(([when, holdStep]) => {
+                        it(`${when}: nobody is logged in when the other login fails`, async () => {
+                            const { username } = addUser();
+                            const client = newMenuClient();
+                            const step = holdStep(client);
+                            const older = passwordStep(client, username);
+                            await step.held;
+                            await wrongPassword(client, username);
+                            //  the older step may never answer
+                            assertNobody(client);
+                            step.release();
+                            await older;
+
+                            assertNobody(client);
+                            assert.deepEqual(userLogins, []);
+                        });
+
+                        it(`${when}: the other login, for the same user, stands`, async () => {
+                            const { username, userId } = addUser();
+                            const client = newMenuClient();
+                            const step = holdStep(client);
+                            const older = passwordStep(client, username);
+                            await step.held;
+                            await passwordStep(client, username);
+                            step.release();
+                            await older;
+
+                            assert.equal(client.user.userId, userId);
+                            assert.equal(client.user.isAuthenticated(), true);
+                            assert.equal(client.preLoginState, undefined);
+                            assert.deepEqual(userLogins, [userId]);
+                        });
+                    });
+
+                    it('leaves the User of the other login alone while that is under way', async () => {
+                        const first = addUser();
+                        const second = addUser();
+                        const client = newMenuClient();
+                        const recording = holdRecording();
+                        const older = passwordStep(client, first.username);
+                        await recording.held;
+                        const setup = holdSetup(client);
+                        const newer = passwordStep(client, second.username);
+                        await setup.held;
+                        recording.release();
+                        await older;
+                        assert.equal(client.user.userId, second.userId);
+                        setup.release();
+                        await newer;
+
+                        assert.equal(client.user.userId, second.userId);
+                        assert.equal(client.user.isAuthenticated(), true);
+                        assert.deepEqual(userLogins, [second.userId]);
+                    });
+
+                    it('resets its User itself if the other step did not', async () => {
+                        const { username } = addUser();
+                        const client = newMenuClient();
+                        let superseded = false;
+                        const step = holdRecording();
+                        const login = new Promise(resolve =>
+                            loginModule.userLogin(
+                                client,
+                                username,
+                                RightPass,
+                                { isSuperseded: () => superseded },
+                                resolve
+                            )
+                        );
+                        await step.held;
+                        superseded = true;
+                        step.release();
+
+                        assert.equal((await login).reasonCode, ErrorReasons.ClientEnded);
+                        assertNobody(client);
+                    });
+
+                    it('leaves the rest of its setup undone', async () => {
+                        const { username } = addUser();
+                        const client = newMenuClient();
+                        client.acs.hasMessageConfRead = () => false;
+                        client.acs.hasFileAreaRead = () => false;
+                        const setup = hold(client.user, 'persistProperties');
+                        const older = passwordStep(client, username);
+                        await setup.held;
+                        await wrongPassword(client, username);
+                        setup.release();
+                        await older;
+
+                        //  not written for nobody (user 0)
+                        assert.equal(getProp(0, UserProps.FileAreaTag), undefined);
+                    });
+
+                    it('a code is refused for a first factor that was set aside', async () => {
+                        const { username, userId } = addUser(otpProps());
+                        const client = newMenuClient();
+                        const setup = holdSetup(client);
+                        const older = passwordStep(client, username);
+                        await setup.held;
+                        await codeStep(client);
+                        assertNobody(client);
+                        setup.release();
+                        await older;
+
+                        assertNobody(client);
+                        assert.deepEqual(recorded, []);
+                        assert.deepEqual(userLogins, []);
+
+                        //  logging in again goes through, with one UserLogin
+                        await passwordStep(client, username);
+                        await codeStep(client);
+                        assert.equal(client.user.isAuthenticated(), true);
+                        assert.deepEqual(recorded, [userId]);
+                        assert.deepEqual(userLogins, [userId]);
+                    });
+
+                    it('a code that sets aside a login without 2FA: nobody is logged in', async () => {
+                        const { username } = addUser();
+                        const client = newMenuClient();
+                        const setup = holdSetup(client);
+                        const older = passwordStep(client, username);
+                        await setup.held;
+                        await codeStep(client);
+                        //  the older step may never answer
+                        assertNobody(client);
+                        setup.release();
+                        await older;
+
+                        assertNobody(client);
+                        assert.deepEqual(recorded, []);
+                    });
+
+                    it('a code is refused once a first factor was set aside by a login that failed', async () => {
+                        const { username } = addUser(otpProps());
+                        const client = newMenuClient();
+                        const setup = holdSetup(client);
+                        const older = passwordStep(client, username);
+                        await setup.held;
+                        await wrongPassword(client, username);
+                        setup.release();
+                        await older;
+                        await codeStep(client);
+
+                        assertNobody(client);
+                        assert.deepEqual(recorded, []);
+                    });
+
+                    it('a code step set aside while it is recorded: nobody is logged in when the other login fails', async () => {
+                        const { username } = addUser(otpProps());
+                        const client = newMenuClient();
+                        const preLoginLog = client.log;
+                        await passwordStep(client, username);
+                        const step = holdRecording();
+                        const older = codeStep(client);
+                        await step.held;
+                        await wrongPassword(client, username);
+                        assertNobody(client);
+                        step.release();
+                        await older;
+
+                        assertNobody(client);
+                        assert.equal(client.log, preLoginLog);
+                    });
+
+                    it('a first factor that was done still takes its code after another login fails', async () => {
+                        const { username, userId } = addUser(otpProps());
+                        const client = newMenuClient();
+                        await passwordStep(client, username);
+                        await wrongPassword(client, username);
+                        await codeStep(client);
+
+                        assert.equal(client.user.userId, userId);
+                        assert.equal(client.user.isAuthenticated(), true);
+                        assert.deepEqual(userLogins, [userId]);
                     });
                 });
             });
