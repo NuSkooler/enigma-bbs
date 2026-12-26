@@ -671,7 +671,10 @@ describe('NNTP input: line length, and reading while replies wait', function () 
             const socket = () => record.sessions[0].in_stream;
             await until(() => socket().destroyed, 5000, 'the connection closed');
             await assertNothingThrown();
-            assert.equal(infos().length, 1);
+            //  Windows may close such a connection itself, before the server's check
+            if ('win32' !== process.platform) {
+                assert.equal(infos().length, 1);
+            }
         });
 
         it('lets go of closed connections at the next check, with one timer per server', async function () {

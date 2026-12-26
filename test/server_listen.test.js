@@ -4,6 +4,7 @@
 const { strict: assert } = require('assert');
 const net = require('net');
 const { execFileSync } = require('child_process');
+const paths = require('path');
 
 const {
     listenServer,
@@ -240,7 +241,7 @@ describe('server_listen — bind result reporting', () => {
                     require.resolve('../core/server_listen.js')
                 )});`,
                 "consoleStyle('|07probe', { isTTY: true });",
-                'const re = /core\\/(stat_log|message_area|predefined_mci|color_codes|pipe_codes)\\.js$/;',
+                'const re = /core[\\\\/](stat_log|message_area|predefined_mci|color_codes|pipe_codes)\\.js$/;',
                 'console.log(',
                 '    JSON.stringify(Object.keys(require.cache).filter(f => re.test(f)))',
                 ');',
@@ -250,7 +251,7 @@ describe('server_listen — bind result reporting', () => {
                 encoding: 'utf8',
             });
 
-            const loaded = JSON.parse(out.trim()).map(f => f.replace(/^.*core\//, ''));
+            const loaded = JSON.parse(out.trim()).map(f => paths.basename(f));
             assert.deepEqual(
                 loaded,
                 ['pipe_codes.js'],

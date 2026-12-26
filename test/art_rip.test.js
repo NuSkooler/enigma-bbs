@@ -1386,10 +1386,10 @@ describe('RIPscrip art (.rip, #989)', function () {
 
             it('a relative name that resolves in the first lookup', async function () {
                 const s = ripSessionWithTheme();
-                const rel = paths.relative(
-                    paths.join(__dirname, '..'),
-                    paths.join(upDir, 'evil.rip')
-                );
+                const rel = paths
+                    .relative(paths.join(__dirname, '..'), paths.join(upDir, 'evil.rip'))
+                    .split(paths.sep)
+                    .join('/');
                 const info = await themeArt(s.client, rel, { acceptRip: true });
                 assert.equal(paths.basename(info.fromPath), 'evil.rip');
                 assert.equal(info.rip, undefined);
