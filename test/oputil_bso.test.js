@@ -183,6 +183,35 @@ describe('oputil bso', function () {
         assert.equal((await fsp.stat(poll)).size, 0);
     });
 
+    it('status --stale marks nodes whose oldest entry is too old (#755)', async () => {
+        const { root, realFile } = await makeFixture('stale');
+        const dir = path.join(root, 'ob', 'outbound');
+        const daysAgo = days => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+        await fsp.utimes(realFile, daysAgo(31), daysAgo(31));
+        const recent = path.join(root, 'recent.pkt');
+        await fsp.writeFile(recent, 'PKTDATA');
+        await fsp.utimes(recent, daysAgo(29), daysAgo(29));
+        await fsp.writeFile(path.join(dir, '00da02be.clo'), `^${recent}\n`); // 1:218/702
+
+        const row = (out, node) => out.split('\n').find(l => l.startsWith(node));
+
+        const marked = runOputil(root, ['status', '--stale', '30']);
+        assert.equal(marked.code, 0, marked.out);
+        assert.match(marked.out, /Poll\s+Stale\n/);
+        assert.match(row(marked.out, NODE), /\s31d\s+yes$/);
+        assert.match(row(marked.out, '1:218/702'), /\s29d\s*$/);
+        assert.match(marked.out, /1 node has an entry more than 30 days old/);
+
+        const plain = runOputil(root, ['status']);
+        assert.ok(!/Stale|days old/.test(plain.out), plain.out);
+
+        for (const args of [['--stale'], ['--stale', '0'], ['--stale', 'soon']]) {
+            const bad = runOputil(root, ['status', ...args]);
+            assert.notEqual(bad.code, 0, args.join(' '));
+            assert.match(bad.out, /--stale needs a number of days/);
+        }
+    });
+
     it('list flags lines it cannot read, prints them safely, and hides ! lines', async () => {
         const { root, flowPath, realFile } = await makeFixture('unparsed');
         await fsp.writeFile(
