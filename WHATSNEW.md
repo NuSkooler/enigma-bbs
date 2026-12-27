@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **Message numbers above 9999 are no longer rounded in the message list.** A format such as `{msgNum:<4.4}`, used by the `luciano_blocktronics` theme, showed message 12345 as `12350`. A precision without a type now leaves whole numbers as they are; numbers with a fraction are limited as before. No action needed.
+
 * **An archive that makes the archiver ask a question (such as a password-protected ZIP) no longer leaves an import or upload waiting forever.** Nobody can answer an archiver, so one that stopped to ask held up that FTN bundle import or upload for good. A run that prints nothing for 10 minutes, or takes over 2 hours, is now stopped and fails, with a warning in the log. The default `InfoZip` and `7Zip` archivers also pass a stand-in password, so an encrypted archive fails at once instead of asking. No action needed. If your `config.hjson` gives `unzip` or `7za` its own `args`, you can add `-P no-password` (`unzip`) or `-pno-password` (`7za`) for the same; see [Archivers](https://enigma-bbs.github.io/configuration/archivers/).
 
 * **DoorParty can send a password other than the user name**. The `door_party` module sent each user's name as the rlogin client-user-name, which DoorParty reads as the user's DoorParty password. The new `userPassword` option sends a value of your own instead, so a board moving from another BBS can keep its users' DoorParty accounts. Without it nothing changes. See [Door Servers](https://enigma-bbs.github.io/doors/door-servers/). No action needed. Thanks to baconlive for this.
