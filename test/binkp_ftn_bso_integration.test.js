@@ -105,11 +105,24 @@ describe('ftn_bso ↔ BinkP integration', function () {
             const mod = new getModule();
 
             let importCallCount = 0;
-            let importResolve;
+            let inFlight = 0;
+            let maxInFlight = 0;
+            const pending = [];
             mod.performImport = cb => {
                 importCallCount++;
-                // Hold the first import open until we explicitly resolve it
-                importResolve = cb;
+                maxInFlight = Math.max(maxInFlight, ++inFlight);
+                // Hold each import open until we explicitly resolve it
+                pending.push(err => {
+                    --inFlight;
+                    cb(err);
+                });
+            };
+
+            const finish = err => {
+                mod.shutdown(() => {
+                    configModule._popTestConfig(prev);
+                    done(err);
+                });
             };
 
             mod.startup(err => {
@@ -120,32 +133,50 @@ describe('ftn_bso ↔ BinkP integration', function () {
 
                 // First event starts an import (held open)
                 Events.emit(Events.getSystemEvents().NewInboundBSO);
-                // Second event while first is still running — should be skipped
+                // Second event while first is still running: not started now,
+                // but remembered (#1102)
                 Events.emit(Events.getSystemEvents().NewInboundBSO);
 
                 setImmediate(() => {
-                    // Complete the first import
-                    if (importResolve) importResolve(null);
+                    try {
+                        assert.equal(
+                            importCallCount,
+                            1,
+                            'concurrent import should be suppressed'
+                        );
+                    } catch (e) {
+                        return finish(e);
+                    }
+
+                    // Complete the first import: one more runs for the second event
+                    pending.shift()(null);
 
                     setImmediate(() => {
-                        mod.shutdown(() => {
-                            configModule._popTestConfig(prev);
+                        setImmediate(() => {
                             try {
                                 assert.equal(
                                     importCallCount,
-                                    1,
-                                    'concurrent import should be suppressed'
+                                    2,
+                                    'one follow-up import runs'
                                 );
-                                done();
+                                assert.equal(maxInFlight, 1, 'never two at once');
                             } catch (e) {
-                                done(e);
+                                return finish(e);
                             }
+                            pending.shift()(null);
+                            setImmediate(() => {
+                                try {
+                                    assert.equal(importCallCount, 2, 'and only one');
+                                } catch (e) {
+                                    return finish(e);
+                                }
+                                finish();
+                            });
                         });
                     });
                 });
             });
         });
-
         it('does not have a NewInboundBSO listener after shutdown', done => {
             const prev = configModule._pushTestConfig(makeConfig());
 
