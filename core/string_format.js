@@ -217,7 +217,9 @@ function formatNumber(value, tokens) {
     const fill = tokens.fill || (tokens['0'] ? '0' : ' ');
     const align = tokens.align || (tokens['0'] ? '=' : '>');
     const width = Number(tokens.width);
-    const type = tokens.type || (tokens.precision ? 'g' : '');
+    //  Without a type, precision only limits a fraction. Themes use {msgNum:<4.4}
+    //  and the like for columns; 'g' would round 12345 to 12350 there.
+    const type = tokens.type || (tokens.precision && !Number.isInteger(value) ? 'g' : '');
 
     if (['c', 'd', 'b', 'o', 'x', 'X'].indexOf(type) > -1) {
         if (0 !== value % 1) {
