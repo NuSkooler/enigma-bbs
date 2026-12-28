@@ -402,6 +402,136 @@ describe('TIC hatching into the outbound', function () {
             assert.equal(valueOf(after.tics[0].content, 'File'), 'NODELIST.253');
         });
 
+        const supersede = first =>
+            announce(
+                {
+                    newPath: storedPayload('nodelist.253'),
+                    existingFileId: 1,
+                    oldPath: first.newPath,
+                },
+                { fileName: 'NODELIST.253', longFileName: 'nodelist.253' }
+            );
+
+        const pushExportType = exportType =>
+            push({ nodes: { [DOWNLINK_A]: { tic: { password: 'APASS', exportType } } } });
+
+        for (const configured of ['crash', 'hold']) {
+            it(`dequeues the old payload from every flavour, with ${configured} configured`, async () => {
+                let first;
+                for (const exportType of [
+                    'immediate',
+                    'crash',
+                    'direct',
+                    'flo',
+                    'hold',
+                    configured,
+                ]) {
+                    pushExportType(exportType);
+                    first = await announce();
+                }
+                const before = await spoolState();
+                assert.deepEqual(
+                    before.entries.filter(e => e.startsWith(FLOW_A)).sort(),
+                    ['clo', 'dlo', 'flo', 'hlo', 'ilo'].map(ext => `${FLOW_A}.${ext}`)
+                );
+
+                const second = await supersede(first);
+
+                const { entries, flows, tics } = await spoolState();
+                assert.equal(tics.length, 1, 'the superseded TICs are unlinked');
+                assert.deepEqual(
+                    entries.sort(),
+                    [`${FLOW_A}.${configured[0]}lo`, tics[0].name].sort()
+                );
+                assert.equal(flows[FLOW_A], `${second.newPath}\n^${tics[0].path}\n`);
+                assert.equal(valueOf(tics[0].content, 'File'), 'NODELIST.253');
+            });
+        }
+
+        it("still dequeues from the configured flavour's own file, .nlo for normal", async () => {
+            pushExportType('normal');
+            const second = await supersede(await announce());
+
+            const { entries, flows, tics } = await spoolState();
+            assert.equal(tics.length, 1);
+            assert.deepEqual(entries.sort(), [`${FLOW_A}.nlo`, tics[0].name].sort());
+            assert.equal(flows[FLOW_A], `${second.newPath}\n^${tics[0].path}\n`);
+        });
+
+        it('stops at the first busy flow file of a downlink and goes on to the next one', async () => {
+            const pushExportTypes = (exportTypeA, exportTypeB) =>
+                push({
+                    ticAreas: {
+                        fsx_nodelist: {
+                            areaTag: 'fsx_nodelist',
+                            network: 'fsxnet',
+                            downlinks: [DOWNLINK_A, DOWNLINK_B],
+                        },
+                    },
+                    nodes: {
+                        [DOWNLINK_A]: { tic: { exportType: exportTypeA } },
+                        [DOWNLINK_B]: { tic: { exportType: exportTypeB } },
+                    },
+                });
+            const dir = paths.join(outboundDir, 'outbound');
+            const read = name => fsp.readFile(paths.join(dir, name), 'utf8');
+
+            pushExportTypes('direct', 'crash');
+            const other = await announce({ newPath: storedPayload('other.zip') });
+            await announce();
+            pushExportTypes('hold', 'hold');
+            const first = await announce();
+            pushExportTypes('crash', 'crash');
+
+            configModule.get().scannerTossers.ftn_bso.flowLockTimeoutMs = 50;
+            await fsp.writeFile(paths.join(dir, `${FLOW_A}.bsy`), '99999');
+
+            const scrubbed = [];
+            const scrubFlowFileRefs = inst.scrubFlowFileRefs;
+            inst.scrubFlowFileRefs = (flowFilePath, targetPath, cb) => {
+                scrubbed.push(paths.basename(flowFilePath));
+                return scrubFlowFileRefs(flowFilePath, targetPath, cb);
+            };
+            await supersede(first);
+
+            //  One .bsy covers every flow file of a node.
+            assert.deepEqual(scrubbed, [
+                `${FLOW_A}.dlo`,
+                `${FLOW_B}.clo`,
+                `${FLOW_B}.hlo`,
+            ]);
+            assert.ok((await read(`${FLOW_A}.dlo`)).includes(first.newPath));
+            assert.ok((await read(`${FLOW_A}.hlo`)).includes(first.newPath));
+            assert.ok((await read(`${FLOW_B}.clo`)).includes(other.newPath));
+            assert.ok(!(await read(`${FLOW_B}.clo`)).includes(first.newPath));
+            assert.equal(fs.existsSync(paths.join(dir, `${FLOW_B}.hlo`)), false);
+        });
+
+        it('goes on to the next flavour after an error other than busy', async () => {
+            pushExportType('hold');
+            const first = await announce();
+            pushExportType('crash');
+            const dir = paths.join(outboundDir, 'outbound');
+            await fsp.mkdir(paths.join(dir, `${FLOW_A}.clo`));
+
+            await supersede(first);
+            assert.equal(fs.existsSync(paths.join(dir, `${FLOW_A}.hlo`)), false);
+        });
+
+        it('does not take a flow file it cannot look at for a missing one', async () => {
+            const first = await announce();
+            const gracefulFs = require('graceful-fs');
+            const access = gracefulFs.access;
+            gracefulFs.access = (p, cb) =>
+                cb(Object.assign(new Error('denied'), { code: 'EACCES' }));
+            try {
+                await supersede(first);
+            } finally {
+                gracefulFs.access = access;
+            }
+            assert.equal((await spoolState()).tics.length, 1);
+        });
+
         it('leaves a reference the downlink has already collected alone', async () => {
             const first = await announce();
             const dir = paths.join(outboundDir, 'outbound');
