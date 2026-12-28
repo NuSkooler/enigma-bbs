@@ -19,6 +19,7 @@ const { TableView } = require('../core/table_view.js');
 const { StatusBarView } = require('../core/status_bar_view.js');
 const { TickerView } = require('../core/ticker_view.js');
 const { formatThemeText } = require('../core/predefined_mci.js');
+const UserProps = require('../core/user_property.js');
 const { ToggleMenuView } = require('../core/toggle_menu_view.js');
 
 const ESC = '\x1b';
@@ -1191,6 +1192,37 @@ describe('Views: text from elsewhere (#1248)', function () {
             assert.equal(view.getData(), SUBJECT);
         });
 
+        for (const Type of [TextView, TickerView, StatusBarView]) {
+            it(`${Type.name}: values filled into its own {XX} tokens are literal`, function () {
+                const client = userClient();
+                const view = new Type(
+                    Object.assign(viewOptions(client), {
+                        motion: 'none',
+                        text: '',
+                        refreshInterval: 0,
+                    })
+                );
+                for (const [text, location, expected] of [
+                    ['at {LO}', 'x |UN y', 'at x |UN y'],
+                    ['{LO}UN', 'x|', 'x|UN'],
+                ]) {
+                    client.user.properties = { [UserProps.Location]: location };
+                    client.user.getProperty = name => client.user.properties[name];
+                    client.writes.length = 0;
+                    view.setText(text);
+                    const shown =
+                        Type === TickerView
+                            ? view._plainText
+                            : Type === TextView
+                              ? view.getData()
+                              : drawn(client);
+                    assert.ok(shown.includes(expected), JSON.stringify(shown));
+                    assert.ok(!shown.includes('viewer'), JSON.stringify(shown));
+                }
+                view.destroy && view.destroy();
+            });
+        }
+
         it('TickerView leaves literal text', function () {
             const view = new TickerView(
                 Object.assign(viewOptions(userClient()), { motion: 'none' })
@@ -1274,7 +1306,13 @@ describe('Views: text from elsewhere (#1248)', function () {
                 ['||{a}', { a: 'UN' }, '|UN'],
                 ['|||{a}', { a: 'UN' }, '||UN'],
                 ['{a}|{b}', { a: 'x|', b: 'UN' }, 'x||UN'],
+                //  intended: an empty value leaves the format's own '|' and 'UN'
+                //  to join
                 ['|{a}UN', { a: '' }, 'viewer'],
+                ['{a:|>3}', { a: 'UN' }, '|UN'],
+                ['{a:|>4}', { a: 'UN' }, '|UN'],
+                ['{a:|^4}', { a: 'UN' }, '|UN|'],
+                ['{a:|>2}', { a: 5 }, '|5'],
                 ['|UN{a}', { a: 'x' }, 'viewerx'],
             ]) {
                 const view = new TextView(viewOptions(client));

@@ -127,7 +127,7 @@ class TickerView extends View {
             !options?.formatted &&
             getPredefinedMCIFormatObject(this.client, text);
         if (formatObj) {
-            text = stringFormat(text, formatObj);
+            text = stringFormat(text, formatObj, { literalValues: true });
         }
 
         this._rawText = text;

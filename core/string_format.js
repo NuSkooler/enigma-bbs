@@ -346,6 +346,19 @@ function getValue(obj, path) {
     throw new KeyError(quote(path));
 }
 
+function leadingPipes(s) {
+    let n = 0;
+    while ('|' === s[n]) {
+        ++n;
+    }
+    return n;
+}
+
+//  a '|' fill before a value must not be left unpaired
+function closeFillPipe(padded, unpadded) {
+    return (leadingPipes(padded) - leadingPipes(unpadded)) % 2 ? `|${padded}` : padded;
+}
+
 //
 //  opts (optional): { client } when the result will be rendered with that
 //  client (pipeToAnsi(text, client)): string values are then padded and cut
@@ -392,9 +405,14 @@ module.exports = function format(fmt, obj, opts) {
                     value = PipeCodes.escapeMci(value);
                 }
 
-                const text = _.isNumber(value)
-                    ? formatNumber(value, tokens)
-                    : formatString(value, tokens, measure);
+                const render = t =>
+                    _.isNumber(value)
+                        ? formatNumber(value, t)
+                        : formatString(value, t, measure);
+                let text = render(tokens);
+                if (opts && opts.literalValues && '|' === tokens.fill) {
+                    text = closeFillPipe(text, render({ ...tokens, width: '' }));
+                }
                 if (opts && opts.literalValues && text) {
                     out = PipeCodes.escapeOpenPipe(out);
                 }
