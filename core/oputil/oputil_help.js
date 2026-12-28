@@ -416,6 +416,10 @@ Actions:
   list ADDRESS                Every queued entry for one node
   prune ADDRESS               Drop entries whose file is gone
 
+status arguments:
+  --stale DAYS                Mark nodes whose oldest entry is more than DAYS
+                              days old, going by the date of the queued file
+
 prune arguments:
   --yes                       Actually remove them; without this, prune only
                               reports what it would do
@@ -432,6 +436,7 @@ would leave the node an announcement for a file it never receives.
 
 Examples:
   oputil.js bso status
+  oputil.js bso status --stale 30
   oputil.js bso list 1:218/701
   oputil.js bso prune 1:218/701
   oputil.js bso prune 1:218/701 --yes
