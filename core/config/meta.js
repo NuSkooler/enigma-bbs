@@ -701,6 +701,23 @@ module.exports = {
     'scannerTossers.ftn_bso.netMail.routes': { openMap: true },
     'scannerTossers.ftn_bso.binkp.nodes': { openMap: true },
     'scannerTossers.ftn_bso.binkp.tempDir': { type: 'string' },
+    //  not in config_default.js: left out, sessionInfo() in
+    //  core/binkp/util.js falls back to the board and the sysop
+    'scannerTossers.ftn_bso.binkp.systemName': {
+        type: 'string',
+        description:
+            'System name sent to other nodes in the BinkP banner (SYS). Left out: general.boardName.',
+    },
+    'scannerTossers.ftn_bso.binkp.sysopName': {
+        type: 'string',
+        description:
+            "Sysop name sent to other nodes in the BinkP banner (ZYZ). Left out: the sysop's user name.",
+    },
+    'scannerTossers.ftn_bso.binkp.location': {
+        type: 'string',
+        description:
+            'Location sent to other nodes in the BinkP banner (LOC). Left out: none is sent.',
+    },
     'scannerTossers.ftn_bso.binkp.flowDispositionRoots': {
         type: 'array',
         items: { type: 'string' },

@@ -2188,9 +2188,21 @@
                                     "type": "number",
                                     "default": 3600000
                                 },
+                                "location": {
+                                    "description": "Location sent to other nodes in the BinkP banner (LOC). Left out: none is sent.",
+                                    "type": "string"
+                                },
                                 "nodes": {
                                     "type": "object",
                                     "additionalProperties": true
+                                },
+                                "sysopName": {
+                                    "description": "Sysop name sent to other nodes in the BinkP banner (ZYZ). Left out: the sysop's user name.",
+                                    "type": "string"
+                                },
+                                "systemName": {
+                                    "description": "System name sent to other nodes in the BinkP banner (SYS). Left out: general.boardName.",
+                                    "type": "string"
                                 },
                                 "tempDir": {
                                     "type": "string"
