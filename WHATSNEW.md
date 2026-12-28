@@ -7,7 +7,7 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
-* **EchoMail sent in an area with a point among its uplinks no longer carries a SEEN-BY for a node that is not there.** The point number of an uplink such as `2:5020/1042.2` was read as a node, so every message exported or relayed in that area left with `SEEN-BY 5020/2` as well, to every uplink of the area. A system that really has that address would then be skipped by whoever honours SEEN-BY. A point is now listed as its boss node. No action needed.
+* **EchoMail sent in an area with a point among its uplinks no longer carries a SEEN-BY for a node that is not there.** The point number of an uplink such as `2:5020/1042.2` was read as a node, so every message exported or relayed in that area left with `SEEN-BY 5020/2` as well, to every uplink of the area. A system that really has that address would then be skipped by whoever honours SEEN-BY. A point is now listed as its boss node. No action needed. Thanks to baconlive for the fix.
 
 * **An EchoMail export scan makes one bundle per uplink, not one per area** ([#1077](https://github.com/NuSkooler/enigma-bbs/issues/1077)). There are 36 bundle names per uplink per day, so a scan with new mail in more areas than that failed for the rest until the next day. Uplinks without an `archiveType` still get separate packets, as before. No action needed. Thanks to jeevanparajuli856 for the fix.
 
