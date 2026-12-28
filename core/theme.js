@@ -560,6 +560,28 @@ exports.ThemeManager = class ThemeManager {
                     format
                 );
             },
+            //  [ online, offline ] for the MRC network status (MO)
+            getMrcStatusIndicators: function () {
+                const format = Config().theme.mrcStatusIndicators || [
+                    'Online',
+                    'Offline',
+                ];
+                return _.get(theme, 'customization.defaults.mrcStatusIndicators', format);
+            },
+            //  one per MRC activity level, from 0 (none) up (MI)
+            getMrcActivityIndicators: function () {
+                const format = Config().theme.mrcActivityIndicators || [
+                    ' ',
+                    '░',
+                    '▒',
+                    '▓',
+                ];
+                return _.get(
+                    theme,
+                    'customization.defaults.mrcActivityIndicators',
+                    format
+                );
+            },
         };
     }
 
