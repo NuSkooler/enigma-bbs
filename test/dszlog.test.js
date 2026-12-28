@@ -14,6 +14,7 @@ const {
     buildProtocolEnv,
 } = require('../core/dszlog.js');
 const { Errors } = require('../core/enig_error.js');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 
 //
 //  file_transfer.js is a MenuModule; its methods are exercised on a bare
@@ -198,8 +199,8 @@ describe('DSZLOG received files', () => {
             sexyzLine('R', 5, '/tmp/enigul-xyz/a.zip') + sexyzLine('Z', 6, 'b c.zip')
         );
         assert.deepEqual(received, [
-            { path: '/tmp/enigul-xyz/a.zip', bytes: 5 },
-            { path: '/tmp/enigul-xyz/b c.zip', bytes: 6 },
+            { path: paths.resolve('/tmp/enigul-xyz/a.zip'), bytes: 5 },
+            { path: paths.resolve('/tmp/enigul-xyz/b c.zip'), bytes: 6 },
         ]);
         assert.deepEqual(rejected, []);
     });
@@ -211,7 +212,7 @@ describe('DSZLOG received files', () => {
         );
         assert.deepEqual(
             received.map(r => r.path),
-            ['/tmp/enigul-xyz/a.zip']
+            [paths.resolve('/tmp/enigul-xyz/a.zip')]
         );
         assert.equal(rejected.length, 1);
         assert.match(rejected[0].reason, /status E/);
@@ -227,7 +228,7 @@ describe('DSZLOG received files', () => {
             sexyzLine('E', 2, '/tmp/enigul-xyz/a.zip') + sexyzLine('R', 5, 'a.zip')
         );
         assert.deepEqual(badThenGood.received, [
-            { path: '/tmp/enigul-xyz/a.zip', bytes: 5 },
+            { path: paths.resolve('/tmp/enigul-xyz/a.zip'), bytes: 5 },
         ]);
     });
 
@@ -263,7 +264,8 @@ describe('DSZLOG received files', () => {
         rejected.forEach(r => assert.equal(r.reason, 'invalid name'));
     });
 
-    it('confirms candidates against the disk', done => {
+    it('confirms candidates against the disk', function (done) {
+        skipWithoutSymlinks(this);
         const dir = makeTempDir();
         const good = writeFile(dir, 'good.zip', 100);
         const short = writeFile(dir, 'short.zip', 40);
@@ -287,7 +289,8 @@ describe('DSZLOG received files', () => {
         });
     });
 
-    it('never confirms a symlink, even to a file of the logged size', done => {
+    it('never confirms a symlink, even to a file of the logged size', function (done) {
+        skipWithoutSymlinks(this);
         const dir = makeTempDir();
         const target = writeFile(dir, 'target.zip', 100);
         const link = paths.join(dir, 'link.zip');
@@ -472,7 +475,10 @@ describe('Upload salvage from DSZLOG', () => {
         assert.equal(transfer.warnings[0].obj.malformed[0].line, 1);
     });
 
-    it('salvages nothing when a received name has a control character', async () => {
+    it('salvages nothing when a received name has a control character', async function () {
+        if ('win32' === process.platform) {
+            return this.skip(); //  no control characters in file names
+        }
         //  a forgery that parses: the sender gave the real line a serial too
         const forgedName =
             'X 0\nR    100 115200 bps    1 cps   0 errors     0 1024 B.ZIP';

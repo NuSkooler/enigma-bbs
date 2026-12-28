@@ -1047,7 +1047,10 @@ describe('BSO .bsy flow file lock', function () {
             });
         }
 
-        it('releases a held lock and exits 130 on SIGINT', async () => {
+        it('releases a held lock and exits 130 on SIGINT', async function () {
+            if ('win32' === process.platform) {
+                return this.skip(); //  signals end a program there, with no handler run
+            }
             const res = await runChild(
                 'if (!(await bsoLock.acquire(bsyPath))) throw new Error("not taken");',
                 'SIGINT'
@@ -1056,7 +1059,10 @@ describe('BSO .bsy flow file lock', function () {
             assert.ok(!fs.existsSync(bsyPath), 'the .bsy was left behind');
         });
 
-        it('releases a held lock and exits 143 on SIGTERM', async () => {
+        it('releases a held lock and exits 143 on SIGTERM', async function () {
+            if ('win32' === process.platform) {
+                return this.skip(); //  signals end a program there, with no handler run
+            }
             const res = await runChild(
                 'if (!(await bsoLock.acquire(bsyPath))) throw new Error("not taken");',
                 'SIGTERM'

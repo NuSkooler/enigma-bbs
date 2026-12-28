@@ -30,6 +30,7 @@ exports.userLogin = userLogin;
 exports.checkSSHPubKey = checkSSHPubKey;
 exports.recordLogin = recordLogin;
 exports.completeLogin = completeLogin;
+exports.dropSupersededUser = dropSupersededUser;
 exports.transformLoginError = transformLoginError;
 exports.transformFactor2Error = transformFactor2Error;
 
@@ -39,11 +40,19 @@ exports.transformFactor2Error = transformFactor2Error;
 //  login, which is then not one (ClientEnded, as for a connection that
 //  ended). Callers that do not pass it are unaffected.
 //
+//  isSuperseded() (the terminal's menus): like isAbandoned(), but looked at
+//  before the check fills in the User, which another login now owns: the
+//  User is left alone, not reset (#1288). It is also the token by which a
+//  User that was filled in belongs to this login (see dropSupersededUser()).
+//
 function userLogin(client, username, password, options, cb) {
     if (!cb && _.isFunction(options)) {
         cb = options;
         options = {};
     }
+
+    //  a login this one sets aside may never answer: its User goes first
+    dropSupersededUser(client);
 
     if (isBannedUsername(client, username, cb)) {
         return;
@@ -56,13 +65,15 @@ function userLogin(client, username, password, options, cb) {
 
     authInfo.type = options.authType || User.AuthFactor1Types.Password;
     authInfo.pubKey = options.ctx;
+    authInfo.isSuperseded = options.isSuperseded;
 
     //  the per-address limit on password checks (see core/login_limiter.js):
     //  whose budget this is, and whether anyone still waits for the answer
     authInfo.remoteAddress = client.remoteAddress;
     authInfo.isCallerGone = () =>
         true === client.clientEnded ||
-        (_.isFunction(options.isAbandoned) && true === options.isAbandoned());
+        (_.isFunction(options.isAbandoned) && true === options.isAbandoned()) ||
+        (_.isFunction(options.isSuperseded) && true === options.isSuperseded());
 
     //  the User this login is for; see the check after authentication
     const loginUser = client.user;
@@ -101,7 +112,9 @@ function userLogin(client, username, password, options, cb) {
                     client,
                     username,
                     err,
-                    'Login abandoned: the client moved on before its password was checked'
+                    _.isFunction(options.isSuperseded) && options.isSuperseded()
+                        ? 'Login abandoned: another login took over from this one'
+                        : 'Login abandoned: the client moved on before its password was checked'
                 )
             );
         }
@@ -141,6 +154,12 @@ function userLogin(client, username, password, options, cb) {
                     'Login abandoned: the connection was refused during login'
                 )
             );
+        }
+
+        //  set aside since the password checked out: leave the client to
+        //  the other login, and skip the setup (#1288)
+        if (_.isFunction(options.isSuperseded) && options.isSuperseded()) {
+            return cb(supersededLogin(client));
         }
 
         //
@@ -208,7 +227,13 @@ function userLogin(client, username, password, options, cb) {
         //  User's unique session identifier is the same as the connection itself
         user.sessionId = client.session.uniqueId; //  convenience
 
-        postLoginPrep(client, err => {
+        postLoginPrep(client, options, err => {
+            //  set aside during the setup: the User may be the other login's,
+            //  so it is not made the client's (#1288)
+            if (_.isFunction(options.isSuperseded) && options.isSuperseded()) {
+                return cb(supersededLogin(client));
+            }
+
             if (err) {
                 return cb(
                     failLogin(
@@ -243,10 +268,11 @@ function userLogin(client, username, password, options, cb) {
                 }
                 applyLogin(client, user);
                 Events.emit(Events.getSystemEvents().UserLogin, { user });
+                delete user.loginToken; //  waits for its code: this step is done
                 return cb(null);
             }
 
-            return completeLogin(client, err => {
+            return completeLogin(client, options, err => {
                 if (err) {
                     return cb(err);
                 }
@@ -409,9 +435,23 @@ function resetLogin(client, user) {
 //  second factor of a 2FA login). If recording it fails, the login is not one
 //  (see failLogin()).
 //
-function completeLogin(client, cb) {
+//  |options.isSuperseded|: as for userLogin(), looked at once the login is
+//  recorded, whether or not that worked.
+//
+function completeLogin(client, options, cb) {
+    //  |options| may be left out: completeLogin(client, cb)
+    if (!cb && _.isFunction(options)) {
+        cb = options;
+        options = {};
+    }
+    options = options || {};
+
     const user = client.user;
     recordLogin(client, err => {
+        //  another login took over meanwhile: what is on the client is its own
+        if (_.isFunction(options.isSuperseded) && options.isSuperseded()) {
+            return cb(supersededLogin(client));
+        }
         if (err) {
             return cb(
                 failLogin(
@@ -424,6 +464,7 @@ function completeLogin(client, cb) {
         }
         //  the login can no longer fail: nothing to put back, and the
         //  failed login attempts on the connection start again (#1274)
+        delete user.loginToken;
         delete client.preLoginState;
         delete client.sessionFailedLoginAttempts;
         delete client.sessionFailedFactor2Attempts;
@@ -431,7 +472,28 @@ function completeLogin(client, cb) {
     });
 }
 
-function postLoginPrep(client, cb) {
+//
+//  A User belongs to the login step that authenticated it until that step is
+//  done: User.loginToken is the step's isSuperseded(). Once another step has
+//  taken over, what is on the client is not a login, and goes back to nobody
+//  (#1429). A User without a token (a step that is done left it, one waiting
+//  for its second factor, say) or with that of the step now under way is
+//  left alone.
+//
+function dropSupersededUser(client) {
+    const isSuperseded = client.user.loginToken;
+    if (_.isFunction(isSuperseded) && isSuperseded()) {
+        resetLogin(client, client.user);
+    }
+}
+
+//  The answer of a login step that was set aside
+function supersededLogin(client) {
+    dropSupersededUser(client);
+    return Errors.General('Superseded by another login', ErrorReasons.ClientEnded);
+}
+
+function postLoginPrep(client, options, cb) {
     async.series(
         [
             callback => {
@@ -478,6 +540,11 @@ function postLoginPrep(client, cb) {
                 }
             },
             callback => {
+                //  set aside meanwhile: the User is the other login's, or nobody
+                if (_.isFunction(options.isSuperseded) && options.isSuperseded()) {
+                    return callback(supersededLogin(client));
+                }
+
                 //  Likewise for file areas
                 const area =
                     getFileAreaByTag(client.user.getProperty(UserProps.FileAreaTag)) ||

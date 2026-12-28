@@ -7,6 +7,7 @@
 //
 
 const moment = require('moment');
+const handleHost = require('./handle_host');
 
 //  Pad / truncate s to exactly n chars.
 function padR(s, n) {
@@ -45,7 +46,10 @@ function actorUrlToHandle(url) {
     try {
         const u = new URL(url);
         const m = u.pathname.match(/\/users\/([^/]+)/) || u.pathname.match(/\/@([^/]+)/);
-        return m ? `@${m[1]}@${u.host}` : `@${u.host}`;
+        const hostname = handleHost(u.hostname);
+        if (!hostname) return String(url);
+        const host = u.port ? `${hostname}:${u.port}` : hostname;
+        return m ? `@${m[1]}@${host}` : `@${host}`;
     } catch (_) {
         return String(url);
     }

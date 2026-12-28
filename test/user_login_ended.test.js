@@ -276,7 +276,7 @@ describe('userLogin() when the connection ends during login (#1080)', function (
             const savedSmm = require.cache[smmPath];
 
             const { Errors } = require('../core/enig_error.js');
-            realModule.userLogin = (client, username, password, cb) =>
+            realModule.userLogin = (client, username, password, options, cb) =>
                 cb(Errors.General('The connection ended', ErrorReasons.ClientEnded));
             delete require.cache[smmPath];
 

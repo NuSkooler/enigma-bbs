@@ -22,6 +22,7 @@ const TEST_CONFIG = {
     fileBase: {
         //  no file database here to ask what is infected (#291)
         scanning: { hideInfected: false },
+        areaStoragePrefix: '/tmp',
         storageTags: { tag: '/tmp/enigma-test-files' },
         areas: {
             //  no acs block at all -> ACS.Defaults (download: GM[users])

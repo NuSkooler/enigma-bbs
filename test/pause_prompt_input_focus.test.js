@@ -91,9 +91,11 @@ function makeTerm(ClientTerminal) {
     return { term, track };
 }
 
-//  until |cond()|, letting file reads and callbacks run
+//  until |cond()|, letting file reads and callbacks run. By the clock, not by
+//  turns of the event loop: a busy machine takes many turns to read a file
 async function waitFor(cond, what) {
-    for (let i = 0; i < 500 && !cond(); ++i) {
+    const deadline = performance.now() + 5000;
+    while (!cond() && performance.now() < deadline) {
         await new Promise(resolve => setImmediate(resolve));
     }
     assert.ok(cond(), `timed out waiting for ${what}`);

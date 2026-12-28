@@ -21,6 +21,7 @@ const {
     _hooks,
 } = require('../core/bso_flow.js');
 const bsoLock = require('../core/bso_lock.js');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 
 const latin1 = s => Buffer.from(s, 'latin1');
 
@@ -587,7 +588,9 @@ describe('bso_flow — rewriteFlowFile', () => {
 
         const after = await fsp.stat(flowPath);
         assert.notEqual(after.ino, before.ino);
-        assert.equal(after.mode & 0o7777, 0o664);
+        if ('win32' !== process.platform) {
+            assert.equal(after.mode & 0o7777, 0o664);
+        }
         assert.equal(after.gid, before.gid);
         assert.deepEqual(await tempFiles(), []);
     });
@@ -875,7 +878,8 @@ describe('bso_flow — review follow-ups', () => {
         let realDir;
         let realPath;
 
-        beforeEach(async () => {
+        beforeEach(async function () {
+            skipWithoutSymlinks(this);
             realDir = paths.join(tmpDir, 'real');
             await fsp.mkdir(realDir);
             realPath = paths.join(realDir, 'shared.flo');
@@ -975,7 +979,8 @@ describe('bso_flow — review follow-ups', () => {
         let otherPath;
         let policy;
 
-        beforeEach(async () => {
+        beforeEach(async function () {
+            skipWithoutSymlinks(this);
             realDir = paths.join(tmpDir, 'real');
             await fsp.mkdir(realDir);
             realPath = paths.join(realDir, 'shared.flo');
@@ -993,7 +998,8 @@ describe('bso_flow — review follow-ups', () => {
             });
         });
 
-        it('reads the target it resolved, even if the link changes after', async () => {
+        it('reads the target it resolved, even if the link changes after', async function () {
+            skipWithoutSymlinks(this);
             const realRealpath = fsp.realpath;
             fsp.realpath = async (...args) => {
                 const resolved = await realRealpath(...args);
@@ -1012,7 +1018,8 @@ describe('bso_flow — review follow-ups', () => {
             assert.equal(checked.read.lines[0].path, '/ob/a.pkt');
         });
 
-        it('will not read through a link that appears after the check', async () => {
+        it('will not read through a link that appears after the check', async function () {
+            skipWithoutSymlinks(this);
             //  Checked as a plain file, then swapped for a link.
             await fsp.unlink(flowPath);
             await fsp.writeFile(flowPath, '^/ob/plain.pkt\n');

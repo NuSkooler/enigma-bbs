@@ -150,6 +150,8 @@ function FTNMessageScanTossModule() {
     //  how often a running export is reported as still running; see
     //  performExport() (tests shorten it)
     this.exportWatchdogMs = EXPORT_WATCHDOG_MS;
+    //  the same for a running import; see performImport()
+    this.importWatchdogMs = IMPORT_WATCHDOG_MS;
 
     const config = Config();
     if (_.has(config, 'scannerTossers.ftn_bso')) {
@@ -5441,7 +5443,7 @@ function FTNMessageScanTossModule() {
                     //  The TIC we just wrote would otherwise sit in the
                     //  outbound with nothing referencing it.
                     if (ticPath) {
-                        fs.unlink(ticPath, () => {});
+                        return fs.unlink(ticPath, () => cb(err));
                     }
                     return cb(err);
                 }
@@ -7290,22 +7292,39 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
     Events.on(Events.getSystemEvents().ConfigChanged, this._onConfigChanged);
 
     let importing = false;
+    //  A trigger that arrives while a toss is running is not dropped: one more
+    //  pass runs when it ends, however many arrived, so what was delivered
+    //  meanwhile does not wait for the next trigger or scheduled run (#1102).
+    let importAgain = false;
 
     let self = this;
 
     function tryImportNow(reasonDesc, extraInfo) {
-        if (!importing) {
-            importing = true;
-
-            Log.info(
-                Object.assign({ module: exports.moduleInfo.name }, extraInfo),
-                reasonDesc
-            );
-
-            self.performImport(() => {
-                importing = false;
-            });
+        if (self.shuttingDown) {
+            return;
         }
+
+        if (importing) {
+            importAgain = true;
+            return;
+        }
+
+        importing = true;
+
+        Log.info(
+            Object.assign({ module: exports.moduleInfo.name }, extraInfo),
+            reasonDesc
+        );
+
+        self.performImport(() => {
+            importing = false;
+            if (importAgain) {
+                importAgain = false;
+                setImmediate(() =>
+                    tryImportNow('Import/toss again: more arrived while the last one ran')
+                );
+            }
+        });
     }
 
     //  Immediate import when native BinkP session delivers files, or when
@@ -7464,6 +7483,9 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
 FTNMessageScanTossModule.prototype.shutdown = function (cb) {
     Log.info('FidoNet Scanner/Tosser shutting down');
 
+    //  no import starts after this, including one asked for during the last
+    this.shuttingDown = true;
+
     if (this._onConfigChanged) {
         Events.removeListener(
             Events.getSystemEvents().ConfigChanged,
@@ -7603,42 +7625,13 @@ function withFtnBsyFlag(dir, fn, cb) {
 }
 
 //
-//  Watchdog wrapper: runs |fn(done)| and guarantees |cb| fires exactly once —
-//  either when |done| is invoked, or after |watchdogMs| if not.  Exists so a
-//  missed callback inside |fn| cannot wedge the caller forever.
-//
-function guardedCall(watchdogMs, label, fn, cb) {
-    let called = false;
-    const timer = setTimeout(() => {
-        if (called) return;
-        Log.error({ label, watchdogMs }, 'FTN watchdog timeout; forcing completion');
-        called = true;
-        cb(Errors.General(`Watchdog timeout: ${label}`));
-    }, watchdogMs);
-
-    try {
-        fn(err => {
-            if (called) return;
-            called = true;
-            clearTimeout(timer);
-            cb(err);
-        });
-    } catch (e) {
-        if (called) return;
-        called = true;
-        clearTimeout(timer);
-        cb(e);
-    }
-}
-
-//
 //  Watchdog that only watches: runs |fn(done)| and calls |cb| exactly once,
 //  when |done| is invoked (or |fn| throws) -- never before. Every |watchdogMs|
 //  until then it logs that |label| is still running.
 //
-//  For work that cannot be interrupted. guardedCall() gives up on such work
-//  and lets the caller carry on as if it had ended, while it is in fact still
-//  running; anything the caller then starts runs alongside it (#1079).
+//  For work that cannot be interrupted. Giving up on such work would let the
+//  caller carry on as if it had ended, while it is in fact still running;
+//  anything the caller then starts would run alongside it (#1079, #1102).
 //
 function watchedCall(watchdogMs, label, fn, cb) {
     const startedAt = Date.now();
@@ -8303,8 +8296,10 @@ FTNMessageScanTossModule.prototype.performImport = function (cb) {
 
     const self = this;
 
-    guardedCall(
-        IMPORT_WATCHDOG_MS,
+    //  Watched, not guarded, as the export is: a toss given up on early would
+    //  still be running when the next one started (#1102).
+    watchedCall(
+        self.importWatchdogMs,
         'FTN import',
         done => {
             //

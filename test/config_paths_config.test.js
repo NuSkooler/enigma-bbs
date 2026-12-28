@@ -115,7 +115,7 @@ describe('paths.config default (#927)', function () {
         fs.mkdirSync(elsewhere);
         const configPath = writeConfig(
             tempDir,
-            `{\n    paths: {\n        config: "${elsewhere}"\n    }\n}\n`
+            `{\n    paths: {\n        config: ${JSON.stringify(elsewhere)}\n    }\n}\n`
         );
 
         create(configPath, (err, config) => {
@@ -134,7 +134,7 @@ describe('paths.config default (#927)', function () {
         const installConfig = configDefault().paths.config;
         const configPath = writeConfig(
             tempDir,
-            `{\n    paths: {\n        config: "${installConfig}"\n    }\n}\n`
+            `{\n    paths: {\n        config: ${JSON.stringify(installConfig)}\n    }\n}\n`
         );
 
         create(configPath, (err, config) => {
@@ -148,7 +148,7 @@ describe('paths.config default (#927)', function () {
         const elsewhere = paths.join(tempDir, 'elsewhere');
         const configPath = writeConfig(
             tempDir,
-            `{\n    paths: {\n        config: "${elsewhere}"\n    }\n}\n`
+            `{\n    paths: {\n        config: ${JSON.stringify(elsewhere)}\n    }\n}\n`
         );
 
         create(configPath, (err, config) => {

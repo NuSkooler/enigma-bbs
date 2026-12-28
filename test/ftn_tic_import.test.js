@@ -185,7 +185,10 @@ describe('TIC payload resolution and validation', () => {
     //  htick normalizes the announced name with adaptcase(); on a case-sensitive
     //  filesystem the literal 8.3 name from the TIC often simply is not there.
     //
-    it('resolves the payload case-insensitively when the exact name misses', async () => {
+    it('resolves the payload case-insensitively when the exact name misses', async function () {
+        if ('win32' === process.platform) {
+            return this.skip(); //  names differing only in case are one file
+        }
         const ticPath = writeTicPair(dir, {
             fileName: 'NODELIST.Z34',
             onDiskName: 'nodelist.z34',
@@ -202,7 +205,10 @@ describe('TIC payload resolution and validation', () => {
         );
     });
 
-    it('prefers an exact-case match over a case variant', async () => {
+    it('prefers an exact-case match over a case variant', async function () {
+        if ('win32' === process.platform) {
+            return this.skip(); //  names differing only in case are one file
+        }
         const ticPath = writeTicPair(dir, {
             fileName: 'NODELIST.Z34',
             onDiskName: 'NODELIST.Z34',
@@ -434,7 +440,10 @@ describe('TIC payload resolution and validation', () => {
     //  paths.join(areaStorageDir, ...); "File" locates the payload, and the
     //  reject path archives and unlinks what that resolves to.
     //
-    it('rejects names Windows would not store as given, on every platform (#1112)', async () => {
+    it('rejects names Windows would not store as given, on every platform (#1112)', async function () {
+        if ('win32' === process.platform) {
+            return this.skip(); //  such a file cannot be made to begin with
+        }
         const cases = [
             ['con.txt', /reserves for a device/],
             ['NUL.ZIP', /reserves for a device/],
@@ -1108,7 +1117,10 @@ describe('TIC hold, retry and rejection', () => {
         );
     });
 
-    it('imports a case-mismatched payload end to end', async () => {
+    it('imports a case-mismatched payload end to end', async function () {
+        if ('win32' === process.platform) {
+            return this.skip(); //  names differing only in case are one file
+        }
         writeTicPair(inboundDir, {
             fileName: 'NODELIST.Z34',
             onDiskName: 'nodelist.z34',

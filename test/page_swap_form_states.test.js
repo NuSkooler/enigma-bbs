@@ -1601,6 +1601,30 @@ describe('Page swaps cover the hidden page (F3c)', () => {
         });
     });
 
+    describe('activitypub user_config: focus on the images page', () => {
+        const screen = apScreens.user_config;
+        const swap = (env, from, to, artName, doSwitch) =>
+            switchPage(env, { from, to, art: artName, doSwitch: () => doSwitch(env) });
+        const toImages = env =>
+            swap(env, 'main', 'images', screen.otherArt, screen.toOther);
+        const toMain = env => swap(env, 'images', 'main', screen.mainArt, screen.toMain);
+
+        it('shown again: only the image URL has focus, and takes what is typed', () => {
+            const env = screen.make();
+            toImages(env);
+            const images = env.menu.viewControllers.images;
+            images.switchFocus(2);
+            toMain(env);
+            toImages(env);
+
+            assert.equal(images.getView(1).hasFocus, true, 'image URL has focus');
+            assert.equal(images.getView(2).hasFocus, false, 'icon URL has none');
+            type(env.client, 'x');
+            assert.equal(images.getView(1).getData(), 'x');
+            assert.equal(images.getView(2).getData(), '');
+        });
+    });
+
     //
     //  The counts and the follow status are fetched after the view page is
     //  shown, and drawn with setText(): covering the page does not stop that

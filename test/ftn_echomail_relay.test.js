@@ -748,7 +748,10 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
         );
     });
 
-    it('holds the watermark back when the move into outbound fails', async () => {
+    it('holds the watermark back when the move into outbound fails', async function () {
+        if ('win32' === process.platform) {
+            return this.skip(); //  chmod() does not make a directory read-only
+        }
         //  The failure mode the other test does NOT cover, and the one that
         //  actually happens: the outbound directory already exists, so
         //  fse.mkdirs is a silent no-op and the export gets all the way to
@@ -808,7 +811,10 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
         );
     });
 
-    it('holds the watermark back when an uplink fails', async () => {
+    it('holds the watermark back when an uplink fails', async function () {
+        if ('win32' === process.platform) {
+            return this.skip(); //  chmod() does not make a directory read-only
+        }
         //  A destination with no node configuration is skipped by
         //  exportEchoMailMessagesToUplinks rather than failing, so provoke a
         //  real failure: make the outbound directory unwritable.

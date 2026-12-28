@@ -15,6 +15,9 @@ const Database = require('better-sqlite3');
 const configModule = require('../core/config.js');
 const loggerModule = require('../core/logger.js');
 
+//  as the fixture has them, whatever the platform's separator
+const relativeTo = (from, to) => path.relative(from, to).split(path.sep).join('/');
+
 const LOCAL = '1:218/700';
 const U1 = '1:218/701';
 const U2 = '1:218/702';
@@ -381,7 +384,7 @@ function createHarness() {
                             name: path
                                 .basename(file)
                                 .replace(/^[0-9a-f]{8}/i, '########'),
-                            dir: path.relative(base, path.dirname(file)),
+                            dir: relativeTo(base, path.dirname(file)),
                             data: maskPacket(await fsp.readFile(file)),
                         });
                     }
@@ -389,7 +392,7 @@ function createHarness() {
                     //  packets into outbound in parallel, so the order of
                     //  their references in the flow file is whichever move
                     //  finished first, before WP4 as after it.
-                    out[path.relative(base, p)] = packets.sort((a, b) =>
+                    out[relativeTo(base, p)] = packets.sort((a, b) =>
                         a.data < b.data ? -1 : a.data > b.data ? 1 : 0
                     );
                 }

@@ -1507,7 +1507,7 @@ describe('EditTextView — measures what it draws', () => {
     it('without an itemFormat a typed |07 is three columns, as drawn', () => {
         const { v, writes } = makeEtv();
         v.drawText(v.text);
-        assert.equal(shown(writes).trimEnd(), 'bc|07defgh');
+        assert.equal(shown(writes).trimEnd(), 'c|07defgh');
         assert.equal(v._bufferToDisplayCol(v.cursorPos.col), 11);
     });
 

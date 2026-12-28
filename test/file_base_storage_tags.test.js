@@ -80,7 +80,10 @@ describe('getAreaStorageDirectoryByTag() — file_base_area.js', () => {
     });
 
     it('returns an absolute flat tag path unchanged', () => {
-        assert.equal(getAreaStorageDirectoryByTag('flat_abs'), '/srv/files/flat');
+        assert.equal(
+            getAreaStorageDirectoryByTag('flat_abs'),
+            paths.resolve('/srv/files/flat')
+        );
     });
 
     it('strips /* from a relative wildcard tag', () => {
@@ -93,7 +96,10 @@ describe('getAreaStorageDirectoryByTag() — file_base_area.js', () => {
     });
 
     it('strips /* from an absolute wildcard tag', () => {
-        assert.equal(getAreaStorageDirectoryByTag('wc_abs'), '/srv/files/wc');
+        assert.equal(
+            getAreaStorageDirectoryByTag('wc_abs'),
+            paths.resolve('/srv/files/wc')
+        );
         assert.ok(!getAreaStorageDirectoryByTag('wc_abs').includes('*'));
     });
 
@@ -184,7 +190,7 @@ describe('FileEntry.filePath getter', () => {
             fileName: 'test.zip',
             relPath: null,
         });
-        assert.equal(fe.filePath, '/srv/files/flat/test.zip');
+        assert.equal(fe.filePath, paths.resolve('/srv/files/flat/test.zip'));
     });
 
     it('returns storageDir + relPath + fileName when relPath is set', () => {
@@ -193,7 +199,7 @@ describe('FileEntry.filePath getter', () => {
             fileName: 'test.zip',
             relPath: '2024/April',
         });
-        assert.equal(fe.filePath, '/srv/files/flat/2024/April/test.zip');
+        assert.equal(fe.filePath, paths.resolve('/srv/files/flat/2024/April/test.zip'));
     });
 
     it('returns same path for WC tag as for equivalent flat tag (/* stripped)', () => {
@@ -328,7 +334,10 @@ describe('conflict resolution sort — flat locations before wildcard', () => {
 describe('WC excludedDirs exclusion check', () => {
     //  Mirror the exclusion test from scanFileAreaForChanges.
     function isExcluded(fullPath, excludedDirs) {
-        return [...excludedDirs].some(excDir => fullPath.startsWith(excDir + paths.sep));
+        fullPath = paths.normalize(fullPath);
+        return [...excludedDirs].some(excDir =>
+            fullPath.startsWith(paths.normalize(excDir) + paths.sep)
+        );
     }
 
     it('excludes a file directly inside an excluded dir', () => {

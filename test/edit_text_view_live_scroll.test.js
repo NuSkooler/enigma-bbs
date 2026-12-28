@@ -165,7 +165,7 @@ describe('EditTextView live colour: scroll and redraw', function () {
 
     it('a redraw while a code is shown draws what the live write draws', function () {
         const keys = [...'abcdefghijklm|07'];
-        assert.deepEqual(redrawAgainstCollapse(10, keys), ['defghijklm', 15]);
+        assert.deepEqual(redrawAgainstCollapse(10, keys), ['efghijklm ', 14]);
     });
 
     it('sysop chat: a redraw while a code is shown draws what the live write draws', function () {
@@ -192,6 +192,16 @@ describe('EditTextView live colour: scroll and redraw', function () {
         }
         return views;
     }
+
+    it('the end of an overflowing line: every redraw draws what typing drew', function () {
+        const view = ['ijklm ', 10];
+        const views = [view, view, view, view];
+        assert.deepEqual(
+            redrawsAfter(6, [...'abcdefghijklm'], { plain: true }, 3),
+            views
+        );
+        assert.deepEqual(redrawsAfter(6, [...'ab|07cdefghijklm', '<end>'], {}, 3), views);
+    });
 
     it('wide characters at the left edge: a redraw draws what typing drew', function () {
         //  a field without an itemFormat, as master draws it

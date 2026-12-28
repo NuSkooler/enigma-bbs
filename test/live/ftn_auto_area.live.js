@@ -248,7 +248,13 @@ describe('FTN automatic area creation against real databases', function () {
     after(() => {
         configModule.get = savedGet;
         configModule.reload = savedReload;
-        Object.keys(dbModule.dbs).forEach(k => delete dbModule.dbs[k]);
+        Object.keys(dbModule.dbs).forEach(k => {
+            //  opened here; Windows won't remove an open file
+            if (dbModule.dbs[k] !== savedDbs[k]) {
+                dbModule.dbs[k].close();
+            }
+            delete dbModule.dbs[k];
+        });
         Object.assign(dbModule.dbs, savedDbs);
         delete require.cache[FTN_BSO_PATH];
         fs.rmSync(tempDir, { recursive: true, force: true });

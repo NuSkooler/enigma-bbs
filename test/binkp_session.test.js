@@ -7,6 +7,7 @@ const path = require('path');
 const os = require('os');
 
 const { BinkpSession } = require('../core/binkp/session');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -567,7 +568,8 @@ describe('BinkpSession — file transfer', () => {
         }
     });
 
-    it('never truncates through a symlink', async () => {
+    it('never truncates through a symlink', async function () {
+        skipWithoutSymlinks(this);
         const target = await makeTempFile('TARGET');
         const link = `${target.filePath}.lnk`;
         await fsp.symlink(target.filePath, link);

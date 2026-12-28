@@ -1,4 +1,4 @@
-const { parseTimestampOrNow, fetchSignOptions } = require('./util');
+const { parseTimestampOrNow, fetchSignOptions, normalizeHandle } = require('./util');
 const Endpoints = require('./endpoint');
 const ActivityPubObject = require('./object');
 const apDb = require('../database').dbs.activitypub;
@@ -188,9 +188,14 @@ module.exports = class Collection extends ActivityPubObject {
 
     //  Actors is a special collection
     static actor(actorIdOrSubject, cb) {
-        // We always store subjects prefixed with '@'
-        if (!/^https?:\/\//.test(actorIdOrSubject) && '@' !== actorIdOrSubject[0]) {
-            actorIdOrSubject = `@${actorIdOrSubject}`;
+        //  Match the display spelling stored with a confirmed handle.
+        if (!/^https?:\/\//.test(actorIdOrSubject)) {
+            const handle = normalizeHandle(actorIdOrSubject);
+            if (handle) {
+                actorIdOrSubject = `@${handle}`;
+            } else if ('@' !== actorIdOrSubject[0]) {
+                actorIdOrSubject = `@${actorIdOrSubject}`;
+            }
         }
 
         try {

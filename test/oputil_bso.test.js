@@ -21,8 +21,12 @@ const { execFileSync } = require('child_process');
 const fsp = require('fs/promises');
 const path = require('path');
 const os = require('os');
+const { skipWithoutSymlinks } = require('./helpers/symlinks.js');
 
 const REPO_ROOT = path.join(__dirname, '..');
+
+//  A path as a quoted HJSON string: a Windows path has backslashes to escape
+const hjsonPath = (...parts) => JSON.stringify(path.join(...parts));
 
 //  net=0x00da=218 node=0x02bd=701 -> 00da02bd
 const NODE = '1:218/701';
@@ -66,10 +70,7 @@ describe('oputil bso', function () {
             path.join(root, 'config.hjson'),
             `{
                 general: { boardName: "Test BBS" }
-                paths: { db: "${path.join(root, 'db')}", logs: "${path.join(
-                    root,
-                    'logs'
-                )}" }
+                paths: { db: ${hjsonPath(root, 'db')}, logs: ${hjsonPath(root, 'logs')} }
                 loginServers: { telnet: { enabled: false }, ssh: { enabled: false } }
                 messageNetworks: {
                     ftn: { networks: { testnet: { localAddress: "1:218/700", defaultZone: 1 } } }
@@ -77,7 +78,7 @@ describe('oputil bso', function () {
                 scannerTossers: {
                     ftn_bso: {
                         defaultNetwork: "testnet"
-                        paths: { outbound: "${path.join(root, 'ob')}" }
+                        paths: { outbound: ${hjsonPath(root, 'ob')} }
                         ${extra}
                     }
                 }
@@ -216,7 +217,8 @@ describe('oputil bso', function () {
         );
     });
 
-    it('list shows a flow file linked into a protected directory as REFUSED, and prune leaves it', async () => {
+    it('list shows a flow file linked into a protected directory as REFUSED, and prune leaves it', async function () {
+        skipWithoutSymlinks(this);
         const { root, flowPath, realFile } = await makeFixture('linked');
         //  The config directory (|root|) is protected; the flow file links there.
         const target = path.join(root, 'linked-target.clo');

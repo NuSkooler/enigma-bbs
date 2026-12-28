@@ -14,6 +14,7 @@ const os = require('os');
 const paths = require('path');
 
 const configModule = require('../core/config.js');
+const { canMakeSymlinks } = require('./helpers/symlinks.js');
 
 const ENIG_TERM_DA = '101;110;105;103;45;116;101;114;109'; //  "enig-term"
 const CTERM_DA = '67;84;101;114;109'; //  "CTerm"
@@ -568,10 +569,12 @@ describe('enig-term', function () {
 
         it('never serves anything outside the root', async () => {
             install();
-            fs.symlinkSync(
-                paths.join(tmpDir, 'secret.txt'),
-                paths.join(root, 'link.txt')
-            );
+            if (canMakeSymlinks()) {
+                fs.symlinkSync(
+                    paths.join(tmpDir, 'secret.txt'),
+                    paths.join(root, 'link.txt')
+                );
+            }
 
             for (const path of [
                 '/_enig/ws-term/../secret.txt',
@@ -596,7 +599,7 @@ describe('enig-term', function () {
             const real = paths.join(tmpDir, 'dist');
             fs.mkdirSync(real, { recursive: true });
             fs.writeFileSync(paths.join(real, 'index.html'), INDEX);
-            fs.symlinkSync(real, root);
+            fs.symlinkSync(real, root, 'junction');
             try {
                 assert.equal((await request('/_enig/ws-term/')).body.toString(), INDEX);
                 assert.equal((await request('/_enig/ws-term/../secret.txt')).status, 404);

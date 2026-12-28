@@ -749,7 +749,7 @@ describe('hiding infected file entries (#291)', function () {
             const storage = paths.join(dir, 'vis');
             //  a search directory reached through a symbolic link
             const linked = paths.join(dir, 'linked');
-            fs.symlinkSync(storage, linked);
+            fs.symlinkSync(storage, linked, 'junction');
 
             const resolver = new FreqResolver({
                 magic: {
