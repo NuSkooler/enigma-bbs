@@ -643,6 +643,9 @@ module.exports = () => {
                 verifyCertificate: true,
                 retryDelay: 10000,
                 multiplexerPort: 5000,
+                //  how often to ask the MRC server for its network statistics
+                //  (the MRC MCI codes); 0 = never
+                statsIntervalSeconds: 60,
             },
         },
 

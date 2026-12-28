@@ -35,6 +35,17 @@ const ReservedUsernames = ['SERVER', 'CLIENT', 'NOTME'];
 //  without a line break is broken
 const MaxClientLineLength = 16 * 1024;
 
+//  How often the multiplexer asks the MRC server for its network statistics
+//  (STATS), unless chatServers.mrc.statsIntervalSeconds says otherwise; 0
+//  there means never ask, and keep only the answers to chat sessions' own
+//  requests. Asking more often than MinStatsIntervalSeconds gains nothing.
+const DefaultStatsIntervalSeconds = 60;
+const MinStatsIntervalSeconds = 10;
+
+//  Statistics not refreshed for this many intervals are dropped: the server
+//  has stopped answering, so they no longer say anything
+const StaleStatsIntervals = 3;
+
 const ModuleInfo = (exports.moduleInfo = {
     name: 'MRC',
     desc: 'An MRC Chat Multiplexer',
@@ -65,7 +76,10 @@ exports.getModule = class MrcModule extends ServerModule {
             retryDelay: config.chatServers.mrc.retryDelay || 10000,
             useSsl: config.chatServers.mrc.useSsl || false,
             verifyCertificate: config.chatServers.mrc.verifyCertificate !== false,
+            statsIntervalMs: statsIntervalMs(config.chatServers.mrc.statsIntervalSeconds),
         };
+
+        this.statsTimer = null; //  see _startStatsRequests()
 
         this.mrcConnectOpts = {
             host: this.mrcConfig.host,
@@ -87,6 +101,77 @@ exports.getModule = class MrcModule extends ServerModule {
         this.log.info(this.mrcConnectOpts, 'Connected to MRC server');
 
         this._sendBbsInfo();
+        this._startStatsRequests();
+    }
+
+    //  ── Network statistics ──────────────────────────────────────────────
+    //
+    //  The MRC server answers STATS with the number of boards, rooms and
+    //  users on the network and its activity level. The latest answer is kept
+    //  as a system stat (SysProps.MrcNetworkStats) for the MRC MCI codes, so
+    //  any menu can show it without a connection of its own.
+    //
+
+    _startStatsRequests() {
+        this._stopStatsRequests();
+
+        const intervalMs = this.mrcConfig.statsIntervalMs;
+        if (!intervalMs) {
+            return;
+        }
+
+        this._requestStats();
+        this.statsTimer = setInterval(() => this._requestStats(), intervalMs);
+        this.statsTimer.unref();
+    }
+
+    _stopStatsRequests() {
+        if (this.statsTimer) {
+            clearInterval(this.statsTimer);
+            this.statsTimer = null;
+        }
+    }
+
+    _requestStats() {
+        const stats = StatLog.getSystemStat(SysProps.MrcNetworkStats);
+        if (
+            stats &&
+            Date.now() - stats.timestamp >
+                StaleStatsIntervals * this.mrcConfig.statsIntervalMs
+        ) {
+            this.log.debug('No MRC network statistics lately; dropping the old ones');
+            clearNetworkStats();
+        }
+
+        //  as the board itself, the way the INFO* lines are sent
+        this.sendToMrcServer('CLIENT', '', 'SERVER', '', '', 'STATS');
+    }
+
+    //  'STATS:<boards> <rooms> <users> <activity level>', whoever asked
+    _recordStats(body) {
+        const values = body
+            .slice(body.indexOf(':') + 1)
+            .trim()
+            .split(/\s+/)
+            .map(v => (/^\d+$/.test(v) ? parseInt(v, 10) : NaN));
+
+        //  digits only, and few enough of them to be an exact number: a longer
+        //  run would be kept imprecise, or shown as 1e+21
+        const [boardCount, roomCount, userCount, activityLevel = 0] = values;
+        if (
+            ![boardCount, roomCount, userCount, activityLevel].every(Number.isSafeInteger)
+        ) {
+            this.log.debug({ body }, 'Ignoring malformed STATS from MRC server');
+            return;
+        }
+
+        StatLog.setNonPersistentSystemStat(SysProps.MrcNetworkStats, {
+            boardCount,
+            roomCount,
+            userCount,
+            activityLevel,
+            timestamp: Date.now(),
+        });
     }
 
     _sendBbsInfo() {
@@ -218,6 +303,10 @@ exports.getModule = class MrcModule extends ServerModule {
         });
 
         this.mrcClient.on('close', () => {
+            //  not connected to the network, so nothing to say about it
+            this._stopStatsRequests();
+            clearNetworkStats();
+
             if (this.mrcClient && this.mrcClient.requestedDisconnect) return;
 
             this.log.info(
@@ -398,6 +487,14 @@ exports.getModule = class MrcModule extends ServerModule {
                 `IMALIVE:${this.boardName}`
             );
         } else {
+            if (
+                message.from_user == 'SERVER' &&
+                message.body.toUpperCase().startsWith('STATS:')
+            ) {
+                //  also passed on: chat sessions show the numbers too
+                this._recordStats(message.body);
+            }
+
             // if not a heartbeat, and we have clients then we need to send something to them
             this.sendToClient(message);
         }
@@ -496,6 +593,21 @@ exports.getModule = class MrcModule extends ServerModule {
         this.mrcClient.write(message + '\n');
     }
 };
+
+function statsIntervalMs(seconds) {
+    seconds = parseInt(seconds, 10);
+    if (isNaN(seconds)) {
+        seconds = DefaultStatsIntervalSeconds;
+    }
+    if (seconds <= 0) {
+        return 0; //  never ask
+    }
+    return Math.max(seconds, MinStatsIntervalSeconds) * 1000;
+}
+
+function clearNetworkStats() {
+    StatLog.setNonPersistentSystemStat(SysProps.MrcNetworkStats, null);
+}
 
 //
 //  The MRC protocol allows no MCI in names: these remove every '|' and two
