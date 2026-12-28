@@ -14,6 +14,7 @@ const { BinkpSession } = require('./session.js');
 const { attachSpoolToSession } = require('./bso_spool.js');
 const {
     localAddresses,
+    sessionInfo,
     addressKey,
     findBestNodeMatch,
     buildSpool,
@@ -91,6 +92,7 @@ async function callNode(addr, nodeConf, spool) {
 
         const session = new BinkpSession(socket, {
             role: 'originating',
+            ...sessionInfo(Config()),
             addresses: localAddresses(Config()),
             getPassword: () => nodeConf.sessionPassword || null,
             //  Opt-in per node: OPT NR asks the remote to hand us files an
