@@ -126,6 +126,10 @@ exports.getModule = FTNMessageScanTossModule;
 //  scannerTossers.ftn_bso.maxMessageLength when it is not set
 const DEFAULT_MAX_MESSAGE_LENGTH = 1024 * 1024;
 
+//  First letter of each flow file flavour the mailer reads: .ilo, .clo, .dlo,
+//  .flo and .hlo (FLOW_EXTS in core/binkp/bso_spool.js)
+const FLOW_FILE_FLAVOURS = ['i', 'c', 'd', 'f', 'h'];
+
 //  a value from a packet, kept to a sensible length for a log record
 const truncateForLog = v => (_.isString(v) ? _.truncate(v, { length: 100 }) : v);
 
@@ -4572,6 +4576,9 @@ function FTNMessageScanTossModule() {
     //  left waiting -- including when only '~' lines remain, as a session
     //  does after sending the last entry.
     //
+    //  Never fails: |cb| gets (null, { busy }), |busy| being true when the node
+    //  was locked and nothing was done.
+    //
     this.scrubFlowFileRefs = function (flowFilePath, targetPath, cb) {
         withFlowFileLock(
             flowFilePath,
@@ -4679,7 +4686,8 @@ function FTNMessageScanTossModule() {
                     .catch(err => done(err));
             },
             err => {
-                if (err && isBusyError(err)) {
+                const busy = isBusyError(err);
+                if (busy) {
                     //  The superseded file stays queued for this downlink.
                     Log.warn(
                         { path: flowFilePath, file: paths.basename(targetPath) },
@@ -4691,7 +4699,7 @@ function FTNMessageScanTossModule() {
                         'Failed dequeuing superseded file'
                     );
                 }
-                return cb(null); //  never fatal
+                return cb(null, { busy }); //  never fatal
             }
         );
     };
@@ -4699,6 +4707,10 @@ function FTNMessageScanTossModule() {
     //
     //  Dequeue a file this TIC replaces from every downlink that has not yet
     //  received it. See scrubFlowFileRefs().
+    //
+    //  Every flavour the mailer sends from is checked, not only the one
+    //  configured now: the old file may have been queued before exportType was
+    //  changed.
     //
     //  The name we scrub is |oldFileName| from our own database, found by
     //  findExistingItem() under the allowReplace flag and constrained to the
@@ -4746,15 +4758,41 @@ function FTNMessageScanTossModule() {
                     _.get(nodeConfig, 'tic.exportType') || self.getExportType(nodeConfig)
                 ).toLowerCase();
 
-                const flowFilePath = self.getOutgoingFlowFileName(
-                    self.ticOutboundDirForDownlink(addr),
-                    addr,
-                    'ref',
+                const flavours = [
                     exportType,
-                    nodeConfig.fileCase || 'lower'
-                );
+                    ...FLOW_FILE_FLAVOURS.filter(f => f !== exportType[0]),
+                ];
 
-                self.scrubFlowFileRefs(flowFilePath, oldPath, () => nextDownlink(null));
+                async.eachSeries(
+                    flavours,
+                    (flavour, nextFlavour) => {
+                        const flowFilePath = self.getOutgoingFlowFileName(
+                            self.ticOutboundDirForDownlink(addr),
+                            addr,
+                            'ref',
+                            flavour,
+                            nodeConfig.fileCase || 'lower'
+                        );
+
+                        //  Scrubbing takes the node's lock, and waits for it when
+                        //  the node is busy: not for a file that is not there.
+                        fs.access(flowFilePath, err => {
+                            if (err && 'ENOENT' === err.code) {
+                                return nextFlavour(null);
+                            }
+                            //  The lock is the node's, not the flow file's: once
+                            //  busy, the other flavours would only wait again.
+                            //  null and not false, which would end the series
+                            //  without calling back.
+                            self.scrubFlowFileRefs(
+                                flowFilePath,
+                                oldPath,
+                                (err, { busy }) => nextFlavour(busy || null)
+                            );
+                        });
+                    },
+                    () => nextDownlink(null)
+                );
             },
             () => cb(null)
         );
