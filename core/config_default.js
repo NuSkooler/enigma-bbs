@@ -981,17 +981,28 @@ module.exports = () => {
             archivers: {
                 '7Zip': {
                     //  p7zip package
+                    //
+                    //  '-pno-password': an encrypted archive or entry fails
+                    //  instead of asking for a password nobody can type; '-y'
+                    //  answers the other questions
+                    //
                     compress: {
                         cmd: '7za',
                         args: ['a', '-tzip', '{archivePath}', '{fileList}'],
                     },
                     decompress: {
                         cmd: '7za',
-                        args: ['e', '-y', '-o{extractPath}', '{archivePath}'], //  :TODO: should be 'x'?
+                        args: [
+                            'e',
+                            '-y',
+                            '-pno-password',
+                            '-o{extractPath}',
+                            '{archivePath}',
+                        ], //  :TODO: should be 'x'?
                     },
                     list: {
                         cmd: '7za',
-                        args: ['l', '{archivePath}'],
+                        args: ['l', '-pno-password', '{archivePath}'],
                         //  Compressed is blank for all but the first entry of a
                         //  solid block, so match its fixed-width column, not digits
                         entryMatch:
@@ -1004,6 +1015,7 @@ module.exports = () => {
                         args: [
                             'e',
                             '-y',
+                            '-pno-password',
                             '-o{extractPath}',
                             '--',
                             '{archivePath}',
@@ -1013,13 +1025,25 @@ module.exports = () => {
                 },
 
                 InfoZip: {
+                    //
+                    //  '-P no-password': an encrypted entry is skipped instead of
+                    //  asking for a password nobody can type; '-n' never
+                    //  overwrites, so never asks to
+                    //
                     compress: {
                         cmd: 'zip',
                         args: ['{archivePath}', '{fileList}'],
                     },
                     decompress: {
                         cmd: 'unzip',
-                        args: ['-n', '{archivePath}', '-d', '{extractPath}'],
+                        args: [
+                            '-n',
+                            '-P',
+                            'no-password',
+                            '{archivePath}',
+                            '-d',
+                            '{extractPath}',
+                        ],
                     },
                     list: {
                         cmd: 'unzip',
@@ -1034,6 +1058,8 @@ module.exports = () => {
                         //  reads names, bar -x and -d)
                         args: [
                             '-n',
+                            '-P',
+                            'no-password',
                             '{archivePath}',
                             '{fileList}',
                             '-d',
@@ -1529,6 +1555,18 @@ module.exports = () => {
                         //      keyFile:  "/path/to/binkp.key"
                         //  }
                     },
+
+                    //  What a session tells the other side about this system
+                    //  (the SYS, ZYZ and LOC lines of the BinkP banner). Left
+                    //  out, SYS is the board name (general.boardName), ZYZ
+                    //  the sysop's user name, and LOC is not filled in: the
+                    //  real name and location of the sysop's user record are
+                    //  only sent if written here. Sent as plain ASCII,
+                    //  without colour codes, at most 64 characters each.
+                    //
+                    //  systemName: "My BBS"
+                    //  sysopName: "Jane Doe"
+                    //  location: "Somewhere, Earth"
 
                     //  Pull cycle: dial every configured peer on this schedule
                     //  regardless of whether we have outbound mail for them.
