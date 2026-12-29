@@ -27,6 +27,8 @@ Let's look at some of the basic configuration:
 #### Nodes
 The `nodes` section defines how to export messages for one or more uplinks.
 
+An uplink of an area needs no entry here to be sent EchoMail: one that no entry matches gets the defaults below (bare `2+` packets, no packet password, crash). Add an entry to change any of them.
+
 A node entry starts with a [FTN address](http://ftsc.org/docs/old/fsp-1028.001) (up to 5D) **as a key** in `config.hjson`. This key may contain wildcard(s) for net/zone/node/point/domain.
 
 | Config Item      | Required | Description                                                                     |

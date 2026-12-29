@@ -1140,9 +1140,15 @@ function FTNMessageScanTossModule() {
 
     //
     //  An EchoMail destination for one export call: the uplink, what to write
-    //  for it, and where. Undefined when |uplink| has no node configuration,
-    //  which the exporter has always treated as nothing to do rather than a
-    //  failure. |logInfo| ({ areaTag, network }) goes on its log lines.
+    //  for it, and where. |logInfo| ({ areaTag, network }) goes on its log
+    //  lines.
+    //
+    //  An uplink that no nodes{} entry matches gets the defaults of an empty
+    //  one: bare packets, no packet password, the default export type. Being
+    //  named in the area's uplinks is what says mail goes there. It used to
+    //  get no destination at all, and nothing said so: the scan logged a
+    //  complete export and moved its pointer past mail that was never written
+    //  (#1444).
     //
     this.createEchoMailDestination = function (
         uplink,
@@ -1150,10 +1156,7 @@ function FTNMessageScanTossModule() {
         logInfo,
         { relay = false } = {}
     ) {
-        const nodeConfig = self.getNodeConfigByAddress(uplink);
-        if (!nodeConfig) {
-            return undefined;
-        }
+        const nodeConfig = self.getNodeConfigByAddress(uplink) || {};
 
         const exportOpts = {
             nodeConfig,
@@ -2421,8 +2424,7 @@ function FTNMessageScanTossModule() {
             .filter(uplink => wanted.has(uplink))
             .map(uplink =>
                 self.createEchoMailDestination(uplink, areaConfig.network, logInfo)
-            )
-            .filter(Boolean);
+            );
 
         const items = entries
             .map(entry => ({
@@ -5742,10 +5744,7 @@ function FTNMessageScanTossModule() {
         const entries = [];
         const stranded = { uplinks: new Set(), messages: new Set() };
         rows.forEach(row => {
-            if (
-                !configured.includes(row.uplink) ||
-                !self.getNodeConfigByAddress(row.uplink)
-            ) {
+            if (!configured.includes(row.uplink)) {
                 stranded.uplinks.add(row.uplink);
                 stranded.messages.add(row.message_uuid);
                 return;
@@ -5765,7 +5764,7 @@ function FTNMessageScanTossModule() {
                     uplinks: Array.from(stranded.uplinks),
                     messages: stranded.messages.size,
                 },
-                "EchoMail owed to uplinks this area cannot send to is not being sent: list each uplink in the area's uplinks exactly as logged here, with a nodes entry, or it is never sent"
+                "EchoMail owed to uplinks this area cannot send to is not being sent: list each uplink in the area's uplinks exactly as logged here, or it is never sent"
             );
         }
         if (0 === entries.length) {
@@ -6091,9 +6090,7 @@ function FTNMessageScanTossModule() {
                     `(relay: ${Array.from(group.areas.keys()).join(', ')})`;
 
                 //  One export call per network, for every group of it that
-                //  has something to send. A group whose uplink has no node
-                //  configuration gets no destination: nothing to do, not a
-                //  failure, as it always has been.
+                //  has something to send.
                 const destinationByGroup = new Map();
                 const groupByDestination = new Map();
                 groupList
@@ -6108,10 +6105,8 @@ function FTNMessageScanTossModule() {
                             },
                             { relay: true }
                         );
-                        if (dest) {
-                            destinationByGroup.set(group, dest);
-                            groupByDestination.set(dest, group);
-                        }
+                        destinationByGroup.set(group, dest);
+                        groupByDestination.set(dest, group);
                     });
 
                 //  Log the outcome of a group that had mail and move its

@@ -744,14 +744,8 @@ describe('ftn_bso — EchoMail export scan eligibility and retry (#1026)', funct
                 why: 'respelled in the area',
                 uplinks: [U1, U2, '1:218/703.0'],
             },
-            {
-                why: 'without a nodes entry',
-                uplinks: [U1, U2, U3],
-                nodes: n =>
-                    Object.fromEntries(Object.entries(n).filter(([a]) => a !== U3)),
-            },
         ];
-        STRANDED.forEach(({ why, uplinks, nodes }) => {
+        STRANDED.forEach(({ why, uplinks }) => {
             it(`warns about, and does not send, mail owed to an uplink ${why}`, async () => {
                 const mod = h.makeModule();
                 const down = uplinkDown(mod, U3);
@@ -762,13 +756,7 @@ describe('ftn_bso — EchoMail export scan eligibility and retry (#1026)', funct
                 assert.deepEqual(pendingRows(), owed);
 
                 const savedUplinks = AREAS.local_a.uplinks;
-                const savedConfig = mod.moduleConfig;
                 AREAS.local_a.uplinks = uplinks;
-                if (nodes) {
-                    mod.moduleConfig = Object.assign({}, savedConfig, {
-                        nodes: nodes(savedConfig.nodes),
-                    });
-                }
                 down.down = false;
                 const warned = [];
                 try {
@@ -783,7 +771,6 @@ describe('ftn_bso — EchoMail export scan eligibility and retry (#1026)', funct
                     }
                 } finally {
                     AREAS.local_a.uplinks = savedUplinks;
-                    mod.moduleConfig = savedConfig;
                 }
 
                 for (const w of warned) {
@@ -798,6 +785,52 @@ describe('ftn_bso — EchoMail export scan eligibility and retry (#1026)', funct
                 assert.equal(down.attempts, 1, 'never tried again');
                 assert.deepEqual(pendingRows(), owed, 'kept, not dropped');
             });
+        });
+
+        //
+        //  #1444: an uplink no nodes{} entry matches used to get no
+        //  destination at all, so its mail was never written, and nothing
+        //  said so. It is sent with the defaults of an empty entry.
+        //
+        const withoutNode = (mod, uplink) => {
+            const saved = mod.moduleConfig;
+            mod.moduleConfig = Object.assign({}, saved, {
+                nodes: Object.fromEntries(
+                    Object.entries(saved.nodes).filter(([a]) => a !== uplink)
+                ),
+            });
+            return () => (mod.moduleConfig = saved);
+        };
+
+        it('sends to an uplink that has no nodes entry (#1444)', async () => {
+            const mod = h.makeModule();
+            const restore = withoutNode(mod, U3);
+            try {
+                await h.addLocal({ subject: 'no nodes entry' });
+                await h.runExportScan(mod);
+            } finally {
+                restore();
+            }
+            assertEachOnce(await tally(), ['no nodes entry'], [U1, U2, U3]);
+            assert.deepEqual(pendingRows(), [], 'nothing left owed');
+        });
+
+        it('sends what is owed to an uplink whose nodes entry is gone (#1444)', async () => {
+            const mod = h.makeModule();
+            const down = uplinkDown(mod, U3);
+            await h.addLocal({ subject: 'owed, then no entry' });
+            await h.runExportScan(mod);
+            assert.deepEqual(pendingRows(), [`owed, then no entry -> ${U3}`]);
+
+            down.down = false;
+            const restore = withoutNode(mod, U3);
+            try {
+                await h.runExportScan(mod);
+            } finally {
+                restore();
+            }
+            assertEachOnce(await tally(), ['owed, then no entry'], [U1, U2, U3]);
+            assert.deepEqual(pendingRows(), []);
         });
 
         it('retries the messages owed to an uplink in the order they were written', async () => {

@@ -404,6 +404,31 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
 
     // ─── who it goes to ──────────────────────────────────────────────────────
 
+    //  #1444: the peer used to get nothing, with the pass logged as complete
+    //  and its watermark moved past the mail.
+    it('relays to an uplink that has no nodes entry (#1444)', async () => {
+        const root = await freshRoot('no-node-entry');
+        const runWithoutPeerNode = () => {
+            const mod = makeModule(root);
+            delete mod.moduleConfig.nodes[PEER];
+            return new Promise(resolve =>
+                mod.performEchoMailRelayExport(err => resolve(err))
+            );
+        };
+        await addImported({});
+        await runWithoutPeerNode(); //  seed
+
+        const fresh = await addImported({ origin: HUB, seenBy: '218/701' });
+        const err = await runWithoutPeerNode();
+
+        assert.ok(!err, err && err.message);
+        assert.ok(
+            (await flowFilesIn(root)).includes(flowName(PEER)),
+            'the peer should be sent the message'
+        );
+        assert.equal(relayScanId('relay_area', PEER), fresh.messageId);
+    });
+
     it('does not offer a message back to the node that sent it', async () => {
         //  A sender usually adds itself to SEEN-BY, but not always, and a
         //  malformed or absent line must not be the only thing standing between
@@ -815,9 +840,7 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
         if ('win32' === process.platform) {
             return this.skip(); //  chmod() does not make a directory read-only
         }
-        //  A destination with no node configuration is skipped by
-        //  exportEchoMailMessagesToUplinks rather than failing, so provoke a
-        //  real failure: make the outbound directory unwritable.
+        //  Provoke a real failure: make the outbound directory unwritable.
         const root = await freshRoot('fail-hold');
         await addImported({});
         await runRelay(root); //  seed

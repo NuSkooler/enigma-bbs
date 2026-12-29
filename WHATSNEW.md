@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **EchoMail is sent to every uplink of an area, whether or not it has a `nodes` entry** ([#1444](https://github.com/NuSkooler/enigma-bbs/issues/1444)). An uplink named in an area but matched by no entry in `scannerTossers.ftn_bso.nodes` was sent nothing, and nothing said so: the log reported the export and the relay as complete, and the messages were never offered to it again. It now gets the defaults of an empty entry: bare packets, no packet password. If you list an address in `uplinks` that should not be sent mail, take it out. No other action needed.
+
 * **Message numbers above 9999 are no longer rounded in the message list.** A format such as `{msgNum:<4.4}`, used by the `luciano_blocktronics` theme, showed message 12345 as `12350`. A precision without a type now leaves whole numbers as they are; numbers with a fraction are limited as before. No action needed. Thanks to ardazeybek-dev for the fix.
 
 * **`oputil bso status --stale DAYS` marks nodes that are not collecting their mail** ([#755](https://github.com/NuSkooler/enigma-bbs/issues/755)). Nodes whose oldest queued entry is more than `DAYS` days old get a `yes` in a new `Stale` column. Without the option the output is unchanged. No action needed. Thanks to jeevanparajuli856 for the change. Thanks to jeevanparajuli856 for this.
