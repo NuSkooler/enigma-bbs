@@ -50,7 +50,7 @@ class TextView extends View {
             this.textMaskChar = options.textMaskChar;
         }
 
-        this.setText(options.text || '', false); //  false=do not redraw now
+        this.setText(options.text || '', false, { literal: options.literalText }); //  false=do not redraw now
     }
 
     drawText(s) {
@@ -226,7 +226,7 @@ class TextView extends View {
         return this.text;
     }
 
-    setText(text, redraw) {
+    setText(text, redraw, options) {
         redraw = _.isBoolean(redraw) ? redraw : true;
 
         if (text === undefined || null === text) {
@@ -235,10 +235,20 @@ class TextView extends View {
             text = text.toString();
         }
 
-        const formatObj = getPredefinedMCIFormatObject(this.client, text);
+        if (options?.literal) {
+            text = PipeCodes.escapeMci(text);
+        }
+
+        const formatObj =
+            !options?.literal &&
+            !options?.formatted &&
+            getPredefinedMCIFormatObject(this.client, text);
         if (formatObj) {
             //  measured with the client it is rendered with below
-            text = stringFormat(text, formatObj, { client: this.client });
+            text = stringFormat(text, formatObj, {
+                client: this.client,
+                literalValues: true,
+            });
         }
 
         //  the text may come from elsewhere (a subject, a name): after its

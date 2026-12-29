@@ -134,7 +134,7 @@ exports.getModule = class FileBaseListExport extends MenuModule {
         const statusView = self.viewControllers.main.getView(MciViewIds.main.status);
         const updateStatus = status => {
             if (statusView) {
-                statusView.setText(status);
+                statusView.setText(status, undefined, { literal: true });
             }
         };
 

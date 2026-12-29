@@ -153,7 +153,9 @@ exports.getModule = class NodeMessageModule extends MenuModule {
                             const focused =
                                 this.viewControllers.sendMessage.getFocusedView();
                             if (focused === messageView) {
-                                previewView.setText(messageView.getData());
+                                previewView.setText(messageView.getData(), undefined, {
+                                    literal: true,
+                                });
                                 focused.setFocus(true);
                             }
                         });

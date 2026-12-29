@@ -99,6 +99,11 @@ Actions:
                                unlimited; "clear" removes the override so the
                                bands apply again.
 
+  import-ssh-key USERNAME KEYFILE
+                               Import a SSH public key for a user from KEYFILE
+
+  remove-ssh-key USERNAME      Remove a user's SSH public key
+
   list [FILTER]                List users with optional FILTER.
 
   Valid filters:
@@ -136,6 +141,8 @@ info arguments:
 | `lock` | Locks the user account: no logins, with any password or key, until `activate`. Unlike a lock from failed logins, it does not run out (`users.failedLogin.autoUnlockMinutes`) and an email password reset does not clear it | `./oputil.js user lock joeuser` | N/A |
 | `group`   | Modifies users group membership   | Add to group: `./oputil.js user group joeuser +derp`<br/>Remove from group: `./oputil.js user group joeuser ~derp`   | N/A    |
 | `time`   | Sets a user's daily time allowance, overriding any [`users.timeLimits`](../configuration/time-limits.md) band. `0` means unlimited; `clear` removes the override so the bands apply again.   | `./oputil.js user time joeuser 120`<br/>`./oputil.js user time joeuser clear`   | N/A    |
+| `import-ssh-key` | Sets a user's [SSH public key](../modules/user-ssh-key-config.md) from a file holding an OpenSSH public key, replacing any key on file | `./oputil.js user import-ssh-key joeuser ~/.ssh/id_ed25519.pub` | N/A |
+| `remove-ssh-key` | Removes a user's SSH public key | `./oputil.js user remove-ssh-key joeuser` | N/A |
 
 #### Manage 2FA/OTP
 While `oputil.js` can be used to manage a user's 2FA/OTP, it is highly recommended to require users to opt-in themselves. See [Security](../configuration/security.md) for details.

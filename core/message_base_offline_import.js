@@ -444,7 +444,7 @@ exports.getModule = class MessageBaseOfflineImport extends MenuModule {
     _updateStatus(status) {
         const statusView = this.getView('main', MciViewIds.main.status);
         if (statusView) {
-            statusView.setText(status);
+            statusView.setText(status, undefined, { literal: true });
         }
         this.client.log.debug({ status }, 'Offline mail import');
     }
