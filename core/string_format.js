@@ -227,7 +227,7 @@ function formatNumber(value, tokens) {
             );
         }
 
-        if ('' !== tokens.sign && 'c' !== type) {
+        if ('' !== tokens.sign && 'c' === type) {
             throw new ValueError(`Sign not allowed with integer format specifier 'c'`); //  eslint-disable-line quotes
         }
 
