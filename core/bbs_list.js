@@ -10,7 +10,7 @@ const { ViewController, FormLifecycle } = require('./view_controller.js');
 const ansi = require('./ansi_term.js');
 const theme = require('./theme.js');
 const User = require('./user.js');
-const stringFormat = require('./string_format.js');
+const { formatThemeText } = require('./predefined_mci.js');
 const { stripRowFields } = require('./string_util.js');
 
 //  deps
@@ -238,13 +238,18 @@ exports.getModule = class BBSListModule extends MenuModule {
                             'view',
                             MciViewIds.view.SelectedBBSSubmitter,
                             //  fields cleaned before they are filled in
-                            stringFormat(
+                            formatThemeText(
+                                this.client,
                                 youSubmittedFormat,
                                 stripRowFields(entry, this.client, { lineSpaces: false })
-                            )
+                            ),
+                            false,
+                            { formatted: true }
                         );
                     } else {
-                        this.setViewText('view', MciViewIds.view[mciName], t);
+                        this.setViewText('view', MciViewIds.view[mciName], t, false, {
+                            literal: true,
+                        });
                     }
                 }
             });

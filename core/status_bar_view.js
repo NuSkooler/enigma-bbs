@@ -119,7 +119,10 @@ class StatusBarView extends TextView {
         const formatObj = getPredefinedMCIFormatObject(this.client, text);
         let result = text;
         if (formatObj) {
-            result = stringFormat(text, formatObj, { client: this.client });
+            result = stringFormat(text, formatObj, {
+                client: this.client,
+                literalValues: true,
+            });
         }
         return this.cleanRowText(pipeToAnsi(stripAllLineFeeds(result), this.client));
     }

@@ -604,8 +604,12 @@ exports.getModule = class mrcModule extends MenuModule {
 
                         case 'ROOMTOPIC': {
                             const roomTopic = params.slice(2).join(':');
-                            this.setText(MciViewIds.mrcChat.roomName, `#${params[1]}`);
-                            this.setText(MciViewIds.mrcChat.roomTopic, roomTopic);
+                            this.setText(MciViewIds.mrcChat.roomName, `#${params[1]}`, {
+                                literal: true,
+                            });
+                            this.setText(MciViewIds.mrcChat.roomTopic, roomTopic, {
+                                literal: true,
+                            });
 
                             this.customFormatObj.roomName = params[1];
                             this.customFormatObj.roomTopic = roomTopic;
@@ -766,8 +770,8 @@ exports.getModule = class mrcModule extends MenuModule {
         return indicators[level];
     }
 
-    setText(mciId, text) {
-        return this.setViewText('mrcChat', mciId, text);
+    setText(mciId, text, options) {
+        return this.setViewText('mrcChat', mciId, text, false, options);
     }
 
     updateCustomViews() {

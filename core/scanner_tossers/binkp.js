@@ -24,6 +24,7 @@ const {
     addressKey,
     findBestNodeMatch,
     buildSpool,
+    sessionInfo,
 } = require('../binkp/util.js');
 const { FreqResolver, attachFreqToSession } = require('../binkp/freq.js');
 
@@ -717,6 +718,7 @@ exports.getModule = class BinkpModule extends MessageScanTossModule {
 
         const session = new BinkpSession(socket, {
             role: 'answering',
+            ...sessionInfo(config),
             addresses,
             getPassword: remoteAddrs => this._lookupPassword(binkpCfg.nodes, remoteAddrs),
             //  Resolved lazily: the node is not known until M_ADR arrives,

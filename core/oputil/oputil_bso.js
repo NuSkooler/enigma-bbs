@@ -18,6 +18,7 @@
  *
  * Commands:
  *   bso status                 Every node with outbound, and what is wrong
+ *                              (--stale DAYS marks those waiting longer)
  *   bso list <address>         Every queued entry for one node
  *   bso prune <address>        Drop entries whose file is gone (--yes to write)
  *
@@ -170,6 +171,14 @@ function withSpool(handler) {
 // ─── status ──────────────────────────────────────────────────────────────────
 
 function cmdStatus() {
+    const staleDays = argv.stale;
+    if (undefined !== staleDays && !(Number.isFinite(staleDays) && staleDays > 0)) {
+        console.error('--stale needs a number of days, more than 0');
+        process.exitCode = ExitCodes.BAD_ARGS;
+        return;
+    }
+    const staleBefore = staleDays && Date.now() / 1000 - staleDays * 86400;
+
     withSpool(async spool => {
         const nodes = await spool.inspectOutbound();
         const interesting = nodes.filter(
@@ -185,9 +194,11 @@ function cmdStatus() {
             `${padRight('Node', 22)}${padLeft('Queued', 8)}${padLeft(
                 'Missing',
                 9
-            )}${padLeft('Oldest', 8)}${padLeft('Poll', 6)}`
+            )}${padLeft('Oldest', 8)}${padLeft('Poll', 6)}${
+                staleDays ? padLeft('Stale', 7) : ''
+            }`
         );
-        console.info('-'.repeat(53));
+        console.info('-'.repeat(staleDays ? 60 : 53));
 
         let missingTotal = 0;
         let unreadableTotal = 0;
@@ -196,6 +207,7 @@ function cmdStatus() {
         let misfiledTotal = 0;
         let unparsedTotal = 0;
         let pollTotal = 0;
+        let staleTotal = 0;
         for (const node of interesting) {
             const live = liveEntries(node);
             const polls = pollEntries(node);
@@ -216,14 +228,33 @@ function cmdStatus() {
                 e => 'unknown' === e.status || 'invalid' === e.status
             ).length;
 
+            const oldest = oldestTimestamp(live.concat(polls));
+            const stale = staleDays && oldest && oldest < staleBefore;
+            if (stale) {
+                staleTotal++;
+            }
+
             console.info(
                 `${padRight(node.address.toString(), 22)}${padLeft(
                     live.length,
                     8
                 )}${padLeft(missing.length || '', 9)}${padLeft(
-                    friendlyAge(oldestTimestamp(live.concat(polls))),
+                    friendlyAge(oldest),
                     8
-                )}${padLeft(polls.length > 0 ? 'yes' : '', 6)}`
+                )}${padLeft(polls.length > 0 ? 'yes' : '', 6)}${
+                    stale ? padLeft('yes', 7) : ''
+                }`
+            );
+        }
+
+        if (staleTotal > 0) {
+            console.info('');
+            console.info(
+                `${staleTotal} ${
+                    1 === staleTotal ? 'node has' : 'nodes have'
+                } an entry more than ${staleDays} ${
+                    1 === staleDays ? 'day' : 'days'
+                } old.`
             );
         }
 

@@ -23,11 +23,13 @@ const { getServer } = require('./listening_server');
 const { getShortVersion, getGitRevision } = require('./version.js');
 const os = require('os');
 const _ = require('lodash');
+const stringFormat = require('./string_format');
 const moment = require('moment');
 const async = require('async');
 
 exports.getPredefinedMCIValue = getPredefinedMCIValue;
 exports.getPredefinedMCIFormatObject = getPredefinedMCIFormatObject;
+exports.formatThemeText = formatThemeText;
 exports.init = init;
 
 function init(cb) {
@@ -85,6 +87,28 @@ function toNumberWithCommas(x) {
 function userStatAsCountString(client, statName, defaultValue) {
     const value = StatLog.getUserStatNum(client.user, statName) || defaultValue;
     return toNumberWithCommas(value);
+}
+
+//  as core/theme.js, for a session still on the placeholder theme, which has
+//  no helpers (a pre-login screen can show these codes)
+const DefaultMrcActivityIndicators = [' ', '░', '▒', '▓'];
+
+function themeIndicators(client, helperName, defaultIndicators) {
+    const helper = _.get(client, ['currentTheme', 'helpers', helperName]);
+    const indicators = _.isFunction(helper) ? helper() : null;
+    return Array.isArray(indicators) && indicators.length
+        ? indicators
+        : defaultIndicators;
+}
+
+function getMrcNetworkStats() {
+    return StatLog.getSystemStat(SysProps.MrcNetworkStats) || null;
+}
+
+//  String(), not toLocaleString(), as NT and TU: "1,234" reaches {MU} as text
+function mrcNetworkStat(name) {
+    const stats = getMrcNetworkStats();
+    return stats ? String(stats[name]) : '';
 }
 
 // lazy cache
@@ -580,6 +604,45 @@ const PREDEFINED_MCI_GENERATORS = {
     },
 
     //
+    //  MRC network, as the MRC server last told the multiplexer (see
+    //  core/servers/chat/mrc_multiplexer.js). The numbers are empty while
+    //  the board is not connected to MRC.
+    //
+    MO: function mrcNetworkStatus(client) {
+        const indicators = themeIndicators(client, 'getMrcStatusIndicators', []);
+        return getMrcNetworkStats()
+            ? indicators[0] || 'Online'
+            : indicators[1] || 'Offline';
+    },
+    MN: function mrcBoardCount() {
+        return mrcNetworkStat('boardCount');
+    },
+    MR: function mrcRoomCount() {
+        return mrcNetworkStat('roomCount');
+    },
+    MU: function mrcUserCount() {
+        return mrcNetworkStat('userCount');
+    },
+    MV: function mrcActivityLevel() {
+        return mrcNetworkStat('activityLevel');
+    },
+    MI: function mrcActivityIndicator(client) {
+        const stats = getMrcNetworkStats();
+        if (!stats) {
+            return '';
+        }
+        //  a level past the last indicator shows the last one
+        const indicators = themeIndicators(
+            client,
+            'getMrcActivityIndicators',
+            DefaultMrcActivityIndicators
+        );
+        return String(
+            indicators[Math.min(stats.activityLevel, indicators.length - 1)] || ''
+        );
+    },
+
+    //
     //  Special handling for XY
     //
     XY: function xyHack() {
@@ -648,4 +711,15 @@ function getPredefinedMCIFormatObject(client, text) {
     }
 
     return _.isEmpty(formatObj) ? null : formatObj;
+}
+
+function formatThemeText(client, format, fields) {
+    const values = Object.create(fields || null);
+    const predefined = getPredefinedMCIFormatObject(client, format);
+    _.forEach(predefined, (value, code) => {
+        if (undefined === _.get(fields, code)) {
+            values[code] = value;
+        }
+    });
+    return stringFormat(format, values, { client, literalValues: true });
 }

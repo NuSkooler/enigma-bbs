@@ -500,6 +500,14 @@
                         },
                         "additionalProperties": false
                     }
+                },
+                "mrcActivityIndicators": {
+                    "description": "For the MI MCI code: one entry per MRC activity level, from 0 (none) up. A theme may override it in customization.defaults.",
+                    "type": "array"
+                },
+                "mrcStatusIndicators": {
+                    "description": "Two entries for the MO MCI code: connected to MRC, then not. A theme may override it in customization.defaults.",
+                    "type": "array"
                 }
             },
             "patternProperties": {
@@ -1517,6 +1525,12 @@
                             "maximum": 65535,
                             "default": 5000
                         },
+                        "statsIntervalSeconds": {
+                            "description": "How often the multiplexer asks the MRC server for its network statistics, shown by the MRC MCI codes (MO, MN, MR, MU, MV, MI). 0 never asks; anything under 10 is taken as 10.",
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 60
+                        },
                         "infoDesc": {
                             "type": "string"
                         },
@@ -2188,9 +2202,21 @@
                                     "type": "number",
                                     "default": 3600000
                                 },
+                                "location": {
+                                    "description": "Location sent to other nodes in the BinkP banner (LOC). Left out: none is sent.",
+                                    "type": "string"
+                                },
                                 "nodes": {
                                     "type": "object",
                                     "additionalProperties": true
+                                },
+                                "sysopName": {
+                                    "description": "Sysop name sent to other nodes in the BinkP banner (ZYZ). Left out: the sysop's user name.",
+                                    "type": "string"
+                                },
+                                "systemName": {
+                                    "description": "System name sent to other nodes in the BinkP banner (SYS). Left out: general.boardName.",
+                                    "type": "string"
                                 },
                                 "tempDir": {
                                     "type": "string"
