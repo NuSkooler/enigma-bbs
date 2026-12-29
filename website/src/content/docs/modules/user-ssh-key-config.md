@@ -14,7 +14,7 @@ By default the screen may only be reached by users connected securely (ACS `SC`)
 A sysop can also set or clear a user's key from the command line with `oputil.js user import-ssh-key USERNAME KEYFILE` and `oputil.js user remove-ssh-key USERNAME`. See [oputil](../admin/oputil.md#user).
 
 ## Configuration
-The stock menus wire the screen to the `SSH` command of the user configuration menu:
+The stock menus wire the screen to the `SSH` command in `mainMenu`:
 
 ```hjson
 {
@@ -92,7 +92,7 @@ userSSHKeyConfig: {
 The `acs: SC` gate goes in the `config` block: `config.acs` is what the module checks when the menu is entered. An `acs` set on the menu entry itself is not consulted.
 
 ### Menu Methods
-* `@method:saveKey`: Saves the key typed into MCI 2 (`publicKey`). It must be a single-line OpenSSH public key, such as `ssh-ed25519 AAAA... comment`. A key that cannot be parsed is not saved, and the status line says so.
+* `@method:saveKey`: Saves the key typed into MCI 2 (`publicKey`). It takes an OpenSSH public key (the stock art asks for it on one line), such as `ssh-ed25519 AAAA... comment`. A key that cannot be parsed is not saved, and the status line says so.
 * `@method:removeKey`: Removes the key on file. The user can then log in with their password only.
 
 In the stock menu, `submit` value `0` (**save/update key**) maps to `saveKey`, `1` (**remove key**) to `removeKey`, and `2` (**cancel**) to `@systemMethod:prevMenu`.
