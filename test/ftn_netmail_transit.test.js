@@ -358,6 +358,27 @@ describe('ftn_bso — NetMail in transit (#1463)', function () {
         assert.equal(messageCount(), 0);
     });
 
+    it('knows the point when its packet keeps origNet and leaves auxNet at 0', async () => {
+        //  FSC-0048 lets a point hide its net (origNet -1, real net in
+        //  auxNet); FidoMail for one writes the net in origNet and 0 in auxNet
+        const elsewhere = { zone: 21, net: 4, node: 106, point: 0 };
+        const m = netmail('plain origNet', { from: POINT, to: elsewhere });
+        const packetPath = writePacket(POINT, [m]);
+        const raw = fs.readFileSync(packetPath);
+        raw.writeUInt16LE(POINT.net, 20); //  origNet
+        raw.writeUInt16LE(0, 38); //  auxNet
+        fs.writeFileSync(packetPath, raw);
+
+        mod.importInboundType = 'secInbound';
+        const err = await importPacket(packetPath);
+        assert.ok(!err, err && err.message);
+
+        assert.equal(messageCount(), 0);
+        const out = await readOutbound();
+        assert.equal(out.length, 1);
+        assert.equal(out[0].messages[0].subject, m.subject);
+    });
+
     it('refuses it from the unprotected inbound when the point has no packetPassword', async () => {
         const elsewhere = { zone: 21, net: 4, node: 106, point: 0 };
         const m = netmail('unauthenticated', { from: POINT, to: elsewhere });

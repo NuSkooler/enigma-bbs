@@ -272,10 +272,13 @@ class PacketHeader {
 
         if (this.origPoint) {
             addr.point = this.origPoint;
-            addr.net = this.auxNet;
-        } else {
-            addr.net = this.origNet;
         }
+
+        //  FSC-0048: a point may put -1 in origNet and its real net in
+        //  auxNet. Not every mailer does: some leave origNet as it is and
+        //  auxNet at 0, and the reader has already undone the -1 by now.
+        const hiddenNet = 0xffff === this.origNet || -1 === this.origNet;
+        addr.net = hiddenNet ? this.auxNet : this.origNet;
 
         return addr;
     }
