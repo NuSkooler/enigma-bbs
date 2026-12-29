@@ -1136,6 +1136,18 @@ function Packet(options) {
             msg.ftnUnparsedDateTime = msgData.modDateTime;
         }
 
+        //
+        //  The packed message as it arrived, header to the last byte of the
+        //  body: a view of the packet, kept so that NetMail in transit can go
+        //  on as its author wrote it. Not enumerable, so it is neither stored
+        //  nor logged with the message.
+        //
+        Object.defineProperty(msg, 'ftnPackedMessage', {
+            value: packetBuffer.subarray(0, bodyEnd),
+            enumerable: false,
+            writable: true,
+        });
+
         //  :TODO: When non-private (e.g. EchoMail), attempt to extract SRC from MSGID vs headers, when avail (or Orgin line? research further)
         msg.meta.FtnProperty = {
             ftn_orig_node: header.origNode,

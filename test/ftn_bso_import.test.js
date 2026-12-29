@@ -110,7 +110,7 @@ function makeHarness(overrides = {}) {
 
     inst.importMessagesFromPacketFile =
         overrides.importPacket ||
-        ((packetPath, password, cb) => {
+        ((packetPath, password, options, cb) => {
             tossed.push(packetPath);
             return cb(null);
         });

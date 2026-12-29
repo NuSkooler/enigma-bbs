@@ -104,7 +104,7 @@ nodes: {
 If no configured network claims the destination's zone, the message is refused rather than sent from an unrelated address.
 ## NetMail In Transit: Points and Downlinks
 
-By default ENiGMA½ only takes NetMail that is for the board itself. With `routeNetMail: true` on a `nodes` entry it also passes NetMail on for that node, so the board can be the boss of a point, or the route of a downlink:
+By default ENiGMA½ only takes NetMail that is for the board itself. With `routeNetMail` on a `nodes` entry it also passes NetMail on for that node, so the board can be the boss of a point, or the route of a downlink:
 
 ````hjson
 {
@@ -117,9 +117,7 @@ By default ENiGMA½ only takes NetMail that is for the board itself. With `route
             }
             netMail: {
                 routes: {
-                    //  the point collects its own mail...
-                    "21:1/121.1": { address: "21:1/121.1" }
-                    //  ...everything else in the zone goes to the hub
+                    //  everything in the zone that is not ours goes to the hub
                     "21:*": { address: "21:1/100" }
                 }
             }
@@ -128,11 +126,34 @@ By default ENiGMA½ only takes NetMail that is for the board itself. With `route
 }
 ````
 
-The flag does two things for the node it is set on:
+The option does two things for the node it is set on:
 
-* **NetMail from that node to anybody else is passed on**, using the same `netMail::routes` as the board's own NetMail. The node must be authenticated: its packet came in over a password-protected BinkP session (the secure inbound), or the entry has a `packetPassword` and the packet carries it. Otherwise the message is refused and a warning is logged, since anyone can claim to be that node.
-* **NetMail for that node, when it is a point of the board, is passed on to it**, whoever sent it. Without the flag, NetMail for `21:1/121.1` arriving at `21:1/121` is delivered to a local user as before.
+* **NetMail from that node to anybody else is passed on**, using the same `netMail::routes` as the board's own NetMail. The node can reach every address those routes reach, a catch-all included.
+* **NetMail for that node, when it is a point of the board, is passed on to it**, whoever sent it. The point is reached at its own `nodes` entry and needs no route: a catch-all route is not followed for it. Without the option, NetMail for `21:1/121.1` arriving at `21:1/121` is delivered to a local user as before.
 
-A message in transit is passed on as it is: sender, addresses, `MSGID`, date, tear line and origin are the author's. The board only adds its `Via` line and sets the *in transit* attribute. It is not stored in the message base, so it does not appear in anyone's mailbox.
+It takes one of two values:
 
-A route is needed for where the message goes next. With a catch-all such as `"21:*"`, give each point a route of its own as above, or NetMail for the point would be routed to the hub. A message that cannot be passed on (no route, a route that leads back to the node it came from, or a `Via` line showing it has been here before) fails its packet, which is kept in the reject directory as for any other import failure.
+| Value | Meaning |
+|-------|---------|
+| `true` | Pass NetMail on whichever inbound the packet came through, as other tossers do. This trusts the origin address a packet claims: anyone who can deliver a packet to the board and names that node as its origin can have NetMail passed on. A packet with a wrong `packetPassword` is still rejected. |
+| `"secure"` | Pass NetMail on only from an authenticated node: the packet came in over a password-protected BinkP session (the secure inbound), or the sending node has a `packetPassword` and the packet carries it. On a point's entry this also applies to NetMail *for* the point: the node that hands it to the board must be authenticated. |
+
+Like every `nodes` option, `routeNetMail` is read from the entry that matches the node best, so on a wildcard entry such as `"21:1/*"` it applies to every node that entry matches, points included.
+
+A message in transit is passed on as it arrived, byte for byte: text and character set, kludges, date, tear line and origin are the author's. The board only adds its `Via` line after the last line and changes the attribute word: *in transit* is set, and the flags that belonged to the last hop (local, crash, hold, sent, received, orphan, kill/sent) are cleared. So are *file attached*, *file request* and *update request*, with a warning in the log: the file itself is not passed on. The message is not stored in the message base, so it does not appear in anyone's mailbox.
+
+### NetMail That Is Not Passed On
+
+NetMail for another system is never delivered to a local user, even when one has the addressee's name. It is refused when:
+
+* the node that sent it has no `routeNetMail`;
+* the entry says `"secure"` and the node is not authenticated;
+* there is no route for the destination;
+* the route leads back to the node it came from;
+* a `Via` line shows it has already been through the board.
+
+Only that message is refused: the rest of the packet is imported as usual. A warning names the sending node, the destination, the `MSGID` and the reason, and a copy of the packet is kept in the reject directory (`notpassedon-pkt--…`). No message is sent back to the author.
+
+:::caution
+Tossing such a copy again passes on once more every message in it that was passed on the first time: a message in transit leaves no record to recognise a duplicate by.
+:::
