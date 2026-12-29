@@ -337,6 +337,52 @@ describe('offline packet export flow', () => {
         return mod;
     }
 
+    it('shows a subject in the status as written', done => {
+        const { TextView } = require('../core/text_view.js');
+        const mod = makeExport([10]);
+        const realNow = Date.now;
+        let now = realNow();
+        Date.now = () => (now += 1000);
+        const client = {
+            user: { username: 'viewer' },
+            term: {
+                termWidth: 80,
+                termHeight: 25,
+                outputEncoding: 'cp437',
+                write: () => {},
+                rawWrite: () => {},
+            },
+        };
+        const status = new TextView({
+            client,
+            id: 1,
+            position: { row: 1, col: 1 },
+            dimens: { width: 70 },
+        });
+        const shown = [];
+        mod.viewControllers.main.getView = () => ({
+            dimens: { width: 10 },
+            setText: (text, redraw, options) => {
+                status.setText(text, false, options);
+                shown.push(status.getData());
+            },
+        });
+        Message.prototype.load = function (options, cb) {
+            this.subject = 'Hi |UN {UN}';
+            return cb(null);
+        };
+
+        mod._performExport('/tmp/downloads', err => {
+            Date.now = realNow;
+            assert.equal(err, null);
+            assert.ok(
+                shown.some(text => text.startsWith('Hi |UN {UN} (')),
+                shown.join('\n')
+            );
+            return done();
+        });
+    });
+
     it('walks the caller private mail into the writer and delivers the packet', done => {
         const mod = makeExport([10, 11, 12]);
 

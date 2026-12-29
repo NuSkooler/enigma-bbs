@@ -25,6 +25,12 @@ _Notes for changes merged since the last release. They apply when you upgrade to
 
 * **The default `users.usernamePattern` rejects a leading dash.** It is now (as a quoted string in `config.hjson`) `^(?!-)[A-Za-z0-9~!@#$%^&*()\\-\\_+ .]+$`, so a new user name cannot start with `-`. Existing accounts are unaffected and keep working, including any that already start with a dash. A board that sets its own `users.usernamePattern` keeps it; add `(?!-)` after the `^` if you want the same rule.
 
+* **Codes inside a value filled into a theme or info format now show as text** ([#1268](https://github.com/NuSkooler/enigma-bbs/issues/1268)). This keeps a user name, subject or file name that contains codes from being read as part of your theme.
+
+  **What changes by itself:** a `{XX}` token or a pipe MCI code such as `|UN` is no longer replaced when it is inside the value: your indicator settings, values shown via `%BN`, `%MD`, `%MA` and `%MC`, and values from a module's `config`. A value also no longer completes a code begun in the format, so `|{color}` does not give a colour. Codes written in the format itself, and colour codes such as `|07` inside a value, work as before.
+
+  **Action:** if a value of yours now shows its code as text, move the code out of the value and into the theme or info format.
+
 ## 0.6.3-beta to 0.7.0 (2026-12-04)
 
 * **Sysops with their own archivers: end option parsing with `--` in `extract` args.** ENiGMA½ now refuses to pass an archiver a member name that starts with `-` or `@`, and the default `7Zip`, `Arj`, `Rar` and `TarGz` extract arguments put `--` before the archive path or file list.
