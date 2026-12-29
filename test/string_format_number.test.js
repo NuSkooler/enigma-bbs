@@ -26,6 +26,25 @@ describe('stringFormat() numbers', () => {
         });
     });
 
+    [
+        ['{n:+d}', 5, '+5'],
+        ['{n:+d}', -5, '-5'],
+        ['{n: d}', 5, ' 5'],
+        ['{n:-6d}', 5, '     5'],
+        ['{n:+6d}', 5, '    +5'],
+        ['{n:+06d}', 5, '+00005'],
+        ['{n:+,d}', 1234567, '+1,234,567'],
+        ['{n:+#x}', 255, '+0xff'],
+    ].forEach(([spec, n, expected]) => {
+        it(`a sign works with an integer type: ${spec} ${n}`, () => {
+            assert.equal(fmt(spec, n), expected);
+        });
+    });
+
+    it('a sign is still rejected for a character', () => {
+        assert.equal(fmt('{n:+c}', 65), '65');
+    });
+
     it('precision without a type still limits a fraction', () => {
         assert.equal(fmt('{n:.4}', 3.14159), '3.142');
         assert.equal(fmt('{n:>6.2}', 0.125), '  0.13');

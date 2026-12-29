@@ -120,6 +120,7 @@ describe('WFC task screen', () => {
         previousConfig = configModule._pushTestConfig({
             menus: { cls: false },
             general: { boardName: 'Test Board' },
+            debug: { assertsEnabled: false },
         });
     });
 
@@ -236,7 +237,62 @@ describe('WFC task screen', () => {
         });
     });
 
+    describe('log detail', () => {
+        it('expands theme tokens and leaves those in the record', () => {
+            const { TextView } = require('../core/text_view.js');
+            const { instance, client } = makeWfc({
+                logDetailFieldFormat: '{UN}/|UN {name}={value}',
+            });
+            const view = new TextView({
+                client: client || instance.client,
+                id: 2,
+                position: { row: 1, col: 1 },
+                dimens: { width: 200, height: 1 },
+            });
+            instance._updateFullLogDetail(view, {
+                level: 30,
+                time: new Date(),
+                msg: 'msg {UN} |UN',
+                path: 'file {UN} |UN',
+            });
+
+            const shown = view.getData().replace(/\x1b\[[0-9;]*m/g, '');
+            assert.ok(shown.includes('msg {UN} |UN'), shown);
+            assert.ok(shown.includes('Sysop/Sysop path=file {UN} |UN'), shown);
+        });
+    });
+
     describe('detail pane', () => {
+        it('expands theme tokens and leaves those in a task result', () => {
+            const { TextView } = require('../core/text_view.js');
+            const { instance, client } = makeWfc({
+                taskDetailFieldFormat: '{UN} {name}={value}',
+            });
+            instance.client.term.termWidth = 500;
+            const view = new TextView({
+                client: client || instance.client,
+                id: 2,
+                position: { row: 1, col: 1 },
+                dimens: { width: 400, height: 1 },
+            });
+            instance.getView = () => view;
+            instance._selectedTaskRow = () =>
+                row('script', {
+                    lastRun: {
+                        start: new Date(),
+                        durationMs: 1,
+                        ok: false,
+                        error: 'boom {UN} |UN',
+                        outputTail: 'tail {UN} |UN',
+                    },
+                });
+            instance._paintTaskDetail(true);
+
+            const shown = view.getData().replace(/\x1b\[[0-9;]*m/g, '');
+            assert.ok(shown.includes('Sysop Result=failed: boom {UN} |UN'), shown);
+            assert.ok(shown.includes('tail {UN} |UN'), shown);
+        });
+
         it('shows the last run in full, with the output tail', () => {
             const { instance } = makeWfc();
             const text = instance._formatTaskDetailText(
