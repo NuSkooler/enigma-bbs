@@ -4,6 +4,7 @@ const fs = require('graceful-fs');
 const { MenuModule } = require('./menu_module');
 const { FormLifecycle } = require('./view_controller');
 const stringFormat = require('./string_format');
+const { formatThemeText } = require('./predefined_mci');
 const Events = require('./events');
 const SysEvents = require('./system_events');
 const SysopChat = require('./sysop_chat');
@@ -485,7 +486,11 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
         }
 
         if (sinks.includes(Sinks.Ticker)) {
-            this._pushTicker((interruptItem.text || '').replace(/\r?\n/g, ' ').trim());
+            this._pushTicker(
+                PipeCodes.escapeMci(interruptItem.text || '')
+                    .replace(/\r?\n/g, ' ')
+                    .trim()
+            );
         }
 
         //  StatusBar needs no work of its own -- the inbox branch above and
@@ -651,9 +656,10 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
             const nodeStatusSelectionFormat =
                 this.config.nodeStatusSelectionFormat || '{text}';
 
-            this._setWrappedText(
+            this._setWrappedFormat(
                 nodeStatusSelectionView,
-                stringFormat(nodeStatusSelectionFormat, item)
+                nodeStatusSelectionFormat,
+                item
             );
         }
     }
@@ -991,7 +997,8 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
                 }
                 //  a user's fields cleaned before they are filled in
                 this._pushTicker(
-                    stringFormat(
+                    formatThemeText(
+                        this.client,
                         format,
                         stripRowFields(this._tickerFormatObj(event), this.client, {
                             lineSpaces: false,
@@ -1105,13 +1112,17 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
         const next = (this.tickerFeed || []).shift();
         if (next) {
             this._tickerIdle = false;
-            return view.setText(next);
+            return view.setText(next, undefined, { formatted: true });
         }
 
         const idle = _.get(this.config, 'ticker.idleText');
         this._tickerIdle = true;
         if (idle) {
-            view.setText(stringFormat(idle, this.stats || {}, { client: this.client }));
+            view.setText(
+                formatThemeText(this.client, idle, this.stats || {}),
+                undefined,
+                { formatted: true }
+            );
         }
     }
 
@@ -1428,7 +1439,7 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
             updates[name] = stringFormat(
                 fmt,
                 { ...(this.stats || {}), count },
-                { client: this.client }
+                { client: this.client, literalValues: true }
             );
         });
 
@@ -1452,7 +1463,9 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
         }
 
         const fmt = this.config.statusBarFormat || DefaultStatusBarFormat;
-        view.setText(stringFormat(fmt, this.stats || {}, { client: this.client }));
+        view.setText(formatThemeText(this.client, fmt, this.stats || {}), undefined, {
+            formatted: true,
+        });
     }
 
     _getNodeStatusIndexByNodeId(nodeStatusView, nodeId) {
@@ -1787,10 +1800,7 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
         this._inbox().markRead(item.id);
 
         const fmt = this.config.messageDetailFormat || '{text}';
-        this._setWrappedText(
-            detailView,
-            stringFormat(fmt, this._messageFormatObj(item, 0))
-        );
+        this._setWrappedFormat(detailView, fmt, this._messageFormatObj(item, 0));
     }
 
     _refreshMessageList(cb) {
@@ -2230,25 +2240,35 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
 
         const row = this._selectedTaskRow();
         const text = row
-            ? this._formatTaskDetailText(row)
+            ? this._formatTaskDetailText(row, {
+                  expandTokens: !(detailView instanceof MultiLineEditTextView),
+              })
             : this.config.noTasksText || '|08No tasks.|07';
 
         if (!force && text === this._lastTaskDetailText) {
             return;
         }
         this._lastTaskDetailText = text;
-        this._setWrappedText(detailView, text);
+        this._setWrappedText(detailView, text, { formatted: !!row });
     }
 
     //
     //  An %MT wraps pipe text to its own width; setAnsi() would drop the
     //  characters past it (#968).
     //
-    _setWrappedText(view, pipeText) {
+    _setWrappedText(view, pipeText, options) {
         if (view instanceof MultiLineEditTextView) {
             return view.setPipeText(pipeText);
         }
-        return view.setText(pipeText);
+        return view.setText(pipeText, undefined, options);
+    }
+
+    _setWrappedFormat(view, format, fields) {
+        const text =
+            view instanceof MultiLineEditTextView
+                ? stringFormat(format, fields, { literalValues: true })
+                : formatThemeText(this.client, format, fields);
+        return this._setWrappedText(view, text, { formatted: true });
     }
 
     _tasksInfoFormatObj() {
@@ -2284,12 +2304,16 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
     //  Label + value lines; values are escaped so a stray '|' in an error or
     //  in script output is shown, not taken as a colour code. |compact| (the
     //  text list) leaves out what the row already shows, and blank lines.
-    _formatTaskDetailText(row, { compact = false } = {}) {
+    _formatTaskDetailText(row, { compact = false, expandTokens = false } = {}) {
         const obj = this._taskFormatObj(row, 0);
         const lastRun = row.lastRun || null;
         const fieldFmt = this.config.taskDetailFieldFormat || '|08{name}|07{sep}{value}';
-        const field = (name, value) =>
-            stringFormat(fieldFmt, { name, sep: ': ', value: escapePipes(value) });
+        const field = (name, value) => {
+            const values = { name, sep: ': ', value: escapePipes(value) };
+            return expandTokens
+                ? formatThemeText(this.client, fieldFmt, values)
+                : stringFormat(fieldFmt, values);
+        };
 
         const header =
             obj.desc !== row.name
@@ -2875,7 +2899,11 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
         };
     }
 
-    _formatLogDetailText(rec) {
+    _formatLogDetailText(rec, expandTokens) {
+        const themed = (format, values = {}) =>
+            expandTokens
+                ? formatThemeText(this.client, format, values)
+                : stringFormat(format, values, { literalValues: true });
         const levelName = bunyan.nameFromLevel[rec.level] || 'unknown';
         const ts = moment(rec.time).format(
             this.config.quickLogTimestampFormat || this.getDateTimeFormat('short')
@@ -2889,7 +2917,8 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
             fatal: 'F',
         };
         const levelPrefixes = this.config.quickLogLevelMessagePrefixes || {};
-        const levelPrefix = levelPrefixes[levelName] || '|07';
+        const prefixFmt = levelPrefixes[levelName] || '|07';
+        const levelPrefix = expandTokens ? themed(prefixFmt) : prefixFmt;
         const levelIndicator = levelIndicators[levelName] || '?';
 
         //  Header: [timestamp] INDICATOR LEVEL  node:N  session:S
@@ -2902,13 +2931,13 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
         }
 
         //  Message line in level color
-        const msgLine = `${levelPrefix}${rec.msg || '(no message)'}|00`;
+        const msgLine = `${levelPrefix}${PipeCodes.escapeMci(rec.msg || '(no message)')}|00`;
 
         //  Per-field format — tokens: {name}, {sep}, {value}
         const fieldFmt =
             this.config.logDetailFieldFormat || '|08{name}|07{sep}|07{value}';
         const fmtField = (name, value) =>
-            stringFormat(fieldFmt, { name, sep: ': ', value: String(value) });
+            themed(fieldFmt, { name, sep: ': ', value: String(value) });
 
         const parts = [header, msgLine];
 
@@ -2917,7 +2946,7 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
                 parts.push(fmtField('Error', rec.err.message));
             }
             if (rec.err.stack) {
-                parts.push(`|08${rec.err.stack}|00`);
+                parts.push(`|08${PipeCodes.escapeMci(rec.err.stack)}|00`);
             }
         }
 
@@ -2947,7 +2976,10 @@ exports.getModule = class WaitingForCallerModule extends MenuModule {
     }
 
     _updateFullLogDetail(detailView, rec) {
-        this._setWrappedText(detailView, this._formatLogDetailText(rec));
+        const expandTokens = !(detailView instanceof MultiLineEditTextView);
+        this._setWrappedText(detailView, this._formatLogDetailText(rec, expandTokens), {
+            formatted: true,
+        });
     }
 
     _displayFullLogPage(cb) {

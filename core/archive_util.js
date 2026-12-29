@@ -184,6 +184,104 @@ function partitionMemberArgs(names) {
     return result;
 }
 
+//
+//  How long an archiver run under a pty may take. Nothing answers an archiver
+//  that stops to ask something (a password, whether to overwrite), so it would
+//  wait forever, holding up whatever started it: an FTN toss, an upload.
+//
+//  Most archivers print as they go -- unzip, zip and tar -v a line per file,
+//  7-Zip a progress meter -- so a run that has printed nothing for idleMs is
+//  ended. unzip, zip and tar without -v print nothing while they work on one
+//  large file, hence the generous idle bound. maxMs ends a run that keeps
+//  printing but never finishes.
+//
+//  Fixed on purpose; tests shorten them.
+//
+const SpawnLimits = {
+    idleMs: 10 * 60 * 1000,
+    maxMs: 2 * 60 * 60 * 1000,
+    //  how long a killed archiver has to exit before it is sent SIGKILL
+    killGraceMs: 5 * 1000,
+};
+
+//
+//  Watches archiver |proc|, spawned with pty.spawn(), for SpawnLimits.
+//  Calls back once: (null, exitEvent) when it exits, or with an error once it
+//  runs over a limit -- it is then killed, and its late exit is ignored.
+//
+function watchArchiverRun(proc, { action, archivePath, onData }, cb) {
+    let finished = false;
+    let exited = false;
+    let idleTimer;
+    let maxTimer;
+
+    const finish = (err, exitEvent) => {
+        if (finished) {
+            return;
+        }
+        finished = true;
+        clearTimeout(idleTimer);
+        clearTimeout(maxTimer);
+        return cb(err, exitEvent);
+    };
+
+    const kill = signal => {
+        try {
+            proc.kill(signal);
+        } catch (e) {
+            //  already gone, or signals are not supported (Windows)
+        }
+    };
+
+    const timedOut = limitMs => {
+        if (finished) {
+            return;
+        }
+
+        if (logger.log) {
+            logger.log.warn(
+                { action, archivePath, limitMs },
+                'Archiver timed out (waiting at a prompt?); killing it'
+            );
+        }
+
+        kill();
+        if ('win32' !== process.platform) {
+            //  one that ignores SIGHUP must not linger, holding its pty
+            setTimeout(() => {
+                if (!exited) {
+                    kill('SIGKILL');
+                }
+            }, SpawnLimits.killGraceMs).unref();
+        }
+
+        return finish(Errors.ExternalProcess(`${action} timed out after ${limitMs} ms`));
+    };
+
+    const resetIdleTimer = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => timedOut(SpawnLimits.idleMs), SpawnLimits.idleMs);
+    };
+
+    maxTimer = setTimeout(() => timedOut(SpawnLimits.maxMs), SpawnLimits.maxMs);
+    resetIdleTimer();
+
+    proc.onData(data => {
+        if (finished) {
+            return;
+        }
+        resetIdleTimer();
+        if (onData) {
+            onData(data);
+        }
+    });
+
+    proc.onExit(exitEvent => {
+        exited = true;
+        return finish(null, exitEvent);
+    });
+}
+
 class Archiver {
     constructor(config) {
         this.compress = config.compress;
@@ -223,6 +321,11 @@ class Archiver {
 }
 
 module.exports = class ArchiveUtil {
+    //  see SpawnLimits above; for tests
+    static get spawnLimits() {
+        return SpawnLimits;
+    }
+
     constructor() {
         this.archivers = {};
         this.longestSignature = 0;
@@ -444,25 +547,39 @@ module.exports = class ArchiveUtil {
         });
     }
 
-    spawnHandler(proc, action, cb) {
+    spawnHandler(proc, action, archivePath, cb) {
+        if (!cb && _.isFunction(archivePath)) {
+            //  older form: (proc, action, cb)
+            cb = archivePath;
+            archivePath = undefined;
+        }
+
         //  pty.js doesn't currently give us a error when things fail,
         //  so we have this horrible, horrible hack:
         let err;
-        proc.onData(d => {
+        const onData = d => {
             if (_.isString(d) && d.startsWith('execvp(3) failed.')) {
                 err = Errors.ExternalProcess(`${action} failed: ${d.trim()}`);
             }
-        });
+        };
 
-        proc.onExit(exitEvent => {
-            return cb(
-                exitEvent.exitCode
-                    ? Errors.ExternalProcess(
-                          `${action} failed with exit code: ${exitEvent.exitCode}`
-                      )
-                    : err
-            );
-        });
+        watchArchiverRun(
+            proc,
+            { action, archivePath, onData },
+            (timeoutErr, exitEvent) => {
+                if (timeoutErr) {
+                    return cb(timeoutErr);
+                }
+
+                return cb(
+                    exitEvent.exitCode
+                        ? Errors.ExternalProcess(
+                              `${action} failed with exit code: ${exitEvent.exitCode}`
+                          )
+                        : err
+                );
+            }
+        );
     }
 
     compressTo(archType, archivePath, files, workDir, cb) {
@@ -504,7 +621,7 @@ module.exports = class ArchiveUtil {
             );
         }
 
-        return this.spawnHandler(proc, 'Compression', cb);
+        return this.spawnHandler(proc, 'Compression', archivePath, cb);
     }
 
     extractTo(archivePath, extractPath, archType, fileList, cb) {
@@ -595,6 +712,7 @@ module.exports = class ArchiveUtil {
             return this.spawnHandler(
                 proc,
                 haveFileList ? 'Extraction' : 'Decompression',
+                archivePath,
                 cb
             );
         };
@@ -679,13 +797,18 @@ module.exports = class ArchiveUtil {
             }
 
             let output = '';
-            proc.onData(data => {
+            const onData = data => {
                 //  :TODO: hack for: execvp(3) failed.: No such file or directory
 
                 output += data;
-            });
+            };
 
-            proc.onExit(exitEvent => {
+            const action = 'List';
+            watchArchiverRun(proc, { action, archivePath, onData }, (err, exitEvent) => {
+                if (err) {
+                    return cb(err);
+                }
+
                 if (exitEvent.exitCode) {
                     return cb(
                         Errors.ExternalProcess(

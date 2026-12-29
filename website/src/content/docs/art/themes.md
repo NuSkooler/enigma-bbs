@@ -87,6 +87,8 @@ Override system defaults.
 | `dateTimeFormat` | Sets the [moment.js](https://momentjs.com/docs/#/displaying/) style `short` and/or `long` format for date/time combinations. |
 | `getStatusAvailIndicators` | An array[2] of **availability** status indicators. Defaults to `[ 'Y', 'N' ]`. |
 | `getStatusVisibleIndicators` | An array[2] of **visibility** status indicators. Defaults to `[ 'Y', 'N' ]`. |
+| `mrcStatusIndicators` | An array[2] for the `MO` [MCI code](mci.md): connected to MRC, then not. Defaults to `[ 'Online', 'Offline' ]`, or `theme.mrcStatusIndicators` in `config.hjson`. |
+| `mrcActivityIndicators` | An array for the `MI` [MCI code](mci.md): one entry per MRC activity level, from 0 (none) up; a higher level shows the last entry. Defaults to `[ ' ', '░', '▒', '▓' ]`, or `theme.mrcActivityIndicators` in `config.hjson`. |
 
 Example:
 ```hjson

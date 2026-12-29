@@ -30,6 +30,8 @@ Archiver entries in `config.hjson` are mostly self explanatory with the exceptio
 
 The names in an extract's `{fileList}` come from the archive's own listing. ENiGMA½ will not pass an archiver a name that starts with `-` or `@` (or `/` on Windows), or that holds a line break or NUL: an archiver could read it as a switch or a list file. When a name is refused the rest are still extracted, and the log says which were skipped. If your tool supports it, also put `--` before the archive path or `{fileList}` in your `extract` args, as the default `7Zip`, `Arj`, `Rar` and `TarGz` archivers do, so that it reads no switches after that point.
 
+Archivers run without anyone to answer them, so give your own entries switches that keep them from asking questions: whether to overwrite a file, or for the password of an encrypted archive. The default `InfoZip` archiver passes `unzip` `-n` (never overwrite) and `-P no-password`, and `7Zip` passes `7za` `-y` and `-pno-password`, so an encrypted archive fails at once instead of waiting. An archiver that prints nothing for 10 minutes, or runs for over 2 hours, is stopped and its run fails, with a warning in the log.
+
 For `list` commands, the `entryMatch` key must be provided. This key should provide a regular expression that matches two sub groups: One for uncompressed file byte sizes (sub group 1) and the other for file names (sub group 2). An optional `entryGroupOrder` can be supplied to change the default sub group order.
 
 A `list` command that prints JSON in the form `unarc list --json` does sets `outputFormat: 'json'` instead of `entryMatch`. ENiGMA½ reads each entry's `name` and `size`, and skips entries whose `kind` is `directory`. See [unarc](#unarc) below.
@@ -43,16 +45,16 @@ A `list` command that prints JSON in the form `unarc list --json` does sets `out
 	}
 	decompress: {
 		cmd: '7za',
-		args: [ 'e', '-y', '-o{extractPath}', '{archivePath}' ]
+		args: [ 'e', '-y', '-pno-password', '-o{extractPath}', '{archivePath}' ]
 	}
 	list: {
 		cmd: '7za',
-		args: [ 'l', '{archivePath}' ]
+		args: [ 'l', '-pno-password', '{archivePath}' ]
 		entryMatch: "^[0-9]{4}-[0-9]{2}-[0-9]{2}\\s[0-9]{2}:[0-9]{2}:[0-9]{2}\\s[A-Za-z\\.]{5}\\s+([0-9]+) [ 0-9]{12}  ([^\\r\\n]+)$",
 	}
 	extract: {
 		cmd: '7za',
-		args: [ 'e', '-y', '-o{extractPath}', '--', '{archivePath}', '{fileList}' ]
+		args: [ 'e', '-y', '-pno-password', '-o{extractPath}', '--', '{archivePath}', '{fileList}' ]
 	}
 }
 ```
