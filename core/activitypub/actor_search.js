@@ -175,10 +175,16 @@ exports.getModule = class ActivityPubActorSearch extends MenuModule {
                     const v = id => this.getView('view', id);
 
                     const nameView = v(MciViewIds.view.userName);
-                    nameView.setText(this.selectedActorInfo.preferredUsername);
+                    nameView.setText(
+                        this.selectedActorInfo.preferredUsername,
+                        undefined,
+                        { literal: true }
+                    );
 
                     const fullNameView = v(MciViewIds.view.fullName);
-                    fullNameView.setText(this.selectedActorInfo.name);
+                    fullNameView.setText(this.selectedActorInfo.name, undefined, {
+                        literal: true,
+                    });
 
                     const datePublishedView = v(MciViewIds.view.datePublished);
                     if (isEmpty(this.selectedActorInfo.published)) {
@@ -192,7 +198,9 @@ exports.getModule = class ActivityPubActorSearch extends MenuModule {
 
                     const manualFollowersView = v(MciViewIds.view.manualFollowers);
                     manualFollowersView.setText(
-                        this.selectedActorInfo.manuallyApprovesFollowers
+                        this.selectedActorInfo.manuallyApprovesFollowers,
+                        undefined,
+                        { literal: true }
                     );
 
                     const followerCountView = v(MciViewIds.view.numberFollowers);
@@ -211,7 +219,9 @@ exports.getModule = class ActivityPubActorSearch extends MenuModule {
 
                     const summaryView = v(MciViewIds.view.summary);
                     summaryView.setText(
-                        htmlToMessageBody(this.selectedActorInfo.summary)
+                        htmlToMessageBody(this.selectedActorInfo.summary),
+                        undefined,
+                        { literal: true }
                     );
                     summaryView.redraw();
 

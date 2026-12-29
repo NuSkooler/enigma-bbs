@@ -4,6 +4,8 @@
 //  enigma-bbs
 const { MenuModule, MenuFlags } = require('./menu_module');
 const stringFormat = require('./string_format.js');
+const { MultiLineEditTextView } = require('./multi_line_edit_text_view');
+const { formatThemeText } = require('./predefined_mci.js');
 const getSortedAvailableFileAreas =
     require('./file_base_area.js').getSortedAvailableFileAreas;
 const getAreaDefaultStorageDirectory =
@@ -435,11 +437,18 @@ exports.getModule = class UploadModule extends MenuModule {
             }
 
             if (logStepFmt) {
+                const logStepView = this.getView(
+                    'processing',
+                    MciViewIds.processing.logStep
+                );
                 this.setViewText(
                     'processing',
                     MciViewIds.processing.logStep,
-                    stringFormat(logStepFmt, fmtObj),
-                    { appendMultiLine: true }
+                    logStepView instanceof MultiLineEditTextView
+                        ? stringFormat(logStepFmt, fmtObj)
+                        : formatThemeText(this.client, logStepFmt, fmtObj),
+                    { appendMultiLine: true },
+                    { formatted: true }
                 );
             }
         } else {
@@ -1191,7 +1200,13 @@ exports.getModule = class UploadModule extends MenuModule {
                         fileEntry
                     );
 
-                    tagsView.setText(Array.from(fileEntry.hashTags).join(',')); //  :TODO: optional 'hashTagsSep' like file list/browse
+                    tagsView.setText(
+                        Array.from(fileEntry.hashTags).join(','),
+                        undefined,
+                        {
+                            literal: true,
+                        }
+                    ); //  :TODO: optional 'hashTagsSep' like file list/browse
                     yearView.setText(fileEntry.meta.est_release_year || '');
 
                     if (isAnsi(fileEntry.desc)) {
