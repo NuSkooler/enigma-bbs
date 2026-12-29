@@ -529,9 +529,9 @@ function buildMessageBodyText(message, options, cb) {
     Object.keys(message.meta.FtnKludge).forEach(k => {
         switch (k) {
             case 'PATH':
+            case 'Via':
                 break; //  save for last
 
-            case 'Via':
             case 'FMPT':
             case 'TOPT':
             case 'INTL':
@@ -554,6 +554,9 @@ function buildMessageBodyText(message, options, cb) {
         if (message.meta.FtnProperty.ftn_origin) {
             msgBody += `${message.meta.FtnProperty.ftn_origin}\r`;
         }
+        //  FTS-4009: Via lines close a NetMail, each system adding its own
+        //  after the ones already there
+        msgBody += appendMetaLines('\x01Via', message.meta.FtnKludge['Via'], '');
         msgBody += appendMetaLines('SEEN-BY', message.meta.FtnProperty.ftn_seen_by);
         msgBody += appendMetaLines('\x01PATH', message.meta.FtnKludge['PATH']);
 

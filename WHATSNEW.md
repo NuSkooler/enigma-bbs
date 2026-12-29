@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **NetMail can be passed on for points and downlinks** ([#1463](https://github.com/NuSkooler/enigma-bbs/issues/1463)). The tosser only took NetMail for the board itself: what a point wrote to another system was treated as local mail, and what others wrote to the point stayed in the board. With `routeNetMail: true` on the point's `nodes` entry, NetMail from that node is passed on through `netMail.routes`, and NetMail for it is passed on to it. The message is sent as it is, with the board's `Via` line added, and is not stored. Mail from the node is only accepted from a password-protected session or with its `packetPassword`. Nothing changes without the flag. See [NetMail In Transit](https://enigma-bbs.github.io/messageareas/netmail/#netmail-in-transit-points-and-downlinks).
+
 * **Message numbers above 9999 are no longer rounded in the message list.** A format such as `{msgNum:<4.4}`, used by the `luciano_blocktronics` theme, showed message 12345 as `12350`. A precision without a type now leaves whole numbers as they are; numbers with a fraction are limited as before. No action needed. Thanks to ardazeybek-dev for the fix.
 
 * **`oputil bso status --stale DAYS` marks nodes that are not collecting their mail** ([#755](https://github.com/NuSkooler/enigma-bbs/issues/755)). Nodes whose oldest queued entry is more than `DAYS` days old get a `yes` in a new `Stale` column. Without the option the output is unchanged. No action needed. Thanks to jeevanparajuli856 for the change. Thanks to jeevanparajuli856 for this.

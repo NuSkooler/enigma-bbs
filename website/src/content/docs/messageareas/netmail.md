@@ -102,3 +102,37 @@ nodes: {
 ````
 
 If no configured network claims the destination's zone, the message is refused rather than sent from an unrelated address.
+## NetMail In Transit: Points and Downlinks
+
+By default ENiGMA½ only takes NetMail that is for the board itself. With `routeNetMail: true` on a `nodes` entry it also passes NetMail on for that node, so the board can be the boss of a point, or the route of a downlink:
+
+````hjson
+{
+    scannerTossers: {
+        ftn_bso: {
+            nodes: {
+                "21:1/121.1": {
+                    routeNetMail: true
+                }
+            }
+            netMail: {
+                routes: {
+                    //  the point collects its own mail...
+                    "21:1/121.1": { address: "21:1/121.1" }
+                    //  ...everything else in the zone goes to the hub
+                    "21:*": { address: "21:1/100" }
+                }
+            }
+        }
+    }
+}
+````
+
+The flag does two things for the node it is set on:
+
+* **NetMail from that node to anybody else is passed on**, using the same `netMail::routes` as the board's own NetMail. The node must be authenticated: its packet came in over a password-protected BinkP session (the secure inbound), or the entry has a `packetPassword` and the packet carries it. Otherwise the message is refused and a warning is logged, since anyone can claim to be that node.
+* **NetMail for that node, when it is a point of the board, is passed on to it**, whoever sent it. Without the flag, NetMail for `21:1/121.1` arriving at `21:1/121` is delivered to a local user as before.
+
+A message in transit is passed on as it is: sender, addresses, `MSGID`, date, tear line and origin are the author's. The board only adds its `Via` line and sets the *in transit* attribute. It is not stored in the message base, so it does not appear in anyone's mailbox.
+
+A route is needed for where the message goes next. With a catch-all such as `"21:*"`, give each point a route of its own as above, or NetMail for the point would be routed to the hub. A message that cannot be passed on (no route, a route that leads back to the node it came from, or a `Via` line showing it has been here before) fails its packet, which is kept in the reject directory as for any other import failure.

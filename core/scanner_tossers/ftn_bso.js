@@ -1093,6 +1093,24 @@ function FTNMessageScanTossModule() {
                     return self.setReplyKludgeFromReplyToMsgId(message, callback);
                 },
                 function createPacket(callback) {
+                    return self.writeNetMailPacket(message, exportOpts, callback);
+                },
+            ],
+            err => {
+                return cb(err);
+            }
+        );
+    };
+
+    //
+    //  Write |message|, already prepared, as the only message of a packet for
+    //  |exportOpts.routeAddress| in the export temp area. The packet's name is
+    //  left in |exportOpts.pktFileName|.
+    //
+    this.writeNetMailPacket = function (message, exportOpts, cb) {
+        async.series(
+            [
+                function createPacket(callback) {
                     const packet = new ftnMailPacket.Packet();
 
                     const packetHeader = new ftnMailPacket.PacketHeader(
@@ -1103,10 +1121,13 @@ function FTNMessageScanTossModule() {
 
                     packetHeader.password = exportOpts.nodeConfig.packetPassword || '';
 
-                    //  use current message ID for filename seed
+                    //  use current message ID for filename seed; a NetMail in
+                    //  transit is not in the message base and has none
                     exportOpts.pktFileName = self.getOutgoingPacketFileName(
                         self.exportTempDir,
-                        message.messageId,
+                        _.isNumber(message.messageId)
+                            ? message.messageId
+                            : Math.floor(Math.random() * 0x7fffffff),
                         false, //  createTempPacket=false
                         exportOpts.fileCase
                     );
@@ -2103,6 +2124,319 @@ function FTNMessageScanTossModule() {
         return cb(null, { destAddress, routeAddress, networkName, config, isRouted });
     };
 
+    //
+    //  Everything a NetMail packet for |destAddress| needs to know about
+    //  where it goes: the node we hand it to, as whom, and the directory it
+    //  is filed in. cb(err, exportOpts, routeInfo)
+    //
+    this.getNetMailExportOptions = function (destAddress, cb) {
+        self.getNetMailRouteInfoFromAddress(destAddress, (err, routeInfo) => {
+            if (err) {
+                return cb(err);
+            }
+
+            const exportOpts = {
+                nodeConfig: routeInfo.config,
+                destAddress,
+                routeAddress: routeInfo.routeAddress,
+                fileCase: routeInfo.config.fileCase || 'lower',
+                network: self.getNetworkConfig(routeInfo.networkName),
+                networkName: routeInfo.networkName,
+                exportType: self.getExportType(routeInfo.config),
+            };
+
+            if (!exportOpts.network) {
+                return cb(
+                    Errors.DoesNotExist(
+                        `No configuration found for network ${routeInfo.networkName}`
+                    )
+                );
+            }
+
+            //
+            //  The packet is filed for the node we will *dial*, not the
+            //  message's final recipient. For routed NetMail those differ, and
+            //  when they differ by zone they resolve to different outbound
+            //  directories -- so using destAddress here filed cross-zone
+            //  routed mail in a directory the mailer never looks in when
+            //  calling the uplink (issue #734). |routeAddress| is
+            //  |destAddress| when the message is unrouted.
+            //
+            exportOpts.outgoingDir = self.getOutgoingEchoMailPacketDir(
+                exportOpts.networkName,
+                exportOpts.routeAddress
+            );
+
+            return cb(null, exportOpts, routeInfo);
+        });
+    };
+
+    //
+    //  Move the packet written by writeNetMailPacket() into the outbound of
+    //  the node it is routed to and reference it from that node's flow file.
+    //  The packet's final path is left in |exportOpts.exportedToPath|.
+    //
+    this.queueNetMailPacket = function (exportOpts, cb) {
+        async.series(
+            [
+                function moveToOutgoing(callback) {
+                    const newExt = exportOpts.fileCase === 'lower' ? '.pkt' : '.PKT';
+                    exportOpts.exportedToPath = paths.join(
+                        exportOpts.outgoingDir,
+                        `${paths.basename(
+                            exportOpts.pktFileName,
+                            paths.extname(exportOpts.pktFileName)
+                        )}${newExt}`
+                    );
+
+                    const unqueueable = unqueueableOutboundPath(
+                        exportOpts.exportedToPath,
+                        '^'
+                    );
+                    if (unqueueable) {
+                        return callback(unqueueable);
+                    }
+
+                    return fse.move(
+                        exportOpts.pktFileName,
+                        exportOpts.exportedToPath,
+                        callback
+                    );
+                },
+                function prepareFloFile(callback) {
+                    const flowFilePath = self.getOutgoingFlowFileName(
+                        exportOpts.outgoingDir,
+                        exportOpts.routeAddress,
+                        'ref',
+                        exportOpts.exportType,
+                        exportOpts.fileCase
+                    );
+
+                    return self.flowFileAppendRefs(
+                        flowFilePath,
+                        [absoluteFlowRef(exportOpts.exportedToPath)],
+                        '^',
+                        exportOpts.routeAddress,
+                        callback
+                    );
+                },
+            ],
+            err => cb(err)
+        );
+    };
+
+    //
+    //  NetMail in transit (#1463): a NetMail that arrives here for another
+    //  system and is passed on, instead of being refused or stored.
+    //
+    //  Two cases, both off unless a nodes{} entry says `routeNetMail: true`:
+    //
+    //  * The destination is one of our own points (our net/node, another
+    //    point number) and the entry for *that point* has the flag. Anyone
+    //    may write to a point of ours; without the flag the message is
+    //    imported for a local user, as it always was.
+    //
+    //  * The destination is another system and the entry for the node that
+    //    *sent the packet* has the flag: a point or downlink of ours using
+    //    us as its route. We only take that node's word for who it is when
+    //    the packet carries its packetPassword (validatePacketHeader() has
+    //    checked it by now) or came in over a password-protected session
+    //    (the secure inbound). Otherwise anyone could have us carry mail.
+    //
+    //  Returns the final destination Address when |message| is to be passed
+    //  on, or undefined when it is to be handled as before.
+    //
+    this.getNetMailTransitDestination = function (packetHeader, message) {
+        let { to: dest } = self.getAddressesFromNetMailMessage(message);
+        if (!dest || !dest.isValid()) {
+            //  No INTL: the message header only has net/node, taken to be in
+            //  the packet's zone
+            dest = new Address({
+                zone: _.get(packetHeader, 'destAddress.zone'),
+                net: message.meta.FtnProperty.ftn_msg_dest_net,
+                node: message.meta.FtnProperty.ftn_msg_dest_node,
+            });
+            const toPoint = parseInt(_.get(message, 'meta.FtnKludge.TOPT'), 10);
+            if (toPoint > 0) {
+                dest.point = toPoint;
+            }
+            if (!dest.isValid()) {
+                return undefined;
+            }
+        }
+
+        const point = addr => Number(addr.point) || 0;
+        const sameNode = (a, b) =>
+            a.net === b.net &&
+            a.node === b.node &&
+            (!_.isNumber(a.zone) || !_.isNumber(b.zone) || a.zone === b.zone);
+
+        const localAddresses = Object.values(self.getNetworks())
+            .map(network => Address.fromString(network.localAddress))
+            .filter(Boolean);
+
+        if (localAddresses.some(la => sameNode(la, dest) && point(la) === point(dest))) {
+            return undefined; //  for this system
+        }
+
+        if (localAddresses.some(la => sameNode(la, dest))) {
+            //  our node, another point number
+            const pointConfig = self.getNodeConfigByAddress(dest);
+            return true === _.get(pointConfig, 'routeNetMail') ? dest : undefined;
+        }
+
+        const sender = new Address(_.get(packetHeader, 'origAddress') || {});
+        const senderConfig = self.getNodeConfigByAddress(sender);
+        if (true !== _.get(senderConfig, 'routeNetMail')) {
+            return undefined;
+        }
+
+        if (!senderConfig.packetPassword && 'secInbound' !== self.importInboundType) {
+            Log.warn(
+                { from: sender.toString(), dest: dest.toString() },
+                'NetMail in transit refused: "routeNetMail" needs a password-protected session or a "packetPassword" for the sending node'
+            );
+            return undefined;
+        }
+
+        return dest;
+    };
+
+    //
+    //  Make a NetMail in transit ready for the packet writer. Unlike
+    //  prepareMessage() this leaves the message as its author's: sender,
+    //  MSGID, date, tear line and origin stay, and nothing of ours is added
+    //  but the Via line (FTS-4009).
+    //
+    this.prepareTransitNetMail = function (message, options) {
+        const Attribute = ftnMailPacket.Packet.Attribute;
+
+        message.meta.FtnProperty = message.meta.FtnProperty || {};
+        message.meta.FtnKludge = ftnUtil.normalizeKludges(message.meta.FtnKludge || {});
+
+        //
+        //  The packed message header keeps naming the author's system and the
+        //  final destination. A parsed message has those as ftn_msg_*, with
+        //  the *packet's* origin (the last hop) in ftn_orig_*, which is what
+        //  the writer puts in the message header.
+        //
+        const props = message.meta.FtnProperty;
+        if (_.isNumber(props.ftn_msg_orig_node) && _.isNumber(props.ftn_msg_orig_net)) {
+            props.ftn_orig_node = props.ftn_msg_orig_node;
+            props.ftn_orig_network = props.ftn_msg_orig_net;
+        }
+        props.ftn_msg_dest_node = options.destAddress.node;
+        props.ftn_msg_dest_net = options.destAddress.net;
+
+        //  flags that were about the last hop do not travel on
+        const hopFlags =
+            Attribute.Local |
+            Attribute.Crash |
+            Attribute.Hold |
+            Attribute.Sent |
+            Attribute.Received |
+            Attribute.Orphan |
+            Attribute.KillSent;
+        message.meta.FtnProperty.ftn_attr_flags =
+            ((Number(message.meta.FtnProperty.ftn_attr_flags) || 0) & ~hopFlags) |
+            Attribute.Private |
+            Attribute.InTransit;
+
+        message.meta.FtnKludge.Via = (message.meta.FtnKludge.Via || []).concat(
+            ftnUtil.getVia(new Address(options.network.localAddress))
+        );
+
+        //
+        //  Write the text in the character set it declares. Without a CHRS
+        //  it was read as CP437, the FTN default, unless its bytes were UTF-8.
+        //
+        let encoding;
+        if (message.meta.FtnKludge.CHRS) {
+            encoding = ftnUtil.getExportEncodingFromCharacterSet(
+                message.meta.FtnKludge.CHRS,
+                message
+            );
+        }
+        if (!encoding || !iconv.encodingExists(encoding)) {
+            encoding = message.isCP437Encodable() ? 'cp437' : 'utf8';
+        }
+        options.encoding = encoding;
+    };
+
+    //
+    //  Pass a NetMail in transit on towards |destAddress|: straight from the
+    //  parsed packet message to a packet in the outbound, without a row in
+    //  the message base. cb(err, { routeAddress })
+    //
+    this.routeTransitNetMail = function (packetHeader, message, destAddress, cb) {
+        const sender = new Address(_.get(packetHeader, 'origAddress') || {});
+        const sameAddress = (a, b) =>
+            a.zone === b.zone &&
+            a.net === b.net &&
+            a.node === b.node &&
+            (Number(a.point) || 0) === (Number(b.point) || 0);
+
+        //  Our own Via on a message that comes back to us: a routing loop.
+        const localAddresses = Object.values(self.getNetworks())
+            .map(network => Address.fromString(network.localAddress))
+            .filter(Boolean);
+        const via = _.get(message, 'meta.FtnKludge.Via');
+        const viaLines = Array.isArray(via) ? via : via ? [via] : [];
+        const looped = viaLines.some(line => {
+            const addr = Address.fromString(String(line).trim().split(/\s+/)[0]);
+            return addr && localAddresses.some(la => sameAddress(la, addr));
+        });
+        if (looped) {
+            return cb(
+                Errors.Invalid(
+                    `NetMail in transit for ${destAddress.toString()} has already been through this system`
+                )
+            );
+        }
+
+        self.getNetMailExportOptions(destAddress, (err, exportOpts) => {
+            if (err) {
+                return cb(err);
+            }
+
+            if (sameAddress(exportOpts.routeAddress, sender)) {
+                return cb(
+                    Errors.Invalid(
+                        `NetMail in transit for ${destAddress.toString()} would go back to ${sender.toString()}, the node it came from`
+                    )
+                );
+            }
+
+            async.series(
+                [
+                    callback => fse.mkdirs(exportOpts.outgoingDir, callback),
+                    callback => {
+                        self.prepareTransitNetMail(message, exportOpts);
+                        return self.writeNetMailPacket(message, exportOpts, callback);
+                    },
+                    callback => self.queueNetMailPacket(exportOpts, callback),
+                ],
+                err => {
+                    if (err) {
+                        return cb(err);
+                    }
+
+                    Log.info(
+                        {
+                            from: sender.toString(),
+                            dest: destAddress.toString(),
+                            route: exportOpts.routeAddress.toString(),
+                            network: exportOpts.networkName,
+                            MSGID: _.get(message, 'meta.FtnKludge.MSGID'),
+                        },
+                        'NetMail in transit passed on'
+                    );
+                    return cb(null, { routeAddress: exportOpts.routeAddress });
+                }
+            );
+        });
+    };
+
     this.exportNetMailMessagesToUplinks = function (messagesOrMessageUuids, cb) {
         //  for each message/UUID, find where to send the thing
         //  eachSeries avoids concurrent appends to the same .flo file for the same node
@@ -2138,51 +2472,14 @@ function FTNMessageScanTossModule() {
                                 message.meta.System[Message.SystemMetaNames.RemoteToUser]
                             );
 
-                            self.getNetMailRouteInfoFromAddress(
+                            self.getNetMailExportOptions(
                                 dstAddr,
-                                (err, routeInfo) => {
+                                (err, opts, routeInfo) => {
                                     if (err) {
                                         return callback(err);
                                     }
 
-                                    exportOpts.nodeConfig = routeInfo.config;
-                                    exportOpts.destAddress = dstAddr;
-                                    exportOpts.routeAddress = routeInfo.routeAddress;
-                                    exportOpts.fileCase =
-                                        routeInfo.config.fileCase || 'lower';
-                                    exportOpts.network = self.getNetworkConfig(
-                                        routeInfo.networkName
-                                    );
-                                    exportOpts.networkName = routeInfo.networkName;
-                                    //
-                                    //  The packet is filed for the node we
-                                    //  will *dial*, not the message's final
-                                    //  recipient. For routed NetMail those
-                                    //  differ, and when they differ by zone
-                                    //  they resolve to different outbound
-                                    //  directories -- so using destAddress
-                                    //  here filed cross-zone routed mail in a
-                                    //  directory the mailer never looks in
-                                    //  when calling the uplink (issue #734).
-                                    //  |routeAddress| is |destAddress| when
-                                    //  the message is unrouted.
-                                    //
-                                    exportOpts.outgoingDir =
-                                        self.getOutgoingEchoMailPacketDir(
-                                            exportOpts.networkName,
-                                            exportOpts.routeAddress
-                                        );
-                                    exportOpts.exportType = self.getExportType(
-                                        routeInfo.config
-                                    );
-
-                                    if (!exportOpts.network) {
-                                        return callback(
-                                            Errors.DoesNotExist(
-                                                `No configuration found for network ${routeInfo.networkName}`
-                                            )
-                                        );
-                                    }
+                                    Object.assign(exportOpts, opts);
 
                                     if (routeInfo.isRouted) {
                                         //  Which routes{} pattern applied is
@@ -2216,47 +2513,8 @@ function FTNMessageScanTossModule() {
                                 callback
                             );
                         },
-                        function moveToOutgoing(callback) {
-                            const newExt =
-                                exportOpts.fileCase === 'lower' ? '.pkt' : '.PKT';
-                            exportOpts.exportedToPath = paths.join(
-                                exportOpts.outgoingDir,
-                                `${paths.basename(
-                                    exportOpts.pktFileName,
-                                    paths.extname(exportOpts.pktFileName)
-                                )}${newExt}`
-                            );
-
-                            const unqueueable = unqueueableOutboundPath(
-                                exportOpts.exportedToPath,
-                                '^'
-                            );
-                            if (unqueueable) {
-                                return callback(unqueueable);
-                            }
-
-                            return fse.move(
-                                exportOpts.pktFileName,
-                                exportOpts.exportedToPath,
-                                callback
-                            );
-                        },
-                        function prepareFloFile(callback) {
-                            const flowFilePath = self.getOutgoingFlowFileName(
-                                exportOpts.outgoingDir,
-                                exportOpts.routeAddress,
-                                'ref',
-                                exportOpts.exportType,
-                                exportOpts.fileCase
-                            );
-
-                            return self.flowFileAppendRefs(
-                                flowFilePath,
-                                [absoluteFlowRef(exportOpts.exportedToPath)],
-                                '^',
-                                exportOpts.routeAddress,
-                                callback
-                            );
+                        function queuePacket(callback) {
+                            return self.queueNetMailPacket(exportOpts, callback);
                         },
                         function storeStateFlags0Meta(callback) {
                             //  See the EchoMail export path: OR the bit in so a
@@ -2839,6 +3097,7 @@ function FTNMessageScanTossModule() {
             areaFail: {}, //  areaTag->count
             skipCount: 0, //  messages skipped (unknown area, non-private sans area tag)
             tooLongCount: 0, //  messages passed over for their length (maxMessageLength)
+            transitCount: 0, //  NetMail for another system, passed on (routeNetMail)
         };
 
         async.eachSeries(
@@ -2929,6 +3188,33 @@ function FTNMessageScanTossModule() {
                             Log.warn('Non-private message without area tag');
                             importStats.skipCount += 1;
                             return next(null);
+                        }
+                    }
+
+                    //
+                    //  A NetMail for somebody else that we are set up to pass
+                    //  on leaves again here; it is never stored (#1463).
+                    //
+                    if (Message.WellKnownAreaTags.Private === localAreaTag) {
+                        const transitDest = self.getNetMailTransitDestination(
+                            packetHeader,
+                            message
+                        );
+                        if (transitDest) {
+                            return self.routeTransitNetMail(
+                                packetHeader,
+                                message,
+                                transitDest,
+                                err => {
+                                    if (err) {
+                                        importStats.areaFail[localAreaTag] =
+                                            (importStats.areaFail[localAreaTag] || 0) + 1;
+                                    } else {
+                                        importStats.transitCount += 1;
+                                    }
+                                    return next(err);
+                                }
+                            );
                         }
                     }
 
@@ -3032,6 +3318,9 @@ function FTNMessageScanTossModule() {
                                 : '') +
                             (importStats.tooLongCount > 0
                                 ? `, ${importStats.tooLongCount} message(s) skipped (too long)`
+                                : '') +
+                            (importStats.transitCount > 0
+                                ? `, ${importStats.transitCount} NetMail in transit passed on`
                                 : '')
                     );
                 }
@@ -3418,6 +3707,10 @@ function FTNMessageScanTossModule() {
     };
 
     this.importFromDirectory = function (inboundType, importDir, cb) {
+        //  which inbound the packets being tossed came from: NetMail in
+        //  transit is only taken from an authenticated peer
+        self.importInboundType = inboundType;
+
         async.waterfall(
             [
                 //
