@@ -118,6 +118,24 @@ describe('getUpdatedSeenByEntries', () => {
         assert.ok(all.includes('104/1'));
         assert.ok(all.includes('200/7'));
     });
+
+    it('adds a point as its boss node, not as a node of its own', () => {
+        const result = ftnUtil.getUpdatedSeenByEntries([], ['2:5020/1042.2']);
+        assert.deepEqual(result, ['5020/1042']);
+    });
+
+    it('adds full addresses (zone, point, domain) as net/node', () => {
+        const result = ftnUtil.getUpdatedSeenByEntries(
+            ['5020/1042'],
+            ['5020/1042', '2:5020/1042.2', '2:5030/100', '21:3/100@net21']
+        );
+        assert.deepEqual(result, ['3/100 5020/1042 5030/100']);
+    });
+
+    it('still accepts an abbreviated list as an addition', () => {
+        const result = ftnUtil.getUpdatedSeenByEntries([], ['104/1 501', '200/7']);
+        assert.deepEqual(result, ['104/1 501 200/7']);
+    });
 });
 
 // -------------------------------------------------------------------------

@@ -507,9 +507,21 @@ function getUpdatedSeenByEntries(existingEntries, additions) {
     if (!Array.isArray(additions)) {
         additions = [additions];
     }
-    const additionAddrs = additions.flatMap(a =>
-        _.isString(a) ? parseAbbreviatedNetNodeList(a) : [a]
-    );
+    const additionAddrs = additions.flatMap(a => {
+        if (!_.isString(a)) {
+            return [a];
+        }
+
+        //
+        //  A full address (as in an area's uplinks) is not an abbreviated
+        //  list: read as one, the point of "2:5020/1042.2" becomes a node,
+        //  5020/2. SEEN-BY is net/node only, so a point counts as its boss.
+        //
+        const full = Address.fromString(a.trim());
+        return Address.isValidAddress(full)
+            ? [new Address({ net: full.net, node: full.node })]
+            : parseAbbreviatedNetNodeList(a);
+    });
 
     //  Parse all existing entries into a flat Address array
     const existingAddrs = existingEntries.flatMap(e => parseAbbreviatedNetNodeList(e));

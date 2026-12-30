@@ -126,6 +126,10 @@ exports.getModule = FTNMessageScanTossModule;
 //  scannerTossers.ftn_bso.maxMessageLength when it is not set
 const DEFAULT_MAX_MESSAGE_LENGTH = 1024 * 1024;
 
+//  First letter of each flow file flavour the mailer reads: .ilo, .clo, .dlo,
+//  .flo and .hlo (FLOW_EXTS in core/binkp/bso_spool.js)
+const FLOW_FILE_FLAVOURS = ['i', 'c', 'd', 'f', 'h'];
+
 //  a value from a packet, kept to a sensible length for a log record
 const truncateForLog = v => (_.isString(v) ? _.truncate(v, { length: 100 }) : v);
 
@@ -561,7 +565,7 @@ function FTNMessageScanTossModule() {
         //  process, not in |basePath| in either case, and not left in the
         //  export temp area, where the bundle is built under this same name.
         //
-        //  Exports run in parallel (one per area in the export scan), so two
+        //  Exports can overlap (an immediate one and the export scan), so two
         //  can look for a name for the same destination before either bundle
         //  exists. The claim is what keeps them apart: it is checked and taken
         //  in one synchronous step, before the stats, so no other export here
@@ -1136,9 +1140,15 @@ function FTNMessageScanTossModule() {
 
     //
     //  An EchoMail destination for one export call: the uplink, what to write
-    //  for it, and where. Undefined when |uplink| has no node configuration,
-    //  which the exporter has always treated as nothing to do rather than a
-    //  failure. |logInfo| ({ areaTag, network }) goes on its log lines.
+    //  for it, and where. |logInfo| ({ areaTag, network }) goes on its log
+    //  lines.
+    //
+    //  An uplink that no nodes{} entry matches gets the defaults of an empty
+    //  one: bare packets, no packet password, the default export type. Being
+    //  named in the area's uplinks is what says mail goes there. It used to
+    //  get no destination at all, and nothing said so: the scan logged a
+    //  complete export and moved its pointer past mail that was never written
+    //  (#1444).
     //
     this.createEchoMailDestination = function (
         uplink,
@@ -1146,10 +1156,7 @@ function FTNMessageScanTossModule() {
         logInfo,
         { relay = false } = {}
     ) {
-        const nodeConfig = self.getNodeConfigByAddress(uplink);
-        if (!nodeConfig) {
-            return undefined;
-        }
+        const nodeConfig = self.getNodeConfigByAddress(uplink) || {};
 
         const exportOpts = {
             nodeConfig,
@@ -1270,6 +1277,45 @@ function FTNMessageScanTossModule() {
     //
     this.exportEchoMailToDestinations = function (destinations, items, cb, options) {
         const claimed = [];
+        async.series(
+            [
+                callback =>
+                    self.writeEchoMailPackets(
+                        destinations,
+                        items,
+                        claimed,
+                        callback,
+                        options
+                    ),
+                callback =>
+                    self.deliverEchoMailDestinations(destinations, callback, options),
+            ],
+            () => {
+                claimed.forEach(stem => self.claimedPacketStems.delete(stem));
+                return cb(null, destinations);
+            }
+        );
+    };
+
+    this.writeEchoMailPackets = function (destinations, items, claimed, cb, options) {
+        async.eachSeries(
+            destinations,
+            (dest, nextDest) => {
+                fse.mkdirs(dest.outgoingDir, err => {
+                    dest.error = err || null;
+                    return nextDest();
+                });
+            },
+            () => self.packetiseEchoMail(destinations, items, claimed, cb, options)
+        );
+    };
+
+    //
+    //  Deliver what writeEchoMailPackets() wrote. Destinations that are the
+    //  same bundled uplink (one per area in the export scan) share one bundle,
+    //  as there are only 36 bundle names per uplink per day.
+    //
+    this.deliverEchoMailDestinations = function (destinations, cb, options) {
         const onDestinationDone =
             (options && options.onDestinationDone) || ((dest, next) => next());
         const trackPending = true === (options && options.trackPending);
@@ -1302,94 +1348,74 @@ function FTNMessageScanTossModule() {
             }
         };
 
-        async.series(
-            [
-                function createOutgoingDirs(callback) {
-                    async.eachSeries(
-                        destinations,
-                        (dest, nextDest) => {
-                            fse.mkdirs(dest.outgoingDir, err => {
-                                dest.error = err || null;
-                                return nextDest();
-                            });
-                        },
-                        callback
-                    );
-                },
-                function packetise(callback) {
-                    return self.packetiseEchoMail(
-                        destinations,
-                        items,
-                        claimed,
-                        callback,
-                        { trackPending }
-                    );
-                },
-                function deliver(callback) {
-                    //  One destination at a time, so that one export call runs
-                    //  one archiver at a time. Bundle names do not depend on
-                    //  it: getOutgoingBundleFileName() claims each one, which
-                    //  also keeps apart export calls that run at the same time
-                    //  (the export scan runs one per area).
-                    //
-                    //  |onDestinationDone| runs as each one is finished with,
-                    //  delivered or failed, before the next one starts: relay
-                    //  records a destination's progress there, as soon as its
-                    //  packets are out.
-                    async.eachSeries(
-                        destinations,
-                        (dest, nextDest) => {
-                            const done = onceDeferred(() => {
-                                if (!dest.error) {
-                                    if (trackPending) {
-                                        //  normally all cleared packet by packet
-                                        self.clearEchoMailExportPending(
-                                            dest,
-                                            dest.pendingMessageIds || []
-                                        );
-                                    }
-                                    return onDestinationDone(dest, () => nextDest());
-                                }
-                                finishFailed(dest, () =>
-                                    onDestinationDone(dest, () => nextDest())
-                                );
-                            });
-
-                            if (dest.error) {
-                                return done();
-                            }
-                            if (trackPending) {
-                                //  A packet in outbound is delivered whatever
-                                //  happens to the next one: a partial failure
-                                //  leaves owed only what did not go out.
-                                dest.onPacketsDelivered = files =>
-                                    self.clearEchoMailExportPending(
-                                        dest,
-                                        dest.writer ? dest.writer.messageIdsIn(files) : []
-                                    );
-                            }
-                            try {
-                                self.deliverEchoMailPackets(
-                                    dest,
-                                    dest.exportedFiles || [],
-                                    err => {
-                                        dest.error = err || null;
-                                        return done();
-                                    }
-                                );
-                            } catch (e) {
-                                dest.error = e;
-                                return done();
-                            }
-                        },
-                        callback
-                    );
-                },
-            ],
-            () => {
-                claimed.forEach(stem => self.claimedPacketStems.delete(stem));
-                return cb(null, destinations);
+        const finishDestination = (dest, next) => {
+            if (!dest.error) {
+                if (trackPending) {
+                    //  normally all cleared packet by packet
+                    self.clearEchoMailExportPending(dest, dest.pendingMessageIds || []);
+                }
+                return onDestinationDone(dest, () => next());
             }
+            finishFailed(dest, () => onDestinationDone(dest, () => next()));
+        };
+
+        //  One that has already failed has nothing to put in a bundle.
+        const groups = Object.values(
+            _.groupBy(destinations, dest =>
+                !dest.error && self.archUtil.haveArchiver(dest.nodeConfig.archiveType)
+                    ? `${dest.exportOpts.networkName} ${dest.uplink}`
+                    : `#${destinations.indexOf(dest)}`
+            )
+        );
+
+        //  One group at a time, so that one export call runs one archiver at a
+        //  time. Bundle names do not depend on it: getOutgoingBundleFileName()
+        //  claims each one, which also keeps apart export calls that run at
+        //  the same time.
+        //
+        //  |onDestinationDone| runs as each one is finished with, delivered or
+        //  failed, before the next group starts: relay records a destination's
+        //  progress there, as soon as its packets are out.
+        async.eachSeries(
+            groups,
+            (group, nextGroup) => {
+                const [first] = group;
+                const done = onceDeferred(() =>
+                    async.eachSeries(group, finishDestination, () => nextGroup())
+                );
+
+                if (first.error) {
+                    return done();
+                }
+                if (trackPending) {
+                    //  A packet in outbound is delivered whatever happens to
+                    //  the next one: a partial failure leaves owed only what
+                    //  did not go out.
+                    first.onPacketsDelivered = files =>
+                        group.forEach(dest =>
+                            self.clearEchoMailExportPending(
+                                dest,
+                                dest.writer ? dest.writer.messageIdsIn(files) : []
+                            )
+                        );
+                }
+                const finish = err => {
+                    group.forEach(dest => {
+                        dest.error = err || null;
+                    });
+                    return done();
+                };
+                try {
+                    self.deliverEchoMailPackets(
+                        first,
+                        group.flatMap(dest => dest.exportedFiles || []),
+                        finish
+                    );
+                } catch (e) {
+                    return finish(e);
+                }
+            },
+            () => cb(null)
         );
     };
 
@@ -2368,11 +2394,16 @@ function FTNMessageScanTossModule() {
         uplinks,
         cb
     ) {
-        return self.exportEchoMailEntriesToUplinks(
+        const batch = self.createEchoMailBatch(
             messageUuids.map(uuid => ({ uuid, uplinks })),
             areaConfig,
-            uplinks,
-            cb
+            uplinks
+        );
+        self.exportEchoMailToDestinations(
+            batch.destinations,
+            batch.items,
+            () => cb(self.echoMailBatchError(batch)),
+            { trackPending: true }
         );
     };
 
@@ -2386,24 +2417,14 @@ function FTNMessageScanTossModule() {
     //  exportEchoMailToDestinations), so an uplink that fails here is retried
     //  by the next export scan -- and only that uplink.
     //
-    this.exportEchoMailEntriesToUplinks = function (
-        entries,
-        areaConfig,
-        uplinkOrder,
-        cb
-    ) {
-        //  One uplink failing must not abandon the rest, but it must not pass
-        //  for success either: the caller advances the area's last scan ID on
-        //  a clean return, and doing that after a failed uplink is what turns
-        //  a recoverable error into mail nobody ever sees again.
+    this.createEchoMailBatch = function (entries, areaConfig, uplinkOrder) {
         const logInfo = { areaTag: areaConfig.tag, network: areaConfig.network };
         const wanted = new Set(entries.flatMap(e => e.uplinks));
         const destinations = uplinkOrder
             .filter(uplink => wanted.has(uplink))
             .map(uplink =>
                 self.createEchoMailDestination(uplink, areaConfig.network, logInfo)
-            )
-            .filter(Boolean);
+            );
 
         const items = entries
             .map(entry => ({
@@ -2412,26 +2433,26 @@ function FTNMessageScanTossModule() {
             }))
             .filter(item => item.destinations.length > 0);
 
-        self.exportEchoMailToDestinations(
-            destinations,
-            items,
-            () => {
-                const failedUplinks = destinations
-                    .filter(dest => dest.error)
-                    .map(dest => dest.uplink);
-                if (failedUplinks.length > 0) {
-                    return cb(
-                        Errors.General(
-                            `Failed exporting to ${failedUplinks.join(
-                                ', '
-                            )}; messages will be retried`
-                        )
-                    );
-                }
-                return cb(null);
-            },
-            { trackPending: true }
-        );
+        return { destinations, items };
+    };
+
+    //
+    //  One uplink failing must not abandon the rest, but it must not pass for
+    //  success either: the export scan advances the area's last scan ID on a
+    //  clean result, and doing that after a failed uplink is what turns a
+    //  recoverable error into mail nobody ever sees again.
+    //
+    this.echoMailBatchError = function (batch) {
+        const failedUplinks = batch.destinations
+            .filter(dest => dest.error)
+            .map(dest => dest.uplink);
+        return failedUplinks.length > 0
+            ? Errors.General(
+                  `Failed exporting to ${failedUplinks.join(
+                      ', '
+                  )}; messages will be retried`
+              )
+            : null;
     };
 
     this.setReplyToMsgIdFtnReplyKludge = function (message, cb) {
@@ -4572,6 +4593,9 @@ function FTNMessageScanTossModule() {
     //  left waiting -- including when only '~' lines remain, as a session
     //  does after sending the last entry.
     //
+    //  Never fails: |cb| gets (null, { busy }), |busy| being true when the node
+    //  was locked and nothing was done.
+    //
     this.scrubFlowFileRefs = function (flowFilePath, targetPath, cb) {
         withFlowFileLock(
             flowFilePath,
@@ -4679,7 +4703,8 @@ function FTNMessageScanTossModule() {
                     .catch(err => done(err));
             },
             err => {
-                if (err && isBusyError(err)) {
+                const busy = isBusyError(err);
+                if (busy) {
                     //  The superseded file stays queued for this downlink.
                     Log.warn(
                         { path: flowFilePath, file: paths.basename(targetPath) },
@@ -4691,7 +4716,7 @@ function FTNMessageScanTossModule() {
                         'Failed dequeuing superseded file'
                     );
                 }
-                return cb(null); //  never fatal
+                return cb(null, { busy }); //  never fatal
             }
         );
     };
@@ -4699,6 +4724,10 @@ function FTNMessageScanTossModule() {
     //
     //  Dequeue a file this TIC replaces from every downlink that has not yet
     //  received it. See scrubFlowFileRefs().
+    //
+    //  Every flavour the mailer sends from is checked, not only the one
+    //  configured now: the old file may have been queued before exportType was
+    //  changed.
     //
     //  The name we scrub is |oldFileName| from our own database, found by
     //  findExistingItem() under the allowReplace flag and constrained to the
@@ -4746,15 +4775,41 @@ function FTNMessageScanTossModule() {
                     _.get(nodeConfig, 'tic.exportType') || self.getExportType(nodeConfig)
                 ).toLowerCase();
 
-                const flowFilePath = self.getOutgoingFlowFileName(
-                    self.ticOutboundDirForDownlink(addr),
-                    addr,
-                    'ref',
+                const flavours = [
                     exportType,
-                    nodeConfig.fileCase || 'lower'
-                );
+                    ...FLOW_FILE_FLAVOURS.filter(f => f !== exportType[0]),
+                ];
 
-                self.scrubFlowFileRefs(flowFilePath, oldPath, () => nextDownlink(null));
+                async.eachSeries(
+                    flavours,
+                    (flavour, nextFlavour) => {
+                        const flowFilePath = self.getOutgoingFlowFileName(
+                            self.ticOutboundDirForDownlink(addr),
+                            addr,
+                            'ref',
+                            flavour,
+                            nodeConfig.fileCase || 'lower'
+                        );
+
+                        //  Scrubbing takes the node's lock, and waits for it when
+                        //  the node is busy: not for a file that is not there.
+                        fs.access(flowFilePath, err => {
+                            if (err && 'ENOENT' === err.code) {
+                                return nextFlavour(null);
+                            }
+                            //  The lock is the node's, not the flow file's: once
+                            //  busy, the other flavours would only wait again.
+                            //  null and not false, which would end the series
+                            //  without calling back.
+                            self.scrubFlowFileRefs(
+                                flowFilePath,
+                                oldPath,
+                                (err, { busy }) => nextFlavour(busy || null)
+                            );
+                        });
+                    },
+                    () => nextDownlink(null)
+                );
             },
             () => cb(null)
         );
@@ -5507,125 +5562,153 @@ function FTNMessageScanTossModule() {
             areaTag => Message.WellKnownAreaTags.Private !== areaTag
         );
 
-        async.each(
-            areaTags,
-            (areaTag, nextArea) => {
-                const areaConfig = config.messageNetworks.ftn.areas[areaTag];
-                if (!this.isAreaConfigValid(areaConfig)) {
-                    return nextArea();
+        const getNewMailRows = (areaTag, cb) =>
+            self.getAreaLastScanId(areaTag, ScanToss.Export, (err, lastScanId) => {
+                if (err) {
+                    return cb(err);
                 }
+                let msgRows;
+                try {
+                    msgRows = msgDb.prepare(getNewUuidsSql).all(areaTag, lastScanId);
+                } catch (e) {
+                    return cb(e);
+                }
+                return cb(null, msgRows);
+            });
 
-                //
-                //  For each message that is newer than that of the last scan
-                //  we need to export to each configured associated uplink(s)
-                //
-                async.waterfall(
-                    [
-                        function retryPending(callback) {
-                            return self.retryPendingEchoMailExport(
-                                areaTag,
-                                areaConfig,
-                                () => callback(null)
-                            );
-                        },
-                        function getLastScanId(callback) {
-                            self.getAreaLastScanId(areaTag, ScanToss.Export, callback);
-                        },
-                        function getNewUuids(lastScanId, callback) {
-                            let rows;
-                            try {
-                                rows = msgDb
-                                    .prepare(getNewUuidsSql)
-                                    .all(areaTag, lastScanId);
-                            } catch (err) {
-                                return callback(err);
-                            }
-                            if (0 === rows.length) {
-                                let nothingToDoErr = new Error('Nothing to do!');
-                                nothingToDoErr.noRows = true;
-                                return callback(nothingToDoErr);
-                            }
-                            return callback(null, rows);
-                        },
-                        function exportToConfiguredUplinks(msgRows, callback) {
-                            const uuidsOnly = msgRows.map(r => r.message_uuid); //  convert to array of UUIDs only
-                            self.exportEchoMailMessagesToUplinks(
-                                uuidsOnly,
-                                areaConfig,
-                                areaConfig.uplinks,
-                                err => {
-                                    const newLastScanId =
-                                        msgRows[msgRows.length - 1].message_id;
-
-                                    if (err) {
-                                        //  The scan ID is deliberately not
-                                        //  advanced: |callback| is about to
-                                        //  short-circuit the waterfall past
-                                        //  updateLastScanId so these messages
-                                        //  come round again next scan.
-                                        //
-                                        //  Those that went out to some uplink
-                                        //  are now flagged and come round as
-                                        //  retries, to the uplinks that
-                                        //  missed them; those that went out
-                                        //  to none are still unflagged and
-                                        //  come round here, to every uplink.
-                                        Log.warn(
-                                            {
-                                                areaTag: areaTag,
-                                                messages: msgRows.length,
-                                                error: err.message,
-                                            },
-                                            'Export incomplete; will retry'
-                                        );
-                                    } else {
-                                        Log.info(
-                                            {
-                                                areaTag: areaTag,
-                                                messagesExported: msgRows.length,
-                                                newLastScanId: newLastScanId,
-                                            },
-                                            'Export complete'
-                                        );
-                                    }
-
-                                    callback(err, newLastScanId);
-                                }
-                            );
-                        },
-                        function updateLastScanId(newLastScanId, callback) {
-                            self.setAreaLastScanId(
-                                areaTag,
-                                ScanToss.Export,
-                                newLastScanId,
-                                callback
-                            );
-                        },
-                    ],
-                    () => {
-                        return nextArea();
+        const createNewMailBatch = (areaTag, areaConfig, msgRows) => {
+            return {
+                ...self.createEchoMailBatch(
+                    msgRows.map(r => ({
+                        uuid: r.message_uuid,
+                        uplinks: areaConfig.uplinks,
+                    })),
+                    areaConfig,
+                    areaConfig.uplinks
+                ),
+                finish: (err, next) => {
+                    if (err) {
+                        //  The scan ID is deliberately not advanced, so these
+                        //  messages come round again next scan.
+                        //
+                        //  Those that went out to some uplink are now flagged
+                        //  and come round as retries, to the uplinks that
+                        //  missed them; those that went out to none are still
+                        //  unflagged and come round here, to every uplink.
+                        Log.warn(
+                            { areaTag, messages: msgRows.length, error: err.message },
+                            'Export incomplete; will retry'
+                        );
+                        return next();
                     }
-                );
-            },
+
+                    const newLastScanId = msgRows[msgRows.length - 1].message_id;
+                    Log.info(
+                        { areaTag, messagesExported: msgRows.length, newLastScanId },
+                        'Export complete'
+                    );
+                    return self.setAreaLastScanId(
+                        areaTag,
+                        ScanToss.Export,
+                        newLastScanId,
+                        next
+                    );
+                },
+            };
+        };
+
+        //
+        //  Each area's mail is packetised on its own, so that a message that
+        //  cannot be exported holds back only its own area. Delivery is for
+        //  the whole scan, so that an uplink gets one bundle and not one per
+        //  area.
+        //
+        const batches = [];
+        const claimed = [];
+        const options = { trackPending: true };
+
+        async.series(
+            [
+                function writePackets(callback) {
+                    async.each(
+                        areaTags,
+                        (areaTag, nextArea) => {
+                            const areaConfig = config.messageNetworks.ftn.areas[areaTag];
+                            if (!self.isAreaConfigValid(areaConfig)) {
+                                return nextArea();
+                            }
+
+                            getNewMailRows(areaTag, (err, msgRows) => {
+                                if (err) {
+                                    Log.warn(
+                                        { areaTag, error: err.message },
+                                        'Could not read new EchoMail'
+                                    );
+                                }
+
+                                const areaBatches = [
+                                    self.getPendingEchoMailBatch(areaTag, areaConfig),
+                                    msgRows &&
+                                        msgRows.length > 0 &&
+                                        createNewMailBatch(areaTag, areaConfig, msgRows),
+                                ].filter(Boolean);
+                                batches.push(...areaBatches);
+
+                                async.eachSeries(
+                                    areaBatches,
+                                    (batch, nextBatch) =>
+                                        self.writeEchoMailPackets(
+                                            batch.destinations,
+                                            batch.items,
+                                            claimed,
+                                            () => nextBatch(),
+                                            options
+                                        ),
+                                    () => nextArea()
+                                );
+                            });
+                        },
+                        callback
+                    );
+                },
+                function deliver(callback) {
+                    self.deliverEchoMailDestinations(
+                        batches.flatMap(batch => batch.destinations),
+                        callback,
+                        options
+                    );
+                },
+                function finish(callback) {
+                    async.eachSeries(
+                        batches,
+                        (batch, nextBatch) =>
+                            batch.finish(self.echoMailBatchError(batch), () =>
+                                nextBatch()
+                            ),
+                        callback
+                    );
+                },
+            ],
             err => {
+                claimed.forEach(stem => self.claimedPacketStems.delete(stem));
                 return cb(err);
             }
         );
     };
 
     //
-    //  Send each message of |areaTag| that is still owed to some uplink to the
-    //  uplinks owed it. Before the scan's new mail, so that every uplink gets
-    //  an area's messages in order, and in a call of its own, so that a
+    //  Each message of |areaTag| that is still owed to some uplink, for the
+    //  uplinks owed it. Written before the scan's new mail, so that every uplink
+    //  gets an area's messages in order, and in a batch of its own, so that a
     //  message that fails every time for an uplink holds back only that
     //  uplink's retries, not its new mail.
     //
     //  The export scan's query cannot select these: the Exported bit is
     //  written as soon as a message goes to its first destination. Each
     //  carries one ftn_export_pending row per uplink still owed it (see
-    //  exportEchoMailEntriesToUplinks), so the retry goes to those uplinks
-    //  only, and reuses the MSGID stored with the bit. No watermark: the rows
-    //  are the whole of the retry state.
+    //  createEchoMailBatch), so the retry goes to those uplinks only, and
+    //  reuses the MSGID stored with the bit. No watermark: the rows are the
+    //  whole of the retry state.
     //
     //  An owed uplink that cannot be sent to -- no longer in the area's
     //  uplinks, spelled differently there now, or without a node entry -- is
@@ -5633,7 +5716,7 @@ function FTNMessageScanTossModule() {
     //  silently lose the mail if the edit were a mistake. It is warned about
     //  on every scan instead, since the rows wait for the config to change.
     //
-    this.retryPendingEchoMailExport = function (areaTag, areaConfig, cb) {
+    this.getPendingEchoMailBatch = function (areaTag, areaConfig) {
         let rows;
         try {
             rows = msgDb
@@ -5651,20 +5734,17 @@ function FTNMessageScanTossModule() {
                 { areaTag, error: err.message },
                 'Could not read EchoMail owed to uplinks'
             );
-            return cb(null);
+            return undefined;
         }
         if (0 === rows.length) {
-            return cb(null);
+            return undefined;
         }
 
         const configured = areaConfig.uplinks;
         const entries = [];
         const stranded = { uplinks: new Set(), messages: new Set() };
         rows.forEach(row => {
-            if (
-                !configured.includes(row.uplink) ||
-                !self.getNodeConfigByAddress(row.uplink)
-            ) {
+            if (!configured.includes(row.uplink)) {
                 stranded.uplinks.add(row.uplink);
                 stranded.messages.add(row.message_uuid);
                 return;
@@ -5684,19 +5764,17 @@ function FTNMessageScanTossModule() {
                     uplinks: Array.from(stranded.uplinks),
                     messages: stranded.messages.size,
                 },
-                "EchoMail owed to uplinks this area cannot send to is not being sent: list each uplink in the area's uplinks exactly as logged here, with a nodes entry, or it is never sent"
+                "EchoMail owed to uplinks this area cannot send to is not being sent: list each uplink in the area's uplinks exactly as logged here, or it is never sent"
             );
         }
         if (0 === entries.length) {
-            return cb(null);
+            return undefined;
         }
 
         const uplinks = _.uniq(entries.flatMap(e => e.uplinks));
-        return self.exportEchoMailEntriesToUplinks(
-            entries,
-            areaConfig,
-            configured,
-            err => {
+        return {
+            ...self.createEchoMailBatch(entries, areaConfig, configured),
+            finish: (err, next) => {
                 if (err) {
                     Log.warn(
                         {
@@ -5713,9 +5791,9 @@ function FTNMessageScanTossModule() {
                         'Export retry complete'
                     );
                 }
-                return cb(null);
-            }
-        );
+                return next();
+            },
+        };
     };
 
     //
@@ -6012,9 +6090,7 @@ function FTNMessageScanTossModule() {
                     `(relay: ${Array.from(group.areas.keys()).join(', ')})`;
 
                 //  One export call per network, for every group of it that
-                //  has something to send. A group whose uplink has no node
-                //  configuration gets no destination: nothing to do, not a
-                //  failure, as it always has been.
+                //  has something to send.
                 const destinationByGroup = new Map();
                 const groupByDestination = new Map();
                 groupList
@@ -6029,10 +6105,8 @@ function FTNMessageScanTossModule() {
                             },
                             { relay: true }
                         );
-                        if (dest) {
-                            destinationByGroup.set(group, dest);
-                            groupByDestination.set(dest, group);
-                        }
+                        destinationByGroup.set(group, dest);
+                        groupByDestination.set(dest, group);
                     });
 
                 //  Log the outcome of a group that had mail and move its
