@@ -170,7 +170,7 @@ describe('BinkP inbound file names', () => {
                 file('sub/outside.pkt', 'NOT STORED'),
                 file('second.pkt', 'SECOND'),
             ],
-            { pipeline: true, noEofFrame: true }
+            { pipeline: true }
         );
 
         assert.deepEqual(seen.incoming, ['first.pkt', 'second.pkt']);
