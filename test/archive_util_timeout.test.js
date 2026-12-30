@@ -288,6 +288,61 @@ describe('ArchiveUtil archiver time limits', function () {
             });
         });
 
+        it('does not swallow an exception thrown by the callback (#1470)', done => {
+            //  node-pty mostly reports an exit from its native callback, where
+            //  Node drops a throw (DEP0168); several runs make sure that path
+            //  is taken at least once
+            const runs = 5;
+            const mochaHandlers = process.listeners('uncaughtException');
+            process.removeAllListeners('uncaughtException');
+
+            let raised = 0;
+            const restore = () => {
+                process.removeListener('uncaughtException', onUncaught);
+                mochaHandlers.forEach(h => process.on('uncaughtException', h));
+            };
+            const onUncaught = e => {
+                if (!/thrown by the callback/.test(e.message)) {
+                    restore();
+                    return done(e);
+                }
+                ++raised;
+                return next();
+            };
+            process.on('uncaughtException', onUncaught);
+
+            let started = 0;
+            const next = () => {
+                if (started === runs) {
+                    restore();
+                    try {
+                        assert.equal(raised, runs);
+                    } catch (e) {
+                        return done(e);
+                    }
+                    return done();
+                }
+                ++started;
+                util.extractTo(archive('ok'), dir, FakeType, ['FILE_ID.DIZ'], err => {
+                    assert.ifError(err);
+                    throw new Error('thrown by the callback');
+                });
+                //  a dropped throw leaves the run waiting here
+                const pending = started;
+                setTimeout(() => {
+                    if (raised < pending && started === pending) {
+                        restore();
+                        done(
+                            new Error(
+                                `run ${pending}: the throw was swallowed, not raised`
+                            )
+                        );
+                    }
+                }, 3000).unref();
+            };
+            next();
+        });
+
         it('takes the older spawnHandler(proc, action, cb) form', done => {
             const proc = pty.spawn(process.execPath, [FakeArchiver, archive('ok')], {});
             util.spawnHandler(proc, 'Extraction', err => {
@@ -334,13 +389,14 @@ describe('ArchiveUtil archiver time limits', function () {
                 'application/zip',
                 ['FILE_ID.DIZ'],
                 err => {
+                    //  no check that nothing was written: ZipCrypto tells a
+                    //  wrong password by one check byte, so about one run in
+                    //  256 unzip takes the stand-in password, writes garbage
+                    //  and then fails the CRC check (exit 2) (#1470)
                     assert.ok(err);
                     assert.doesNotMatch(err.message, /timed out/);
+                    assert.match(err.message, /Extraction failed with exit code/);
                     assert.ok(Date.now() - started < 3000);
-                    assert.equal(
-                        fs.existsSync(paths.join(dir, 'out', 'FILE_ID.DIZ')),
-                        false
-                    );
                     done();
                 }
             );

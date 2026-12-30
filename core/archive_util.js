@@ -278,7 +278,13 @@ function watchArchiverRun(proc, { action, archivePath, onData }, cb) {
 
     proc.onExit(exitEvent => {
         exited = true;
-        return finish(null, exitEvent);
+        clearTimeout(idleTimer);
+        clearTimeout(maxTimer);
+        //  node-pty often reports the exit from inside its native callback,
+        //  where Node drops an exception (DEP0168) rather than raising it:
+        //  one thrown by |cb| or what it calls would vanish, and the caller
+        //  would never hear back. Report the exit from a fresh turn instead.
+        setImmediate(() => finish(null, exitEvent));
     });
 }
 
