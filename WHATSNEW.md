@@ -7,6 +7,8 @@ The beta releases, 0.6.3-beta and older, are in [WHATSNEW-ARCHIVE.md](WHATSNEW-A
 
 _Merged since the last release: on `master` now, and in the next release._
 
+* **An error after an archiver run is no longer lost** ([#1470](https://github.com/NuSkooler/enigma-bbs/issues/1470)). The end of an archiver run is often reported from inside the terminal library's native code, where Node.js drops an exception instead of raising it. An error thrown while handling the result, such as a bug in an upload or FTN import step, was lost without a trace, and that step never finished. The result is now handled outside that native code, so such an error is raised and logged like any other. No action needed.
+
 * **A sign works in number formats for whole numbers.** A format such as `{n:+d}`, `{n: d}` or `{n:-6d}` was rejected, and the plain number came out without the sign or the width. It now gives `+5`, ` 5` and `     5`. No action needed. Thanks to ardazeybek-dev for the fix.
 
 * **EchoMail is sent to every uplink of an area, whether or not it has a `nodes` entry** ([#1444](https://github.com/NuSkooler/enigma-bbs/issues/1444)). An uplink named in an area but matched by no entry in `scannerTossers.ftn_bso.nodes` was sent nothing, and nothing said so: the log reported the export and the relay as complete, and the messages were never offered to it again. It now gets the defaults of an empty entry: bare packets, no packet password. If you list an address in `uplinks` that should not be sent mail, take it out. No other action needed. Thanks to baconlive for the fix.
