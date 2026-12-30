@@ -106,6 +106,9 @@ function makeTransfer(client, extra = {}) {
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+//  the exit is handled a turn after node-pty reports it (#1473)
+const exitHandled = () => new Promise(resolve => setImmediate(resolve));
+
 const TimedOut = Symbol('timed out');
 function withDeadline(promise, ms) {
     return Promise.race([
@@ -291,6 +294,7 @@ describe('File transfer: a failed transfer with the caller still connected (#140
 
         try {
             proc.exit(1);
+            await exitHandled();
             assert.ok(pending.size > 0, 'expected the drain to set timers');
             assert.equal(Events.listenerCount(DisconnectEvent), baseline + 1);
 
@@ -324,7 +328,8 @@ describe('File transfer: a failed transfer with the caller still connected (#140
         const done = start(makeTransfer(client, { abortDrainQuietMs: 5000 }));
 
         proc.exit(0);
-        //  in the same tick as the exit, as before
+        //  as soon as the exit is handled, with no drain
+        await exitHandled();
         assert.deepEqual(client.events, ['temporary', 'restore', 'callback']);
 
         const { err } = await done;
@@ -339,6 +344,7 @@ describe('File transfer: a failed transfer with the caller still connected (#140
 
         Events.emit(DisconnectEvent, { client, connectionCount: 0 });
         proc.exit(0, os.constants.signals.SIGHUP);
+        await exitHandled();
         assert.deepEqual(client.events, ['temporary', 'restore', 'callback']);
 
         const { err } = await done;
@@ -353,6 +359,7 @@ describe('File transfer: a failed transfer with the caller still connected (#140
 
         client.clientEnded = true;
         proc.exit(1);
+        await exitHandled();
         assert.deepEqual(client.events, ['temporary', 'restore', 'callback']);
 
         const { err } = await done;

@@ -94,6 +94,23 @@ describe('Door: kill on hang-up', () => {
         await exited;
     });
 
+    it('does not kill a door that has exited, before its exit is handled (#1473)', async () => {
+        const baseline = Events.listenerCount(DisconnectEvent);
+        const client = makeClient('node1-session');
+        const { exited } = await runStdioDoor(client, fakePty);
+
+        //  the exit is handled a turn after node-pty reports it; the caller
+        //  hangs up in between
+        fakePty.exit();
+        Events.emit(DisconnectEvent, {
+            client: { session: { uniqueId: 'node1-session' } },
+        });
+        assert.equal(fakePty.killed, 0, 'a hang-up killed the door after it exited');
+        assert.equal(Events.listenerCount(DisconnectEvent), baseline);
+
+        await exited;
+    });
+
     it('stops listening when the door exits by itself', async () => {
         const baseline = Events.listenerCount(DisconnectEvent);
         const { exited } = await runStdioDoor(makeClient('node1-session'), fakePty);
