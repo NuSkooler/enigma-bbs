@@ -1106,6 +1106,17 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
                 .get(areaTag);
             return row ? row.message_id : undefined;
         };
+        //  a system database that fails to answer, then answers again
+        const breakSubscriptions = () => {
+            require('../core/database.js').dbs.system = {
+                prepare() {
+                    throw new Error('disk I/O error');
+                },
+            };
+        };
+        const mendSubscriptions = () => {
+            require('../core/database.js').dbs.system = systemDb;
+        };
         const unreadable = () =>
             logged.filter(a => /subscriptions could not be read; area left/.test(a[1]));
 
@@ -1113,13 +1124,13 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
             const root = await freshRoot('unreadable-export');
             const local = await addLocal();
 
-            systemDb.exec('ALTER TABLE ftn_area_subscription RENAME TO gone;');
+            breakSubscriptions();
             assert.ok(!(await runExport(root)));
             assert.deepEqual(await flowFilesIn(root), [], 'nothing went to anybody');
             assert.equal(exportScanId('relay_area'), undefined, 'the watermark stayed');
             assert.ok(unreadable().length > 0);
 
-            systemDb.exec('ALTER TABLE gone RENAME TO ftn_area_subscription;');
+            mendSubscriptions();
             assert.ok(!(await runExport(root)));
             assert.ok((await flowFilesIn(root)).includes(flowName(SUBSCRIBER)));
             assert.equal(exportScanId('relay_area'), local.messageId);
@@ -1132,13 +1143,13 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
             const fresh = await addImported({ origin: HUB, seenBy: '218/701' });
             const before = relayScanId('relay_area', PEER);
 
-            systemDb.exec('ALTER TABLE ftn_area_subscription RENAME TO gone;');
+            breakSubscriptions();
             assert.ok(!(await runRelay(root)));
             assert.deepEqual(await flowFilesIn(root), []);
             assert.equal(relayScanId('relay_area', PEER), before, 'no watermark moved');
             assert.ok(unreadable().length > 0);
 
-            systemDb.exec('ALTER TABLE gone RENAME TO ftn_area_subscription;');
+            mendSubscriptions();
             assert.ok(!(await runRelay(root)));
             assert.ok((await flowFilesIn(root)).includes(flowName(SUBSCRIBER)));
             assert.equal(relayScanId('relay_area', SUBSCRIBER), fresh.messageId);

@@ -132,8 +132,8 @@ const subscribedStatements = new WeakMap();
 
 //
 //  Addresses subscribed to |areaTag| (the FTN tag) of |network|, in the
-//  order they subscribed. Without a system database there are none. When
-//  the table cannot be read it throws: "no subscribers" and "could not
+//  order they subscribed. Without a system database, or in one that has no
+//  such table, there are none. When the table cannot be read it throws: "no subscribers" and "could not
 //  look" are different answers to a scan that moves a watermark on.
 //
 function subscribedAddresses(kind, network, areaTag, db = systemDb()) {
@@ -143,12 +143,25 @@ function subscribedAddresses(kind, network, areaTag, db = systemDb()) {
 
     let statement = subscribedStatements.get(db);
     if (!statement) {
-        statement = db.prepare(
-            `SELECT address
-            FROM ftn_area_subscription
-            WHERE kind = ? AND network = ? AND area_tag = ?
-            ORDER BY rowid;`
-        );
+        try {
+            statement = db.prepare(
+                `SELECT address
+                FROM ftn_area_subscription
+                WHERE kind = ? AND network = ? AND area_tag = ?
+                ORDER BY rowid;`
+            );
+        } catch (err) {
+            //
+            //  A system database that was never given the table holds no
+            //  subscription: core/database.js creates it whenever it opens
+            //  one, so this is a database made by hand, as tests make them.
+            //  It is "no subscribers", not "could not look".
+            //
+            if (/no such table: ftn_area_subscription/.test(err.message)) {
+                return [];
+            }
+            throw err;
+        }
         subscribedStatements.set(db, statement);
     }
     return statement.all(kind, network, areaTag).map(row => row.address);

@@ -182,11 +182,23 @@ describe('ftn_area_links — links of FTN areas held in the database (#752)', ()
     });
 
     it('says so, rather than answer without them, when the table cannot be read', () => {
-        const empty = new Database(':memory:'); //  no table
+        const broken = {
+            prepare() {
+                throw new Error('disk I/O error');
+            },
+        };
         const area = config.messageNetworks.ftn.areas.fsx_gen;
-        assert.throws(() => links.echoLinksOf(area, empty), /no such table/);
-        assert.throws(() => links.hasEchoSubscribers(area, empty), /no such table/);
-        empty.close();
+        assert.throws(() => links.echoLinksOf(area, broken), /disk I\/O error/);
+        assert.throws(() => links.hasEchoSubscribers(area, broken), /disk I\/O error/);
+    });
+
+    it('has no subscribers in a system database that was never given the table', () => {
+        //  as the databases other tests make by hand, and leave installed
+        const bare = new Database(':memory:');
+        const area = config.messageNetworks.ftn.areas.fsx_gen;
+        assert.deepEqual(links.echoLinksOf(area, bare), [HUB]);
+        assert.equal(links.hasEchoSubscribers(area, bare), false);
+        bare.close();
     });
 
     it('has no subscribers to add without a system database', () => {
