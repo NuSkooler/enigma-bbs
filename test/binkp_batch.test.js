@@ -148,10 +148,10 @@ describe('BinkpSession — M_EOB waits for the files sent (#1087)', function () 
         const onComplete = (peer, file) => {
             setTimeout(() => {
                 eobSeen.push(peer.framesIn.some(f => f.cmd === Commands.M_EOB));
-                const { cmd, offset } = pending.shift();
+                const { cmd, offset, drift = 0 } = pending.shift();
                 peer._send(
                     cmd,
-                    `${file.name} ${file.size} ${file.timestamp}${offset || ''}`
+                    `${file.name} ${file.size} ${file.timestamp + drift}${offset || ''}`
                 );
             }, 50);
             return 'none';
@@ -164,6 +164,12 @@ describe('BinkpSession — M_EOB waits for the files sent (#1087)', function () 
         ['an M_GOT', [got]],
         ['an M_SKIP', [{ cmd: Commands.M_SKIP }]],
         ['an M_GET and the M_GOT after it', [{ cmd: Commands.M_GET, offset: ' 0' }, got]],
+        ['an M_GOT with another timestamp', [{ ...got, drift: 1 }]],
+        ['an M_SKIP with another timestamp', [{ cmd: Commands.M_SKIP, drift: 1 }]],
+        [
+            'an M_GET with another timestamp',
+            [{ cmd: Commands.M_GET, offset: ' 0', drift: 1 }, got],
+        ],
     ];
 
     for (const [what, replies] of cases) {
@@ -198,6 +204,27 @@ describe('BinkpSession — M_EOB waits for the files sent (#1087)', function () 
             assert.equal(peer.batches[1], 2, 'both sides count the last batch as empty');
         });
     }
+
+    it('takes no file for an M_GOT that could be for two', async () => {
+        const { session } = await makeScriptedPair({ opts: [] });
+        const sent = [];
+        session.on('file-sent', (name, size, timestamp) => sent.push(timestamp));
+        for (const timestamp of [100, 200]) {
+            session._pendingGots.set(['a.pkt', 5, timestamp].join('\0'), {
+                name: 'a.pkt',
+                size: 5,
+                timestamp,
+                disposition: 'keep',
+            });
+        }
+
+        session._onGot('a.pkt 5 300');
+        assert.deepEqual(sent, []);
+
+        session._onGot('a.pkt 5 200');
+        session._onGot('a.pkt 5 300');
+        assert.deepEqual(sent, [200, 100]);
+    });
 });
 
 describe('BinkpSession — batching against older peers', function () {
