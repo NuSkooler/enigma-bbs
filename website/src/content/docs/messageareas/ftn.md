@@ -149,6 +149,8 @@ You can import `AREAS.BBS` or FTN style `.NA` files using [oputil](../admin/oput
 
 An area's `uplinks` are the links the operator configured. ENiGMA½ can also hold links for an area in its system database: a node that subscribed to the area itself is recorded there, since `config.hjson` is the operator's and is never rewritten. An area is then linked to its configured `uplinks` **and** to the nodes subscribed to it, and both are treated alike: mail is exported and [relayed](#relaying-echomail-points-and-sub-hubs) to them, and they are named in `SEEN-BY`. The `uplinks` in the configuration are never changed.
 
+What a subscriber gets is what any link of the area gets: the messages users write on the board always, and the mail that comes in from the rest of the network only when the area has `relay: true`. An area with no `uplinks` at all, such as one [created automatically](#automatic-area-creation), is exported to its subscribers too.
+
 A subscription is recorded by network and by the area's FTN `tag`, not by the local area tag, so renaming an area locally keeps its subscribers.
 
 :::note
@@ -160,7 +162,7 @@ Because these links are in no configuration file, they are shown in two places:
 * At startup the log says how many subscriptions the database adds to the configured links.
 * [`oputil mb subs list`](../admin/oputil.md#message-base-management) lists them: network, area, address, when each was added and by what.
 
-`oputil mb subs rm NETWORK AREA_TAG ADDRESS --yes` removes one. What was kept for the link goes with it: its relay watermark, so that a node that subscribes again starts from current mail and is not sent everything since it left, and the record of mail it was still owed. A link that is in the area's `uplinks` is not a subscription and is removed by editing the configuration.
+`oputil mb subs rm NETWORK AREA_TAG ADDRESS --yes` removes one. What was kept for the link goes with it: its relay watermark, so that a node that subscribes again starts from current mail and is not sent everything since it left, and the record of mail it was still owed. The same is cleared again when a node subscribes, so a subscription always starts from current mail, whatever a running board wrote in between. A link that is in the area's `uplinks` is not a subscription and is removed by editing the configuration.
 
 When an area is taken out of the configuration its subscriptions are kept, so that putting the area back brings its subscribers back. Meanwhile they are not used, the startup log names them, and `oputil mb subs prune --yes` removes them.
 

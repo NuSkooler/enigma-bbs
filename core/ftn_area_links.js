@@ -127,48 +127,48 @@ function defaultZoneOf(networkName) {
     return key ? networks[key].defaultZone : undefined;
 }
 
-let warnedUnreadable = false;
+//  db -> its prepared lookup: this runs once per message and destination
+const subscribedStatements = new WeakMap();
 
 //
-//  Addresses subscribed to |areaTag| (the FTN tag) of |network|, oldest
-//  first. Reading must never break an export: without a system database, or
-//  when the table cannot be read, there are no subscribers, and it is said
-//  once.
+//  Addresses subscribed to |areaTag| (the FTN tag) of |network|, in the
+//  order they subscribed. Without a system database there are none. When
+//  the table cannot be read it throws: "no subscribers" and "could not
+//  look" are different answers to a scan that moves a watermark on.
 //
 function subscribedAddresses(kind, network, areaTag, db = systemDb()) {
     if (!db || !_.isString(network) || !_.isString(areaTag)) {
         return [];
     }
 
-    try {
-        return db
-            .prepare(
-                `SELECT address
-                FROM ftn_area_subscription
-                WHERE kind = ? AND network = ? AND area_tag = ?
-                ORDER BY added_timestamp, rowid;`
-            )
-            .all(kind, network, areaTag)
-            .map(row => row.address);
-    } catch (err) {
-        if (!warnedUnreadable) {
-            warnedUnreadable = true;
-            const log = require('./logger.js').log;
-            if (log) {
-                log.warn(
-                    { error: err.message },
-                    'FTN area subscriptions could not be read; only the configured links are used'
-                );
-            }
-        }
-        return [];
+    let statement = subscribedStatements.get(db);
+    if (!statement) {
+        statement = db.prepare(
+            `SELECT address
+            FROM ftn_area_subscription
+            WHERE kind = ? AND network = ? AND area_tag = ?
+            ORDER BY rowid;`
+        );
+        subscribedStatements.set(db, statement);
     }
+    return statement.all(kind, network, areaTag).map(row => row.address);
+}
+
+//  Has anybody subscribed to this message area? Throws as above.
+function hasEchoSubscribers(areaConfig, db) {
+    return (
+        !!areaConfig &&
+        subscribedAddresses(Kinds.Echo, areaConfig.network, areaConfig.tag, db).length > 0
+    );
 }
 
 //
 //  Every link of a message area: the configured |uplinks|, as the operator
 //  wrote them, then the subscribed addresses that are not among them. Always
-//  a new array.
+//  a new array. Throws when the subscriptions cannot be read: a caller that
+//  is about to export then leaves the area for its next pass, since going on
+//  with the configured links alone would move the area's watermark past
+//  mail its subscribers never got.
 //
 function echoLinksOf(areaConfig, db) {
     const configured = configuredEchoLinks(areaConfig);
@@ -246,7 +246,7 @@ function listSubscriptions(filter = {}, db = systemDb()) {
             `SELECT kind, network, area_tag, address, flags, added_timestamp, added_by
             FROM ftn_area_subscription
             ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
-            ORDER BY kind, network, area_tag, added_timestamp, rowid;`
+            ORDER BY kind, network, area_tag, rowid;`
         )
         .all(...params)
         .map(rowToSubscription);
@@ -257,7 +257,14 @@ function listSubscriptions(filter = {}, db = systemDb()) {
 //  from, for the operator who later asks. Returns { added, address }:
 //  |added| is false when the row was already there.
 //
-function addSubscription({ kind, network, areaTag, address, addedBy }, db = systemDb()) {
+//  For a message area, what an earlier link of the same address left behind
+//  is cleared first (see clearEchoLinkState()), so the node starts from
+//  current mail. Not when the row is already there: that link is live.
+//
+function addSubscription(
+    { kind, network, areaTag, address, addedBy },
+    { db = systemDb(), msgDb = require('./database.js').dbs.message, config } = {}
+) {
     if (!db) {
         throw new Error('The system database is not open');
     }
@@ -273,6 +280,21 @@ function addSubscription({ kind, network, areaTag, address, addedBy }, db = syst
     const canonical = canonicalAddress(address);
     if (!canonical) {
         throw new Error(`"${address}" is not a full FTN address`);
+    }
+
+    const present = db
+        .prepare(
+            `SELECT 1 AS present
+            FROM ftn_area_subscription
+            WHERE kind = ? AND network = ? AND area_tag = ? AND address = ?;`
+        )
+        .get(kind, network, areaTag, canonical);
+    if (present) {
+        return { added: false, address: canonical };
+    }
+
+    if (Kinds.Echo === kind) {
+        clearEchoLinkState(network, areaTag, canonical, config || getConfig(), msgDb);
     }
 
     const { getISOTimestampString } = require('./database.js');
@@ -309,6 +331,20 @@ function localEchoAreasFor(network, areaTag, config = getConfig()) {
     );
 }
 
+//  Is |address| one of the links the operator configured for |areaConfig|?
+function isConfiguredEchoLink(areaConfig, address) {
+    const addr = address instanceof Address ? address : Address.fromString(address);
+    if (!addr) {
+        return false;
+    }
+    const configured = configuredEchoLinks(areaConfig)
+        .map(l => Address.fromString(l))
+        .filter(Boolean);
+    return addr.isAnyOf(configured, {
+        defaultZone: defaultZoneOf(_.get(areaConfig, 'network', '')),
+    });
+}
+
 //
 //  What the tosser keeps per link of a message area, and has to go with the
 //  link: its relay watermark, without which a node that subscribes again
@@ -318,42 +354,54 @@ function localEchoAreasFor(network, areaTag, config = getConfig()) {
 //  Left alone when the operator's own |uplinks| name the address as well:
 //  the link is still there, and so is what it is owed.
 //
+//  It is cleared when a subscription is removed and again when one is
+//  added. The second time is what makes the first safe: a board that is
+//  running can write a watermark at the end of a relay pass, or leave
+//  pending rows from a failed export, after the removal cleared them; and
+//  an area that had left the configuration when its subscription went has
+//  no local tag to clear under. A node that subscribes starts from current
+//  mail either way.
+//
+//  Returns { watermarks, pending, stillConfigured, areas }, |areas| being
+//  how many local areas carry the tag.
+//
 function clearEchoLinkState(network, areaTag, address, config, msgDb) {
-    const cleared = { watermarks: 0, pending: 0, stillConfigured: false };
+    const cleared = { watermarks: 0, pending: 0, stillConfigured: false, areas: 0 };
     if (!msgDb) {
         return cleared;
     }
 
-    const Message = require('./message.js');
-    const addr = Address.fromString(address);
-    const options = { defaultZone: defaultZoneOf(network) };
+    const { SystemMetaNames } = require('./message_const.js');
+    const areas = localEchoAreasFor(network, areaTag, config);
+    cleared.areas = areas.length;
 
-    localEchoAreasFor(network, areaTag, config).forEach(([localAreaTag, areaConfig]) => {
-        const configured = configuredEchoLinks(areaConfig)
-            .map(l => Address.fromString(l))
-            .filter(Boolean);
-        if (addr.isAnyOf(configured, options)) {
-            cleared.stillConfigured = true;
-            return;
-        }
-
+    //  the two deletes of an area go together or not at all
+    const clearArea = msgDb.transaction(localAreaTag => {
         cleared.watermarks += msgDb
             .prepare(
                 `DELETE FROM message_area_last_scan
-                    WHERE scan_toss = ? AND area_tag = ?;`
+                WHERE scan_toss = ? AND area_tag = ?;`
             )
             .run(relayScanToss(address), localAreaTag).changes;
 
         cleared.pending += msgDb
             .prepare(
                 `DELETE FROM message_meta
-                    WHERE meta_category = 'System' AND meta_name = ?
-                      AND meta_value = ?
-                      AND message_id IN (
-                          SELECT message_id FROM message WHERE area_tag = ?
-                      );`
+                WHERE meta_category = 'System' AND meta_name = ?
+                  AND meta_value = ?
+                  AND message_id IN (
+                      SELECT message_id FROM message WHERE area_tag = ?
+                  );`
             )
-            .run(Message.SystemMetaNames.FtnExportPending, address, localAreaTag).changes;
+            .run(SystemMetaNames.FtnExportPending, address, localAreaTag).changes;
+    });
+
+    areas.forEach(([localAreaTag, areaConfig]) => {
+        if (isConfiguredEchoLink(areaConfig, address)) {
+            cleared.stillConfigured = true;
+            return;
+        }
+        clearArea(localAreaTag);
     });
 
     return cleared;
@@ -365,7 +413,9 @@ function clearEchoLinkState(network, areaTag, address, config, msgDb) {
 //  leaves a link that starts again from current mail, not a watermark for a
 //  link that is gone.
 //
-//  Returns { removed, address, watermarks, pending, stillConfigured }.
+//  Returns { removed, address, watermarks, pending, stillConfigured, areas }.
+//  With |areas| 0 the area is not configured and there was no local tag to
+//  clear under: what is left is cleared if the node subscribes again.
 //
 function removeSubscription(
     { kind, network, areaTag, address },
@@ -385,6 +435,7 @@ function removeSubscription(
         watermarks: 0,
         pending: 0,
         stillConfigured: false,
+        areas: 0,
     };
 
     const row = db
@@ -453,6 +504,8 @@ module.exports = {
     configuredEchoLinks,
     echoLinksOf,
     subscribedAddresses,
+    hasEchoSubscribers,
+    isConfiguredEchoLink,
     listSubscriptions,
     addSubscription,
     removeSubscription,

@@ -10,6 +10,7 @@ const {
     initConfigAndDatabases,
     getAnswers,
     writeConfig,
+    argvOptions,
 } = require('./oputil_common.js');
 
 const getHelpFor = require('./oputil_help.js').getHelpFor;
@@ -972,10 +973,15 @@ function subscriptions() {
         const sysConfig = require('../../core/config.js').get();
         const kind = ftnAreaLinks.Kinds.Echo;
         const describe = s => `${s.address} in ${s.areaTag} (${s.network})`;
-        const cleared = r =>
-            r.stillConfigured
-                ? 'the address is also in the configured uplinks, so the link stays'
-                : `relay watermarks cleared: ${r.watermarks}, messages no longer owed: ${r.pending}`;
+        const cleared = r => {
+            if (r.stillConfigured) {
+                return 'the address is also in the configured uplinks, so the link stays';
+            }
+            if (0 === r.areas) {
+                return 'the area is not configured, so there was no relay watermark or owed mail to find: what is left is cleared if the node subscribes again';
+            }
+            return `relay watermarks cleared: ${r.watermarks}, messages no longer owed: ${r.pending}`;
+        };
 
         try {
             if ('list' === sub) {
@@ -1057,8 +1063,11 @@ function subscriptions() {
                         console.info(`Would remove ${describe(s)}`);
                         return;
                     }
-                    ftnAreaLinks.removeSubscription(s, { config: sysConfig });
+                    const result = ftnAreaLinks.removeSubscription(s, {
+                        config: sysConfig,
+                    });
                     console.info(`Removed ${describe(s)}`);
+                    console.info(`  ${cleared(result)}`);
                 });
                 if (!argv.yes) {
                     console.info('');
@@ -1067,12 +1076,22 @@ function subscriptions() {
                 return;
             }
 
-            //  rm NETWORK AREA_TAG ADDRESS
+            //
+            //  rm NETWORK AREA_TAG ADDRESS, as typed: minimist makes a
+            //  number of a positional that looks like one, and an area tag
+            //  such as 0420 would arrive as 420.
+            //
+            const typed = require('minimist')(
+                process.argv.slice(2),
+                Object.assign({}, argvOptions, {
+                    string: (argvOptions.string || []).concat('_'),
+                })
+            )._;
             const target = {
                 kind,
-                network: String(argv._[3]),
-                areaTag: String(argv._[4]),
-                address: String(argv._[5]),
+                network: String(typed[3]),
+                areaTag: String(typed[4]),
+                address: String(typed[5]),
             };
             const found = ftnAreaLinks.listSubscriptions(target);
             if (0 === found.length) {
@@ -1083,13 +1102,7 @@ function subscriptions() {
                     ftnAreaLinks
                         .localEchoAreasFor(target.network, target.areaTag, sysConfig)
                         .some(([, areaConfig]) =>
-                            ftnAreaLinks
-                                .configuredEchoLinks(areaConfig)
-                                .some(
-                                    l =>
-                                        ftnAreaLinks.canonicalAddress(l) ===
-                                        ftnAreaLinks.canonicalAddress(target.address)
-                                )
+                            ftnAreaLinks.isConfiguredEchoLink(areaConfig, target.address)
                         )
                 ) {
                     console.error(

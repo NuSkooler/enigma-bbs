@@ -145,6 +145,12 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
         uplinks: [HUB, PEER],
         relay: true,
     };
+    //  As auto_area_create writes one: no |uplinks| key at all.
+    const BARE_AREA = {
+        network: 'testnet',
+        tag: 'BARE',
+        relay: true,
+    };
 
     before(async () => {
         tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'enigma_ftnrelay_'));
@@ -157,6 +163,7 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
                 relay_area: RELAY_AREA,
                 quiet_area: QUIET_AREA,
                 peers_area: PEERS_AREA,
+                bare_area: BARE_AREA,
             })
         );
 
@@ -1007,6 +1014,14 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
             links.addSubscription(
                 Object.assign({ addedBy: 'test' }, subscription, { areaTag: 'GONE' })
             );
+            //  a file area's row is not counted: "oputil mb subs" does not
+            //  show it
+            links.addSubscription(
+                Object.assign({ addedBy: 'test' }, subscription, {
+                    kind: links.Kinds.File,
+                    areaTag: 'SOME_FILES',
+                })
+            );
             const said = [];
             const prevInfo = loggerModule.log.info;
             loggerModule.log.info = (...a) => said.push(a);
@@ -1041,6 +1056,92 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
             }
             assert.deepEqual(said, []);
             assert.deepEqual(logged, []);
+        });
+
+        // ─── an area with no uplinks of its own ──────────────────────────────
+
+        const bareSubscription = Object.assign({}, subscription, { areaTag: 'BARE' });
+        const runExport = root =>
+            new Promise(resolve =>
+                makeModule(root).performEchoMailExport(e => resolve(e))
+            );
+
+        it('exports an area without uplinks to the node that subscribed to it', async () => {
+            links.addSubscription(Object.assign({ addedBy: 'test' }, bareSubscription));
+            const root = await freshRoot('bare-subscribed');
+
+            await addLocal('bare_area');
+            assert.ok(!(await runExport(root)));
+            await addImported({ areaTag: 'bare_area' });
+            await runRelay(root); //  seed
+            const fresh = await addImported({ areaTag: 'bare_area', seenBy: '218/701' });
+            assert.ok(!(await runRelay(root)));
+
+            assert.deepEqual(await flowFilesIn(root), [flowName(SUBSCRIBER)]);
+            assert.equal(relayScanId('bare_area', SUBSCRIBER), fresh.messageId);
+            assert.equal(BARE_AREA.uplinks, undefined, 'the configuration is untouched');
+        });
+
+        it('leaves an area without uplinks alone when nobody subscribed to it', async () => {
+            const root = await freshRoot('bare-empty');
+            await addLocal('bare_area');
+            await addImported({ areaTag: 'bare_area' });
+
+            assert.ok(!(await runExport(root)));
+            assert.ok(!(await runRelay(root)));
+
+            assert.deepEqual(await flowFilesIn(root), []);
+            assert.equal(relayScanId('bare_area', SUBSCRIBER), undefined);
+            assert.deepEqual(logged, []);
+        });
+
+        // ─── when the subscriptions cannot be read ───────────────────────────
+
+        const exportScanId = areaTag => {
+            const row = testDb
+                .prepare(
+                    `SELECT message_id FROM message_area_last_scan
+                     WHERE scan_toss = 'ftn_bso' AND area_tag = ?;`
+                )
+                .get(areaTag);
+            return row ? row.message_id : undefined;
+        };
+        const unreadable = () =>
+            logged.filter(a => /subscriptions could not be read; area left/.test(a[1]));
+
+        it('leaves the area for the next scan, and exports it then', async () => {
+            const root = await freshRoot('unreadable-export');
+            const local = await addLocal();
+
+            systemDb.exec('ALTER TABLE ftn_area_subscription RENAME TO gone;');
+            assert.ok(!(await runExport(root)));
+            assert.deepEqual(await flowFilesIn(root), [], 'nothing went to anybody');
+            assert.equal(exportScanId('relay_area'), undefined, 'the watermark stayed');
+            assert.ok(unreadable().length > 0);
+
+            systemDb.exec('ALTER TABLE gone RENAME TO ftn_area_subscription;');
+            assert.ok(!(await runExport(root)));
+            assert.ok((await flowFilesIn(root)).includes(flowName(SUBSCRIBER)));
+            assert.equal(exportScanId('relay_area'), local.messageId);
+        });
+
+        it('leaves the relay of the area for the next scan too', async () => {
+            const root = await freshRoot('unreadable-relay');
+            await addImported({});
+            await runRelay(root); //  seed
+            const fresh = await addImported({ origin: HUB, seenBy: '218/701' });
+            const before = relayScanId('relay_area', PEER);
+
+            systemDb.exec('ALTER TABLE ftn_area_subscription RENAME TO gone;');
+            assert.ok(!(await runRelay(root)));
+            assert.deepEqual(await flowFilesIn(root), []);
+            assert.equal(relayScanId('relay_area', PEER), before, 'no watermark moved');
+            assert.ok(unreadable().length > 0);
+
+            systemDb.exec('ALTER TABLE gone RENAME TO ftn_area_subscription;');
+            assert.ok(!(await runRelay(root)));
+            assert.ok((await flowFilesIn(root)).includes(flowName(SUBSCRIBER)));
+            assert.equal(relayScanId('relay_area', SUBSCRIBER), fresh.messageId);
         });
 
         it('starts from current mail when it subscribes again', async () => {

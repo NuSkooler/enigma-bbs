@@ -76,7 +76,10 @@ describe('oputil mb subs', function () {
                     testnet: {
                         name: "Test network"
                         desc: "Test network"
-                        areas: { test_general: { name: "General", desc: "General" } }
+                        areas: {
+                            test_general: { name: "General", desc: "General" }
+                            test_number: { name: "Numbered", desc: "Numbered" }
+                        }
                     }
                 }
                 messageNetworks: {
@@ -88,6 +91,13 @@ describe('oputil mb subs', function () {
                                 tag: "TEST_GEN"
                                 uplinks: [ "${HUB}" ]
                                 relay: true
+                            }
+                            //  a tag that is all digits, and an uplink
+                            //  written without its zone
+                            test_number: {
+                                network: "testnet"
+                                tag: "0420"
+                                uplinks: [ "218/703" ]
                             }
                         }
                     }
@@ -109,7 +119,7 @@ describe('oputil mb subs', function () {
                     address,
                     addedBy: 'test',
                 },
-                systemDb
+                { db: systemDb, msgDb: messageDb, config: {} }
             );
             messageDb
                 .prepare(
@@ -228,6 +238,32 @@ describe('oputil mb subs', function () {
         assert.deepEqual(stateOf(root), before);
     });
 
+    it('rm takes an area tag that is all digits as it was typed', async () => {
+        const root = await makeFixture('digits', [['0420', NODE]]);
+
+        const { code, out } = runOputil(root, ['rm', 'testnet', '0420', NODE, '--yes']);
+
+        assert.equal(code, 0, out);
+        assert.match(out, /Removed 1:218\/705 in 0420 \(testnet\)/);
+        assert.deepEqual(stateOf(root).subscriptions, []);
+    });
+
+    it('rm knows a configured uplink written without its zone', async () => {
+        const root = await makeFixture('zoneless');
+
+        const { code, out } = runOputil(root, [
+            'rm',
+            'testnet',
+            '0420',
+            '1:218/703',
+            '--yes',
+        ]);
+
+        assert.notEqual(code, 0);
+        assert.match(out, /No subscription of 1:218\/703/);
+        assert.match(out, /edit the configuration/);
+    });
+
     it('rm without all three of network, area and address is a usage error', async () => {
         const root = await makeFixture('usage', [['TEST_GEN', NODE]]);
         const before = stateOf(root);
@@ -253,6 +289,10 @@ describe('oputil mb subs', function () {
         const { code, out } = runOputil(root, ['prune', '--yes']);
         assert.equal(code, 0, out);
         assert.match(out, /Removed 1:218\/705 in GONE/);
+        assert.match(
+            out,
+            /the area is not configured.*cleared if the node subscribes again/
+        );
         assert.deepEqual(stateOf(root).subscriptions, ['TEST_GEN 1:218/705']);
         assert.deepEqual(
             stateOf(root).watermarks,

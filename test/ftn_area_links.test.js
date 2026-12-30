@@ -93,7 +93,7 @@ describe('ftn_area_links — links of FTN areas held in the database (#752)', ()
     const add = (areaTag, address, extra) =>
         links.addSubscription(
             Object.assign(sub(areaTag, address, extra), { addedBy: 'test' }),
-            db
+            { db, msgDb, config }
         );
     const remove = (areaTag, address, extra) =>
         links.removeSubscription(sub(areaTag, address, extra), { db, msgDb, config });
@@ -181,11 +181,58 @@ describe('ftn_area_links — links of FTN areas held in the database (#752)', ()
         assert.deepEqual(links.echoLinksOf(area, db), [HUB]);
     });
 
-    it('falls back to the configured uplinks when the table cannot be read', () => {
+    it('says so, rather than answer without them, when the table cannot be read', () => {
         const empty = new Database(':memory:'); //  no table
         const area = config.messageNetworks.ftn.areas.fsx_gen;
-        assert.deepEqual(links.echoLinksOf(area, empty), [HUB]);
+        assert.throws(() => links.echoLinksOf(area, empty), /no such table/);
+        assert.throws(() => links.hasEchoSubscribers(area, empty), /no such table/);
         empty.close();
+    });
+
+    it('has no subscribers to add without a system database', () => {
+        const dbModule = require('../core/database.js');
+        const prev = dbModule.dbs.system;
+        dbModule.dbs.system = undefined;
+        try {
+            const area = config.messageNetworks.ftn.areas.fsx_gen;
+            assert.deepEqual(links.echoLinksOf(area), [HUB]);
+            assert.equal(links.hasEchoSubscribers(area), false);
+        } finally {
+            dbModule.dbs.system = prev;
+        }
+    });
+
+    it('gives the subscribers in the order they subscribed', () => {
+        //  the timestamps carry a local offset and do not sort as text
+        const insert = db.prepare(
+            `INSERT INTO ftn_area_subscription
+                (kind, network, area_tag, address, flags, added_timestamp, added_by)
+            VALUES ('echo', 'fsxnet', 'FSX_GEN', ?, 0, ?, 'test');`
+        );
+        insert.run('21:5/12', '2026-12-30T23:30:00.000+01:00');
+        insert.run('21:5/11', '2026-12-30T17:00:00.000-08:00');
+        insert.run('21:5/10', '2026-12-30T22:00:00.000+00:00');
+        const area = config.messageNetworks.ftn.areas.fsx_gen;
+        assert.deepEqual(links.echoLinksOf(area, db), [
+            HUB,
+            '21:5/12',
+            '21:5/11',
+            '21:5/10',
+        ]);
+    });
+
+    it('knows whether an area has subscribers, and a configured link however it is written', () => {
+        const { fsx_gen, fsx_bbs } = config.messageNetworks.ftn.areas;
+        assert.equal(links.hasEchoSubscribers(fsx_gen, db), false);
+        add('FSX_GEN', NODE);
+        assert.equal(links.hasEchoSubscribers(fsx_gen, db), true);
+        assert.equal(links.hasEchoSubscribers(fsx_bbs, db), false);
+
+        //  "1/121.2" in the configuration, with the network's zone
+        assert.equal(links.isConfiguredEchoLink(fsx_bbs, POINT), true);
+        assert.equal(links.isConfiguredEchoLink(fsx_bbs, '21:1/100.0'), true);
+        assert.equal(links.isConfiguredEchoLink(fsx_bbs, NODE), false);
+        assert.equal(links.isConfiguredEchoLink(fsx_bbs, 'nonsense'), false);
     });
 
     // ─── adding ──────────────────────────────────────────────────────────────
@@ -284,6 +331,7 @@ describe('ftn_area_links — links of FTN areas held in the database (#752)', ()
             watermarks: 1,
             pending: 2,
             stillConfigured: false,
+            areas: 1,
         });
 
         assert.deepEqual(linkState('fsx_gen', NODE), { marks: 0, pending: 0 });
@@ -322,6 +370,65 @@ describe('ftn_area_links — links of FTN areas held in the database (#752)', ()
         const result = remove('FSX_GEN', NODE);
         assert.equal(result.removed, false);
         assert.deepEqual(linkState('fsx_gen', NODE), { marks: 1, pending: 2 });
+    });
+
+    // ─── subscribing clears what an earlier link left ────────────────────────
+
+    it('starts a subscription from current mail, whatever was left behind', () => {
+        //  a watermark a running board wrote after the last removal, and
+        //  rows from an export that failed
+        giveLinkState('fsx_gen', NODE);
+        giveLinkState('fsx_gen', '21:5/11');
+
+        assert.equal(add('FSX_GEN', NODE).added, true);
+
+        assert.deepEqual(linkState('fsx_gen', NODE), { marks: 0, pending: 0 });
+        assert.deepEqual(linkState('fsx_gen', '21:5/11'), { marks: 1, pending: 2 });
+    });
+
+    it('does not clear the state of a link that is already subscribed', () => {
+        add('FSX_GEN', NODE);
+        giveLinkState('fsx_gen', NODE);
+
+        assert.equal(add('FSX_GEN', NODE).added, false);
+
+        assert.deepEqual(linkState('fsx_gen', NODE), { marks: 1, pending: 2 });
+    });
+
+    it('does not clear the state of a link the operator configured', () => {
+        giveLinkState('fsx_gen', HUB);
+        add('FSX_GEN', HUB);
+        assert.deepEqual(linkState('fsx_gen', HUB), { marks: 1, pending: 2 });
+    });
+
+    it('clears both or neither when the message database fails half way', () => {
+        giveLinkState('fsx_gen', NODE);
+        //  the second delete of the pair cannot run
+        msgDb.exec('ALTER TABLE message RENAME TO message_gone;');
+        assert.throws(() => add('FSX_GEN', NODE), /no such table/);
+        msgDb.exec('ALTER TABLE message_gone RENAME TO message;');
+
+        assert.deepEqual(linkState('fsx_gen', NODE), { marks: 1, pending: 2 });
+        assert.equal(links.listSubscriptions({}, db).length, 0, 'and no row was added');
+    });
+
+    it('covers an area that had left the configuration when its subscription went', () => {
+        add('FSX_GEN', NODE);
+        giveLinkState('fsx_gen', NODE);
+        const saved = config.messageNetworks.ftn.areas.fsx_gen;
+        delete config.messageNetworks.ftn.areas.fsx_gen;
+
+        //  nothing to clear under: there is no local tag to look for
+        const result = remove('FSX_GEN', NODE);
+        assert.equal(result.removed, true);
+        assert.equal(result.areas, 0);
+        assert.equal(result.watermarks, 0);
+        assert.deepEqual(linkState('fsx_gen', NODE), { marks: 1, pending: 2 });
+
+        //  the area comes back, and the node with it
+        config.messageNetworks.ftn.areas.fsx_gen = saved;
+        add('FSX_GEN', NODE);
+        assert.deepEqual(linkState('fsx_gen', NODE), { marks: 0, pending: 0 });
     });
 
     // ─── areas that left the configuration ───────────────────────────────────
