@@ -102,7 +102,7 @@ const later = require('@breejs/later');
 const temptmp = require('temptmp').createTrackedSession('ftn_bso');
 const fse = require('fs-extra');
 const iconv = require('iconv-lite');
-const { randomUUID } = require('crypto');
+const { randomUUID, randomInt } = require('crypto');
 
 exports.moduleInfo = {
     name: 'FTN BSO',
@@ -1093,6 +1093,24 @@ function FTNMessageScanTossModule() {
                     return self.setReplyKludgeFromReplyToMsgId(message, callback);
                 },
                 function createPacket(callback) {
+                    return self.writeNetMailPacket(message, exportOpts, callback);
+                },
+            ],
+            err => {
+                return cb(err);
+            }
+        );
+    };
+
+    //
+    //  Write |message|, already prepared, as the only message of a packet for
+    //  |exportOpts.routeAddress| in the export temp area. The packet's name is
+    //  left in |exportOpts.pktFileName|.
+    //
+    this.writeNetMailPacket = function (message, exportOpts, cb) {
+        async.series(
+            [
+                function createPacket(callback) {
                     const packet = new ftnMailPacket.Packet();
 
                     const packetHeader = new ftnMailPacket.PacketHeader(
@@ -2017,8 +2035,14 @@ function FTNMessageScanTossModule() {
     //  the two cannot disagree. A nodes{} entry may also carry its own
     //  |network|, which is only needed when two networks share a zone.
     //
-    this.getNetMailRouteInfoFromAddress = function (destAddress, cb) {
-        const route = this.getNetMailRoute(destAddress);
+    this.getNetMailRouteInfoFromAddress = function (destAddress, options, cb) {
+        if (_.isFunction(options)) {
+            cb = options;
+            options = {};
+        }
+
+        //  |options.direct|: straight to |destAddress|, whatever the routes say
+        const route = options.direct ? undefined : this.getNetMailRoute(destAddress);
 
         let routeAddress;
         let networkName;
@@ -2106,6 +2130,442 @@ function FTNMessageScanTossModule() {
         return cb(null, { destAddress, routeAddress, networkName, config, isRouted });
     };
 
+    //
+    //  Everything a NetMail packet for |destAddress| needs to know about
+    //  where it goes: the node we hand it to, as whom, and the directory it
+    //  is filed in. cb(err, exportOpts, routeInfo)
+    //
+    this.getNetMailExportOptions = function (destAddress, options, cb) {
+        if (_.isFunction(options)) {
+            cb = options;
+            options = {};
+        }
+
+        self.getNetMailRouteInfoFromAddress(destAddress, options, (err, routeInfo) => {
+            if (err) {
+                return cb(err);
+            }
+
+            const exportOpts = {
+                nodeConfig: routeInfo.config,
+                destAddress,
+                routeAddress: routeInfo.routeAddress,
+                fileCase: routeInfo.config.fileCase || 'lower',
+                network: self.getNetworkConfig(routeInfo.networkName),
+                networkName: routeInfo.networkName,
+                exportType: self.getExportType(routeInfo.config),
+            };
+
+            if (!exportOpts.network) {
+                return cb(
+                    Errors.DoesNotExist(
+                        `No configuration found for network ${routeInfo.networkName}`
+                    )
+                );
+            }
+
+            //
+            //  The packet is filed for the node we will *dial*, not the
+            //  message's final recipient. For routed NetMail those differ, and
+            //  when they differ by zone they resolve to different outbound
+            //  directories -- so using destAddress here filed cross-zone
+            //  routed mail in a directory the mailer never looks in when
+            //  calling the uplink (issue #734). |routeAddress| is
+            //  |destAddress| when the message is unrouted.
+            //
+            exportOpts.outgoingDir = self.getOutgoingEchoMailPacketDir(
+                exportOpts.networkName,
+                exportOpts.routeAddress
+            );
+
+            return cb(null, exportOpts, routeInfo);
+        });
+    };
+
+    //
+    //  Move the packet written by writeNetMailPacket() into the outbound of
+    //  the node it is routed to and reference it from that node's flow file.
+    //  The packet's final path is left in |exportOpts.exportedToPath|.
+    //
+    this.queueNetMailPacket = function (exportOpts, cb) {
+        async.series(
+            [
+                function moveToOutgoing(callback) {
+                    const newExt = exportOpts.fileCase === 'lower' ? '.pkt' : '.PKT';
+                    exportOpts.exportedToPath = paths.join(
+                        exportOpts.outgoingDir,
+                        `${paths.basename(
+                            exportOpts.pktFileName,
+                            paths.extname(exportOpts.pktFileName)
+                        )}${newExt}`
+                    );
+
+                    const unqueueable = unqueueableOutboundPath(
+                        exportOpts.exportedToPath,
+                        '^'
+                    );
+                    if (unqueueable) {
+                        return callback(unqueueable);
+                    }
+
+                    return fse.move(
+                        exportOpts.pktFileName,
+                        exportOpts.exportedToPath,
+                        callback
+                    );
+                },
+                function prepareFloFile(callback) {
+                    const flowFilePath = self.getOutgoingFlowFileName(
+                        exportOpts.outgoingDir,
+                        exportOpts.routeAddress,
+                        'ref',
+                        exportOpts.exportType,
+                        exportOpts.fileCase
+                    );
+
+                    return self.flowFileAppendRefs(
+                        flowFilePath,
+                        [absoluteFlowRef(exportOpts.exportedToPath)],
+                        '^',
+                        exportOpts.routeAddress,
+                        callback
+                    );
+                },
+            ],
+            err => cb(err)
+        );
+    };
+
+    //
+    //  NetMail in transit (#1463): a NetMail that arrives here for another
+    //  system and is passed on instead of being stored.
+    //
+    //  Off unless a nodes{} entry has `routeNetMail`:
+    //
+    //  * true      pass on, whichever inbound the packet came through, as
+    //              other tossers do for NetMail
+    //  * "secure"  pass on only what an authenticated node sent: the packet
+    //              came over a password-protected session (the secure
+    //              inbound), or the sending node has a packetPassword, which
+    //              validatePacketHeader() has checked by now
+    //
+    //  Like every nodes{} option the entry is found by pattern, most specific
+    //  first, so a wildcard entry speaks for every node it matches.
+    //
+    this.getRouteNetMailMode = function (nodeConfig) {
+        const value = _.get(nodeConfig, 'routeNetMail');
+        if (true === value) {
+            return 'any';
+        }
+        return _.isString(value) && 'secure' === value.trim().toLowerCase()
+            ? 'secure'
+            : undefined;
+    };
+
+    //
+    //  What to do with a NetMail found in a packet from |packetHeader|'s
+    //  origin, tossed from |inboundType| ('inbound' or 'secInbound').
+    //
+    //  * For this system: handled as it always was.
+    //  * For a node whose own entry has routeNetMail, a point of ours or a
+    //    downlink: the entry of *that node* decides, and the message goes to
+    //    it directly, whoever handed it to us. A point that is not ours is
+    //    reached through its boss node: the message goes there, TOPT and all.
+    //  * For one of our own points (our net/node, another point number)
+    //    without routeNetMail: imported for a local user, as it always was.
+    //  * For any other system: the entry of the node that *sent the packet*
+    //    decides, a point or downlink using us as its route. Without
+    //    routeNetMail the message is refused: it is not ours to hand to a
+    //    local user who happens to have the addressee's name.
+    //
+    //  Returns one of
+    //      { action: 'local' }
+    //      { action: 'transit', dest, direct, deliverTo }
+    //          direct: to the node's own entry, not where netMail.routes says
+    //          deliverTo: the node to hand it to when that is not |dest|
+    //      { action: 'refuse', dest, reason }
+    //
+    this.classifyInboundNetMail = function (packetHeader, message, inboundType) {
+        let { to: dest } = self.getAddressesFromNetMailMessage(message);
+        if (!dest || !dest.isValid()) {
+            //  No INTL: the message header only has net/node, taken to be in
+            //  the packet's zone
+            dest = new Address({
+                zone: _.get(packetHeader, 'destAddress.zone'),
+                net: message.meta.FtnProperty.ftn_msg_dest_net,
+                node: message.meta.FtnProperty.ftn_msg_dest_node,
+            });
+            const toPoint = parseInt(_.get(message, 'meta.FtnKludge.TOPT'), 10);
+            if (toPoint > 0) {
+                dest.point = toPoint;
+            }
+            if (!dest.isValid()) {
+                return { action: 'local' };
+            }
+        }
+
+        const point = addr => Number(addr.point) || 0;
+        const sameNode = (a, b) =>
+            a.net === b.net &&
+            a.node === b.node &&
+            (!_.isNumber(a.zone) || !_.isNumber(b.zone) || a.zone === b.zone);
+
+        const localAddresses = self.getLocalAddresses();
+
+        if (localAddresses.some(la => sameNode(la, dest) && point(la) === point(dest))) {
+            return { action: 'local' };
+        }
+
+        const sender = new Address(_.get(packetHeader, 'origAddress') || {});
+        const senderConfig = self.getNodeConfigByAddress(sender);
+        const authenticated =
+            'secInbound' === inboundType || !!_.get(senderConfig, 'packetPassword');
+        const NOT_SECURE =
+            '"routeNetMail: secure" needs a password-protected session or a packetPassword for the sending node';
+
+        const ourNode = localAddresses.some(la => sameNode(la, dest));
+
+        //  a point of ours or a downlink that has us pass its NetMail on
+        const destMode = self.getRouteNetMailMode(self.getNodeConfigByAddress(dest));
+        if (destMode) {
+            if ('secure' === destMode && !authenticated) {
+                return { action: 'refuse', dest, reason: NOT_SECURE };
+            }
+            const verdict = { action: 'transit', dest, direct: true };
+            if (point(dest) > 0 && !ourNode) {
+                //
+                //  A downlink's point: nobody polls us for a point's flow
+                //  file but our own points. Its boss node collects the
+                //  message and delivers it on.
+                //
+                verdict.deliverTo = new Address({
+                    zone: dest.zone,
+                    net: dest.net,
+                    node: dest.node,
+                    domain: dest.domain,
+                });
+            }
+            return verdict;
+        }
+
+        if (ourNode) {
+            //  our node, another point number, no routeNetMail
+            return { action: 'local' };
+        }
+
+        const mode = self.getRouteNetMailMode(senderConfig);
+        if (!mode) {
+            return {
+                action: 'refuse',
+                dest,
+                reason: 'it is for another system and neither its node nor the sending node has routeNetMail',
+            };
+        }
+        if ('secure' === mode && !authenticated) {
+            return { action: 'refuse', dest, reason: NOT_SECURE };
+        }
+        return { action: 'transit', dest, direct: false };
+    };
+
+    this.getLocalAddresses = function () {
+        return Object.values(self.getNetworks())
+            .map(network => Address.fromString(String(network.localAddress)))
+            .filter(Boolean);
+    };
+
+    //
+    //  The packed message of a NetMail in transit, ready to be written to
+    //  the next packet: the bytes it arrived as (FTS-0001 packed message,
+    //  without the NUL that ends it), a copy with only this changed:
+    //
+    //  * the attribute word: InTransit set, and the flags that were about
+    //    the last hop or about a file that does not travel with it cleared
+    //  * our Via line (FTS-4009) added after the last line
+    //
+    //  Nothing is decoded and written again, so the text, its character set,
+    //  the kludges, the date field and the blank lines are the author's
+    //  (Policy 4.07 2.1.5). Returns { buffer, droppedFileFlags }.
+    //
+    this.buildTransitPackedMessage = function (packedMessage, localAddress) {
+        const Attribute = ftnMailPacket.Packet.Attribute;
+        const ATTR_OFFSET = 10; //  FTS-0001: type, orig/dest node, orig/dest net, attribute
+
+        const hopFlags =
+            Attribute.Local |
+            Attribute.Crash |
+            Attribute.Hold |
+            Attribute.Sent |
+            Attribute.Received |
+            Attribute.Orphan |
+            Attribute.KillSent;
+        const fileFlags =
+            Attribute.FileAttached | Attribute.FileRequest | Attribute.FileUpdateRequest;
+
+        const attr = packedMessage.readUInt16LE(ATTR_OFFSET);
+        const lastByte = packedMessage[packedMessage.length - 1];
+        const endsLine = 0x0d === lastByte || 0x0a === lastByte;
+
+        const via = Buffer.from(
+            `${endsLine ? '' : '\r'}\x01Via ${ftnUtil.getVia(localAddress)}\r\x00`,
+            'ascii'
+        );
+
+        const buffer = Buffer.concat([packedMessage, via]);
+        buffer.writeUInt16LE(
+            ((attr & ~(hopFlags | fileFlags)) | Attribute.Private | Attribute.InTransit) &
+                0xffff,
+            ATTR_OFFSET
+        );
+
+        return { buffer, droppedFileFlags: 0 !== (attr & fileFlags) };
+    };
+
+    //
+    //  Write |packedMessage| as the only message of a packet for
+    //  |exportOpts.routeAddress| in the export temp area. The packet's name
+    //  is left in |exportOpts.pktFileName|.
+    //
+    this.writeTransitNetMailPacket = function (packedMessage, exportOpts, cb) {
+        const packet = new ftnMailPacket.Packet();
+
+        const packetHeader = new ftnMailPacket.PacketHeader(
+            exportOpts.network.localAddress,
+            exportOpts.routeAddress,
+            exportOpts.nodeConfig.packetType
+        );
+        packetHeader.password = exportOpts.nodeConfig.packetPassword || '';
+
+        //
+        //  A message in transit has no message ID to seed the name with, and
+        //  the clock alone is not enough: a packet can hold many of them.
+        //  'wx' so that a name already taken is tried again, not overwritten.
+        //
+        const attempt = triesLeft => {
+            exportOpts.pktFileName = self.getOutgoingPacketFileName(
+                self.exportTempDir,
+                randomInt(1, 0x7fffffff),
+                false, //  createTempPacket=false
+                exportOpts.fileCase
+            );
+
+            fs.writeFile(
+                exportOpts.pktFileName,
+                Buffer.concat([
+                    packet.getPacketHeaderBuffer(packetHeader),
+                    packedMessage,
+                    Buffer.from([0x00, 0x00]),
+                ]),
+                { flag: 'wx' },
+                err => {
+                    if (err && 'EEXIST' === err.code && triesLeft > 0) {
+                        return attempt(triesLeft - 1);
+                    }
+                    return cb(err);
+                }
+            );
+        };
+
+        return attempt(5);
+    };
+
+    //
+    //  Pass a NetMail in transit on towards |transit.dest|: the packed
+    //  message as it arrived, into a packet in the outbound, without a row in
+    //  the message base.
+    //
+    //  cb(err): an error with |notPassedOn| set is about this message alone
+    //  (no route, a loop, back to the sender), not about the packet.
+    //
+    this.routeTransitNetMail = function (packetHeader, message, transit, cb) {
+        const destAddress = transit.dest;
+        const sender = new Address(_.get(packetHeader, 'origAddress') || {});
+        const sameAddress = (a, b) =>
+            a.zone === b.zone &&
+            a.net === b.net &&
+            a.node === b.node &&
+            (Number(a.point) || 0) === (Number(b.point) || 0);
+
+        const notPassedOn = reason =>
+            Object.assign(new Error(reason), { notPassedOn: true });
+
+        if (!Buffer.isBuffer(message.ftnPackedMessage)) {
+            return cb(notPassedOn('the packed message is not at hand'));
+        }
+
+        //  Our own Via on a message that comes back to us: a routing loop.
+        const localAddresses = self.getLocalAddresses();
+        const via = _.get(message, 'meta.FtnKludge.Via');
+        const viaLines = Array.isArray(via) ? via : via ? [via] : [];
+        const looped = viaLines.some(line => {
+            const addr = Address.fromString(String(line).trim().split(/\s+/)[0]);
+            return addr && localAddresses.some(la => sameAddress(la, addr));
+        });
+        if (looped) {
+            return cb(notPassedOn('it has already been through this system'));
+        }
+
+        //
+        //  A point of ours, or a downlink with routeNetMail, is reached at its
+        //  own nodes{} entry, whatever netMail.routes says: a catch-all route
+        //  there is for the rest of the network, and would send its mail to
+        //  the uplink. A downlink's point is reached at its boss node
+        //  (|transit.deliverTo|).
+        //
+        self.getNetMailExportOptions(
+            transit.deliverTo || destAddress,
+            { direct: true === transit.direct },
+            (err, exportOpts) => {
+                if (err) {
+                    return cb(notPassedOn(err.message));
+                }
+
+                if (sameAddress(exportOpts.routeAddress, sender)) {
+                    return cb(
+                        notPassedOn(
+                            `it would go back to ${sender.toString()}, the node it came from`
+                        )
+                    );
+                }
+
+                const { buffer, droppedFileFlags } = self.buildTransitPackedMessage(
+                    message.ftnPackedMessage,
+                    new Address(exportOpts.network.localAddress)
+                );
+
+                async.series(
+                    [
+                        callback => fse.mkdirs(exportOpts.outgoingDir, callback),
+                        callback => fse.mkdirs(self.exportTempDir, callback),
+                        callback =>
+                            self.writeTransitNetMailPacket(buffer, exportOpts, callback),
+                        callback => self.queueNetMailPacket(exportOpts, callback),
+                    ],
+                    err => {
+                        if (err) {
+                            return cb(err);
+                        }
+
+                        const logInfo = {
+                            from: sender.toString(),
+                            dest: destAddress.toString(),
+                            route: exportOpts.routeAddress.toString(),
+                            network: exportOpts.networkName,
+                            MSGID: truncateForLog(_.get(message, 'meta.FtnKludge.MSGID')),
+                        };
+                        if (droppedFileFlags) {
+                            Log.warn(
+                                logInfo,
+                                'File attach/request of in-transit NetMail not forwarded; flags cleared'
+                            );
+                        }
+                        Log.info(logInfo, 'NetMail in transit passed on');
+                        return cb(null, { routeAddress: exportOpts.routeAddress });
+                    }
+                );
+            }
+        );
+    };
+
     this.exportNetMailMessagesToUplinks = function (messagesOrMessageUuids, cb) {
         //  for each message/UUID, find where to send the thing
         //  eachSeries avoids concurrent appends to the same .flo file for the same node
@@ -2141,51 +2601,14 @@ function FTNMessageScanTossModule() {
                                 message.meta.System[Message.SystemMetaNames.RemoteToUser]
                             );
 
-                            self.getNetMailRouteInfoFromAddress(
+                            self.getNetMailExportOptions(
                                 dstAddr,
-                                (err, routeInfo) => {
+                                (err, opts, routeInfo) => {
                                     if (err) {
                                         return callback(err);
                                     }
 
-                                    exportOpts.nodeConfig = routeInfo.config;
-                                    exportOpts.destAddress = dstAddr;
-                                    exportOpts.routeAddress = routeInfo.routeAddress;
-                                    exportOpts.fileCase =
-                                        routeInfo.config.fileCase || 'lower';
-                                    exportOpts.network = self.getNetworkConfig(
-                                        routeInfo.networkName
-                                    );
-                                    exportOpts.networkName = routeInfo.networkName;
-                                    //
-                                    //  The packet is filed for the node we
-                                    //  will *dial*, not the message's final
-                                    //  recipient. For routed NetMail those
-                                    //  differ, and when they differ by zone
-                                    //  they resolve to different outbound
-                                    //  directories -- so using destAddress
-                                    //  here filed cross-zone routed mail in a
-                                    //  directory the mailer never looks in
-                                    //  when calling the uplink (issue #734).
-                                    //  |routeAddress| is |destAddress| when
-                                    //  the message is unrouted.
-                                    //
-                                    exportOpts.outgoingDir =
-                                        self.getOutgoingEchoMailPacketDir(
-                                            exportOpts.networkName,
-                                            exportOpts.routeAddress
-                                        );
-                                    exportOpts.exportType = self.getExportType(
-                                        routeInfo.config
-                                    );
-
-                                    if (!exportOpts.network) {
-                                        return callback(
-                                            Errors.DoesNotExist(
-                                                `No configuration found for network ${routeInfo.networkName}`
-                                            )
-                                        );
-                                    }
+                                    Object.assign(exportOpts, opts);
 
                                     if (routeInfo.isRouted) {
                                         //  Which routes{} pattern applied is
@@ -2219,47 +2642,8 @@ function FTNMessageScanTossModule() {
                                 callback
                             );
                         },
-                        function moveToOutgoing(callback) {
-                            const newExt =
-                                exportOpts.fileCase === 'lower' ? '.pkt' : '.PKT';
-                            exportOpts.exportedToPath = paths.join(
-                                exportOpts.outgoingDir,
-                                `${paths.basename(
-                                    exportOpts.pktFileName,
-                                    paths.extname(exportOpts.pktFileName)
-                                )}${newExt}`
-                            );
-
-                            const unqueueable = unqueueableOutboundPath(
-                                exportOpts.exportedToPath,
-                                '^'
-                            );
-                            if (unqueueable) {
-                                return callback(unqueueable);
-                            }
-
-                            return fse.move(
-                                exportOpts.pktFileName,
-                                exportOpts.exportedToPath,
-                                callback
-                            );
-                        },
-                        function prepareFloFile(callback) {
-                            const flowFilePath = self.getOutgoingFlowFileName(
-                                exportOpts.outgoingDir,
-                                exportOpts.routeAddress,
-                                'ref',
-                                exportOpts.exportType,
-                                exportOpts.fileCase
-                            );
-
-                            return self.flowFileAppendRefs(
-                                flowFilePath,
-                                [absoluteFlowRef(exportOpts.exportedToPath)],
-                                '^',
-                                exportOpts.routeAddress,
-                                callback
-                            );
+                        function queuePacket(callback) {
+                            return self.queueNetMailPacket(exportOpts, callback);
                         },
                         function storeStateFlags0Meta(callback) {
                             //  See the EchoMail export path: OR the bit in so a
@@ -2798,7 +3182,15 @@ function FTNMessageScanTossModule() {
     //  *   https://github.com/larsks/crashmail/blob/26e5374710c7868dab3d834be14bf4041041aae5/crashmail/pkt.c
     //      https://github.com/larsks/crashmail/blob/26e5374710c7868dab3d834be14bf4041041aae5/crashmail/handle.c
     //
-    this.importMessagesFromPacketFile = function (packetPath, password, cb) {
+    //  |options.inboundType|: 'inbound' or 'secInbound', the inbound the packet
+    //  was tossed from. Handed down with the packet rather than kept on the
+    //  module, so that it cannot be another packet's.
+    this.importMessagesFromPacketFile = function (packetPath, password, options, cb) {
+        if (_.isFunction(options)) {
+            cb = options;
+            options = {};
+        }
+
         //
         //  Parse the whole packet before importing any of it. A packet that
         //  fails part way through is rejected, and without this the messages
@@ -2826,12 +3218,17 @@ function FTNMessageScanTossModule() {
                     return cb(err);
                 }
 
-                return self.importPacketEntries(packetPath, entries, cb);
+                return self.importPacketEntries(packetPath, entries, options, cb);
             }
         );
     };
 
-    this.importPacketEntries = function (packetPath, entries, cb) {
+    this.importPacketEntries = function (packetPath, entries, options, cb) {
+        if (_.isFunction(options)) {
+            cb = options;
+            options = {};
+        }
+
         let packetHeader;
 
         let importStats = {
@@ -2841,6 +3238,8 @@ function FTNMessageScanTossModule() {
             areaFail: {}, //  areaTag->count
             skipCount: 0, //  messages skipped (unknown area, non-private sans area tag)
             tooLongCount: 0, //  messages passed over for their length (maxMessageLength)
+            transitCount: 0, //  NetMail for another system, passed on (routeNetMail)
+            notPassedOnCount: 0, //  NetMail for another system, neither passed on nor stored
         };
 
         async.eachSeries(
@@ -2931,6 +3330,61 @@ function FTNMessageScanTossModule() {
                             Log.warn('Non-private message without area tag');
                             importStats.skipCount += 1;
                             return next(null);
+                        }
+                    }
+
+                    //
+                    //  A NetMail for somebody else leaves again here when we
+                    //  are set up to pass it on, and is refused when we are
+                    //  not. Either way it is never stored (#1463), and what
+                    //  goes wrong with it is about that message alone: the
+                    //  rest of the packet imports as usual.
+                    //
+                    if (Message.WellKnownAreaTags.Private === localAreaTag) {
+                        const verdict = self.classifyInboundNetMail(
+                            packetHeader,
+                            message,
+                            options.inboundType
+                        );
+
+                        const notPassedOn = reason => {
+                            importStats.notPassedOnCount += 1;
+                            const { from } = self.getAddressesFromNetMailMessage(message);
+                            Log.warn(
+                                {
+                                    packetPath,
+                                    sender: new Address(
+                                        packetHeader.origAddress
+                                    ).toString(),
+                                    from: from ? from.toString() : undefined,
+                                    dest: verdict.dest.toString(),
+                                    MSGID: truncateForLog(
+                                        _.get(message, 'meta.FtnKludge.MSGID')
+                                    ),
+                                    reason,
+                                },
+                                `NetMail for ${verdict.dest.toString()} not passed on: ${reason}`
+                            );
+                            return next(null);
+                        };
+
+                        if ('refuse' === verdict.action) {
+                            return notPassedOn(verdict.reason);
+                        }
+
+                        if ('transit' === verdict.action) {
+                            return self.routeTransitNetMail(
+                                packetHeader,
+                                message,
+                                verdict,
+                                err => {
+                                    if (err) {
+                                        return notPassedOn(err.message);
+                                    }
+                                    importStats.transitCount += 1;
+                                    return next(null);
+                                }
+                            );
                         }
                     }
 
@@ -3034,6 +3488,12 @@ function FTNMessageScanTossModule() {
                                 : '') +
                             (importStats.tooLongCount > 0
                                 ? `, ${importStats.tooLongCount} message(s) skipped (too long)`
+                                : '') +
+                            (importStats.transitCount > 0
+                                ? `, ${importStats.transitCount} NetMail in transit passed on`
+                                : '') +
+                            (importStats.notPassedOnCount > 0
+                                ? `, ${importStats.notPassedOnCount} NetMail for another system not passed on`
                                 : '')
                     );
                 }
@@ -3048,7 +3508,7 @@ function FTNMessageScanTossModule() {
     this.maybeArchiveImportFile = function (origPath, type, status, cb) {
         //
         //  type    : pkt|tic|bundle
-        //  status  : good|reject|toolong
+        //  status  : good|reject|toolong|notpassedon
         //
         //  "toolong" is a pkt that imported, but with one or more messages
         //  left out for being longer than maxMessageLength; the copy is there
@@ -3296,8 +3756,14 @@ function FTNMessageScanTossModule() {
         importDir,
         password,
         claimedNames,
+        options,
         cb
     ) {
+        if (_.isFunction(options)) {
+            cb = options;
+            options = {};
+        }
+
         async.waterfall(
             [
                 function getPacketFiles(callback) {
@@ -3319,15 +3785,27 @@ function FTNMessageScanTossModule() {
                     let rejects = [];
                     //  packetFile -> count of messages left out for their length
                     const tooLong = new Map();
+                    //  packetFile -> count of NetMail for another system not passed on
+                    const notPassedOn = new Map();
                     async.eachSeries(
                         packetFiles,
                         (packetFile, nextFile) => {
                             self.importMessagesFromPacketFile(
                                 paths.join(importDir, packetFile),
                                 '',
+                                options,
                                 (err, importStats) => {
                                     if (!err && _.get(importStats, 'tooLongCount') > 0) {
                                         tooLong.set(packetFile, importStats.tooLongCount);
+                                    }
+                                    if (
+                                        !err &&
+                                        _.get(importStats, 'notPassedOnCount') > 0
+                                    ) {
+                                        notPassedOn.set(
+                                            packetFile,
+                                            importStats.notPassedOnCount
+                                        );
                                     }
                                     if (err) {
                                         Log.debug(
@@ -3348,11 +3826,17 @@ function FTNMessageScanTossModule() {
                         },
                         err => {
                             //  :TODO: Handle err! we should try to keep going though...
-                            callback(err, packetFiles, rejects, tooLong);
+                            callback(err, packetFiles, rejects, tooLong, notPassedOn);
                         }
                     );
                 },
-                function handleProcessedFiles(packetFiles, rejects, tooLong, callback) {
+                function handleProcessedFiles(
+                    packetFiles,
+                    rejects,
+                    tooLong,
+                    notPassedOn,
+                    callback
+                ) {
                     //
                     //  A packet that imported with messages left out for their
                     //  length is kept in the reject directory as well, so the
@@ -3389,22 +3873,61 @@ function FTNMessageScanTossModule() {
                         );
                     };
 
+                    //
+                    //  The same for a packet with NetMail for another system
+                    //  that was neither passed on nor stored: the copy is all
+                    //  that is left of those messages. Tossing it again passes
+                    //  on once more whatever in it was passed on this time.
+                    //
+                    const keepNotPassedOnCopy = (packetFile, fullPath, next) => {
+                        if (
+                            rejects.includes(packetFile) ||
+                            !notPassedOn.has(packetFile)
+                        ) {
+                            return next();
+                        }
+
+                        self.maybeArchiveImportFile(
+                            fullPath,
+                            'pkt',
+                            'notpassedon',
+                            (err, archivePath, copyErr) => {
+                                const count = notPassedOn.get(packetFile);
+                                if (archivePath) {
+                                    Log.warn(
+                                        { packetPath: fullPath, archivePath, count },
+                                        `Packet ${packetFile} had ${count} NetMail for another system not passed on; kept a copy at ${archivePath}`
+                                    );
+                                } else {
+                                    const reason = copyErr ? copyErr.message : 'unknown';
+                                    Log.warn(
+                                        { packetPath: fullPath, count, error: reason },
+                                        `Packet ${packetFile} had ${count} NetMail for another system not passed on; could not keep a copy: ${reason}`
+                                    );
+                                }
+                                return next();
+                            }
+                        );
+                    };
+
                     async.each(
                         packetFiles,
                         (packetFile, nextFile) => {
                             //  possibly archive, then remove original
                             const fullPath = paths.join(importDir, packetFile);
                             keepTooLongCopy(packetFile, fullPath, () => {
-                                self.maybeArchiveImportFile(
-                                    fullPath,
-                                    'pkt',
-                                    rejects.includes(packetFile) ? 'reject' : 'good',
-                                    () => {
-                                        fs.unlink(fullPath, () => {
-                                            return nextFile(null);
-                                        });
-                                    }
-                                );
+                                keepNotPassedOnCopy(packetFile, fullPath, () => {
+                                    self.maybeArchiveImportFile(
+                                        fullPath,
+                                        'pkt',
+                                        rejects.includes(packetFile) ? 'reject' : 'good',
+                                        () => {
+                                            fs.unlink(fullPath, () => {
+                                                return nextFile(null);
+                                            });
+                                        }
+                                    );
+                                });
                             });
                         },
                         err => {
@@ -3420,6 +3943,10 @@ function FTNMessageScanTossModule() {
     };
 
     this.importFromDirectory = function (inboundType, importDir, cb) {
+        //  which inbound the packets being tossed came from: it decides
+        //  whether a `routeNetMail: secure` node is taken at its word
+        const importOptions = { inboundType };
+
         async.waterfall(
             [
                 //
@@ -3455,6 +3982,7 @@ function FTNMessageScanTossModule() {
                         importDir,
                         '',
                         claimedNames,
+                        importOptions,
                         err => {
                             callback(err, claimedNames);
                         }
@@ -3547,53 +4075,87 @@ function FTNMessageScanTossModule() {
 
                             Log.debug({ bundleFile: bundleFile }, 'Processing bundle');
 
-                            self.archUtil.extractTo(
-                                bundleFile.path,
-                                self.importTempDir,
-                                bundleFile.archName,
-                                extractErr => {
-                                    if (extractErr) {
+                            //
+                            //  Each bundle is extracted to a directory of its
+                            //  own, removed when the bundle is done with
+                            //  whatever the outcome.  Nothing a bundle leaves
+                            //  behind (a failed extraction can stop half way)
+                            //  is then tossed with the next one, which may
+                            //  have come through the other inbound.
+                            //
+                            fs.mkdtemp(
+                                paths.join(self.importTempDir, 'bundle-'),
+                                (mkErr, bundleDir) => {
+                                    if (mkErr) {
+                                        //  nothing was extracted: leave the
+                                        //  bundle for the next import
                                         Log.warn(
                                             {
                                                 path: bundleFile.path,
-                                                error: extractErr.message,
+                                                error: mkErr.message,
                                             },
-                                            'Failed to extract bundle'
+                                            'Failed to create a directory to extract bundle to'
                                         );
-
-                                        return finishBundle(
-                                            bundleFile,
-                                            'reject',
-                                            nextFile
-                                        );
+                                        return nextFile(null);
                                     }
 
-                                    //
-                                    //  Toss the .pkt(s) this bundle produced, then
-                                    //  clean up the source bundle.  importPacket-
-                                    //  FilesFromDirectory removes each .pkt it
-                                    //  handles, so the temp dir does not accumulate
-                                    //  across bundles.
-                                    //
-                                    self.importPacketFilesFromDirectory(
-                                        self.importTempDir,
-                                        '',
-                                        null, //  bundle contents are never TIC payloads
-                                        importErr => {
-                                            if (importErr) {
+                                    const done = status =>
+                                        fse.remove(bundleDir, rmErr => {
+                                            if (rmErr) {
                                                 Log.warn(
                                                     {
-                                                        importDir: self.importTempDir,
-                                                        error: importErr.message,
+                                                        path: bundleDir,
+                                                        error: rmErr.message,
                                                     },
-                                                    'Error importing packets from extracted bundle'
+                                                    'Failed to remove bundle extraction directory'
                                                 );
                                             }
-
                                             return finishBundle(
                                                 bundleFile,
-                                                'good',
+                                                status,
                                                 nextFile
+                                            );
+                                        });
+
+                                    self.archUtil.extractTo(
+                                        bundleFile.path,
+                                        bundleDir,
+                                        bundleFile.archName,
+                                        extractErr => {
+                                            if (extractErr) {
+                                                Log.warn(
+                                                    {
+                                                        path: bundleFile.path,
+                                                        error: extractErr.message,
+                                                    },
+                                                    'Failed to extract bundle'
+                                                );
+                                                return done('reject');
+                                            }
+
+                                            //  Toss the .pkt(s) this bundle produced
+                                            self.importPacketFilesFromDirectory(
+                                                bundleDir,
+                                                '',
+                                                null, //  bundle contents are never TIC payloads
+                                                importOptions,
+                                                importErr => {
+                                                    if (importErr) {
+                                                        //  a directory or archive
+                                                        //  step failed, with packets
+                                                        //  perhaps not tossed yet:
+                                                        //  keep the bundle
+                                                        Log.warn(
+                                                            {
+                                                                importDir: bundleDir,
+                                                                error: importErr.message,
+                                                            },
+                                                            'Error importing packets from extracted bundle'
+                                                        );
+                                                        return done('reject');
+                                                    }
+                                                    return done('good');
+                                                }
                                             );
                                         }
                                     );
@@ -8354,7 +8916,13 @@ FTNMessageScanTossModule.prototype.performImport = function (cb) {
                 //  costs one file-area query.
                 //
                 areaInfoPack.ingestInfoPacks(() => {
-                    async.each(
+                    //
+                    //  One inbound after the other: a packet is judged by
+                    //  the inbound it came through, and one out of the
+                    //  unsecured inbound must not be tossed as if it had
+                    //  come through the secure one.
+                    //
+                    async.eachSeries(
                         ['inbound', 'secInbound'],
                         (inboundType, nextDir) => {
                             const importDir = self.moduleConfig.paths[inboundType];

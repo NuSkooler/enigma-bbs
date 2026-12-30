@@ -1200,7 +1200,7 @@ describe('TIC payloads are not consumed by the packet or bundle stages', () => {
                 return cb(null);
             },
         };
-        inst.importMessagesFromPacketFile = (packetPath, password, cb) => {
+        inst.importMessagesFromPacketFile = (packetPath, password, options, cb) => {
             tossed.push(paths.basename(packetPath));
             return cb(null);
         };

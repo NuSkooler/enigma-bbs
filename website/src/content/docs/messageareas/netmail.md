@@ -102,3 +102,67 @@ nodes: {
 ````
 
 If no configured network claims the destination's zone, the message is refused rather than sent from an unrelated address.
+## NetMail In Transit: Points and Downlinks
+
+By default ENiGMA½ only takes NetMail that is for the board itself. With `routeNetMail` on a `nodes` entry it also passes NetMail on for that node, so the board can be the boss of a point, or the route of a downlink:
+
+````hjson
+{
+    scannerTossers: {
+        ftn_bso: {
+            nodes: {
+                "21:1/121.1": {
+                    routeNetMail: true
+                }
+            }
+            netMail: {
+                routes: {
+                    //  everything in the zone that is not ours goes to the hub
+                    "21:*": { address: "21:1/100" }
+                }
+            }
+        }
+    }
+}
+````
+
+The option does two things for the node it is set on:
+
+* **NetMail from that node to anybody else is passed on**, using the same `netMail::routes` as the board's own NetMail. The node can reach every address those routes reach, a catch-all included.
+* **NetMail for that node is passed on to it**, whoever sent it, be it a point of the board or a downlink. The node is reached at its own `nodes` entry and needs no route: a catch-all route is not followed for it, so a reply coming back from the hub does not return to the hub. Without the option, NetMail for the point `21:1/121.1` arriving at `21:1/121` is delivered to a local user as before, and NetMail for another node is left to the entry of whoever sent it.
+
+Which entry decides, for a NetMail that is not for the board itself:
+
+| The NetMail is for | Decided by | It goes |
+|--------------------|------------|---------|
+| a node whose entry has `routeNetMail` (a point of the board, a downlink) | that node's entry | straight to that node |
+| a point of a node whose entry has `routeNetMail` (a downlink's point) | that entry | to the point's boss node, which delivers it on |
+| a point of the board without `routeNetMail` | | to a local user, as before |
+| any other system | the entry of the node that sent the packet | where `netMail::routes` says |
+
+It takes one of two values:
+
+| Value | Meaning |
+|-------|---------|
+| `true` | Pass NetMail on whichever inbound the packet came through, as other tossers do. This trusts the origin address a packet claims: anyone who can deliver a packet to the board and names that node as its origin can have NetMail passed on. A packet with a wrong `packetPassword` is still rejected. |
+| `"secure"` | Pass NetMail on only from an authenticated node: the packet came in over a password-protected BinkP session (the secure inbound), or the sending node has a `packetPassword` and the packet carries it. This also applies to NetMail *for* the node the entry is about: the node that hands it to the board must be authenticated. |
+
+Like every `nodes` option, `routeNetMail` is read from the entry that matches the node best, so on a wildcard entry such as `"21:1/*"` it applies to every node that entry matches, points included. Since NetMail for a node with `routeNetMail` is put in that node's own outbound, set it on entries for nodes that exchange mail with the board, not on a pattern for a whole network.
+
+A message in transit is passed on as it arrived, byte for byte: text and character set, kludges, date, tear line and origin are the author's. The board only adds its `Via` line after the last line and changes the attribute word: *in transit* is set, and the flags that belonged to the last hop (local, crash, hold, sent, received, orphan, kill/sent) are cleared. So are *file attached*, *file request* and *update request*, with a warning in the log: the file itself is not passed on. The message is not stored in the message base, so it does not appear in anyone's mailbox.
+
+### NetMail That Is Not Passed On
+
+NetMail for another system is never delivered to a local user, even when one has the addressee's name. It is refused when:
+
+* neither the node it is for nor the node that sent it has `routeNetMail`;
+* the entry that decides says `"secure"` and the node that sent it is not authenticated;
+* there is no route for the destination;
+* the route leads back to the node it came from;
+* a `Via` line shows it has already been through the board.
+
+Only that message is refused: the rest of the packet is imported as usual. A warning names the sending node, the destination, the `MSGID` and the reason, and a copy of the packet is kept in the reject directory (`notpassedon-pkt--…`). No message is sent back to the author.
+
+:::caution
+Tossing such a copy again passes on once more every message in it that was passed on the first time: a message in transit leaves no record to recognise a duplicate by.
+:::
