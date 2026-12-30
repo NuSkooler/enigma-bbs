@@ -86,6 +86,7 @@ function absoluteFlowRef(p) {
 const TicFileWriter = require('../tic_file_writer.js');
 const FtnPacketWriter = require('../ftn_packet_writer.js');
 const ticForward = require('../tic_forward.js');
+const ftnAreaLinks = require('../ftn_area_links.js');
 const ticPassthrough = require('../tic_passthrough.js');
 const ticStore = require('../tic_store.js');
 const autoAreaCreate = require('../auto_area_create.js');
@@ -737,7 +738,9 @@ function FTNMessageScanTossModule() {
             //  with remote address(s) we are exporting to.
             //
             const seenByAdditions = [`${localAddress.net}/${localAddress.node}`].concat(
-                config.messageNetworks.ftn.areas[message.areaTag].uplinks
+                ftnAreaLinks.echoLinksOf(
+                    config.messageNetworks.ftn.areas[message.areaTag]
+                )
             );
             message.meta.FtnProperty.ftn_seen_by = ftnUtil.getUpdatedSeenByEntries(
                 message.meta.FtnProperty.ftn_seen_by,
@@ -5577,14 +5580,15 @@ function FTNMessageScanTossModule() {
             });
 
         const createNewMailBatch = (areaTag, areaConfig, msgRows) => {
+            const links = ftnAreaLinks.echoLinksOf(areaConfig);
             return {
                 ...self.createEchoMailBatch(
                     msgRows.map(r => ({
                         uuid: r.message_uuid,
-                        uplinks: areaConfig.uplinks,
+                        uplinks: links,
                     })),
                     areaConfig,
-                    areaConfig.uplinks
+                    links
                 ),
                 finish: (err, next) => {
                     if (err) {
@@ -5740,7 +5744,7 @@ function FTNMessageScanTossModule() {
             return undefined;
         }
 
-        const configured = areaConfig.uplinks;
+        const configured = ftnAreaLinks.echoLinksOf(areaConfig);
         const entries = [];
         const stranded = { uplinks: new Set(), messages: new Set() };
         rows.forEach(row => {
@@ -5961,9 +5965,10 @@ function FTNMessageScanTossModule() {
                 //  this pass, exactly as a new area is -- which is also what
                 //  makes adding an uplink to a live area safe.
                 //
+                const links = ftnAreaLinks.echoLinksOf(areaConfig);
                 const marks = new Map();
                 return async.eachSeries(
-                    areaConfig.uplinks,
+                    links,
                     (uplink, nextUplink) => {
                         const scanToss = relayScanToss(uplink);
                         try {
@@ -6019,7 +6024,7 @@ function FTNMessageScanTossModule() {
                         rows.forEach(row => {
                             const meta = metaByMessageId.get(row.message_id) || {};
                             const targets = self.relayTargetsForMessage(
-                                areaConfig.uplinks,
+                                links,
                                 meta.seenBy || [],
                                 meta.origin,
                                 localAddress
@@ -7734,21 +7739,11 @@ const IMPORT_WATCHDOG_MS = 5 * 60 * 1000;
 //
 const ScanToss = {
     Export: 'ftn_bso',
-    Relay: 'ftn_bso_relay',
+    Relay: ftnAreaLinks.RELAY_SCAN_TOSS,
 };
 
-//
-//  The relay watermark is per (area, destination), not per area.
-//
-//  A single watermark for the whole area means one unreachable uplink holds it
-//  back for all of them: every pass then re-selects a set that only grows, and
-//  re-sends all of it to the uplinks that are working. A dead point would
-//  quietly turn into an ever-larger duplicate feed for everyone else. Each
-//  destination tracks its own progress instead.
-//
-function relayScanToss(uplink) {
-    return `${ScanToss.Relay}:${uplink}`;
-}
+//  The relay watermark is per (area, destination): see ftn_area_links.js
+const relayScanToss = ftnAreaLinks.relayScanToss;
 
 const EXPORT_WATCHDOG_MS = 10 * 60 * 1000;
 
@@ -8489,7 +8484,7 @@ FTNMessageScanTossModule.prototype.record = function (message) {
             this.exportEchoMailMessagesToUplinks(
                 [message.messageUuid],
                 areaConfig,
-                areaConfig.uplinks,
+                ftnAreaLinks.echoLinksOf(areaConfig),
                 err => {
                     this.exportingEnd(() => exportLog(err));
                 }
