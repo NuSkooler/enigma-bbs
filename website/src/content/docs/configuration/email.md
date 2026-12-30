@@ -37,23 +37,29 @@ If you don't have an SMTP server to send from, [Sendgrid](https://sendgrid.com/)
 
 ### Example 1 — System notifications only (SMTP)
 
-Just enough to send password-reset emails from the sysop address:
+This example sends password-reset emails from a mailbox authorized by the SMTP provider. It uses the SMTP host of [Free Custom Domain Email](https://freecustomdomain.email/) to illustrate an implicit TLS connection. Use the settings published by your own provider.
 
 ```hjson
 email: {
     defaultFrom: "Sysop <sysop@bbs.awesome.com>"
 
     transport: {
-        host: smtp.awesomeserver.com
-        port: 587
-        secure: false
+        host: mail.freecustomdomain.email
+        port: 465
+        secure: true
         auth: {
-            user: leisuresuitlarry
-            pass: sierra123
+            user: sysop@bbs.awesome.com
+            pass: "@environment:SMTP_PASS"
         }
     }
 }
 ```
+
+**Provider notes**
+
+- For implicit TLS on port `465`, set `secure: true`. For STARTTLS on port `587`, set `secure: false` and `requireTLS: true` so the connection fails if the server cannot upgrade to TLS.
+- Providers typically expect the full mailbox address in `auth.user`. Set `defaultFrom` to that same address or to an address the provider authorizes that mailbox to send as.
+- Use an app password if your provider requires one, such as for an account with two-factor sign-in. Put the credential in the `SMTP_PASS` environment variable for the ENiGMA½ process and leave the `@environment:SMTP_PASS` reference in the config.
 
 ### Example 2 — Nodemailer service shortcut (Zoho)
 
