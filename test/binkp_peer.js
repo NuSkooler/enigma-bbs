@@ -81,8 +81,12 @@ class ScriptedPeer {
     //    onComplete : (peer, file) => 'got'|'get'|'skip'|'none'
     //                             — what to answer a fully received file with
     //    filesToSend: [{ name, size, timestamp, data, nr, reannounce }]
-    //    noEofFrame : boolean   — end a file with its last data frame and
-    //                             nothing else, the way binkd does (issue #745)
+    //    eofFrame   : boolean   — end every file with an empty data frame,
+    //                             as ENiGMA 0.7.0 and earlier do. Off by
+    //                             default: a file ends with its last data
+    //                             frame, the way binkd and ENiGMA since #1479
+    //                             send it, and only a file with no data goes
+    //                             out as one empty frame (issues #745, #1479)
     //    pipeline   : boolean   — offer every file back to back without
     //                             waiting for M_GOT, the way binkd does
     //                             whenever ND mode is not in play
@@ -322,13 +326,27 @@ class ScriptedPeer {
             );
         }
 
-        //  GZ frames carry compressed bytes, so the declared size says
-        //  nothing about how many arrive; wait for the EOF frame.
+        //  Finished on the declared size, as binkd does after every data
+        //  block (`ftello(state->in.f) == state->in.size`). GZ frames carry
+        //  compressed bytes, so there it is the decompressed count, once the
+        //  whole stream has arrived; a file never waits on an empty frame.
+        const want = this.inFile.size - this.inFile.offset;
         if (
-            !this.inFile.gz &&
-            this.inFile.bytes >= this.inFile.size - this.inFile.offset
+            this.inFile.gz
+                ? this._inflatedSize(this.inFile) >= want
+                : this.inFile.bytes >= want
         ) {
             this._finishRecv();
+        }
+    }
+
+    //  Size of a GZ inbound file once its stream is complete, or -1 while it
+    //  is not (or cannot be decoded, which is for _finishRecv to report).
+    _inflatedSize(f) {
+        try {
+            return zlib.inflateSync(Buffer.concat(f.chunks)).length;
+        } catch (e) {
+            return -1;
         }
     }
 
@@ -515,9 +533,11 @@ class ScriptedPeer {
         }
         //  binkd has no terminator frame: send_block() marks the file sent
         //  once the last block is queued, and the receiver is expected to
-        //  count bytes against the size M_FILE announced. |noEofFrame|
-        //  models that; ENiGMA's own sender always writes one.
-        if (!this.opts.noEofFrame) {
+        //  count bytes against the size M_FILE announced. A file with no
+        //  bytes still gets one block, an empty one, since send_block writes
+        //  the header of a 0-byte read. |eofFrame| models ENiGMA 0.7.0 and
+        //  earlier, which ended every file with an empty frame.
+        if (0 === body.length || this.opts.eofFrame) {
             this.socket.write(EOF_FRAME);
         }
     }

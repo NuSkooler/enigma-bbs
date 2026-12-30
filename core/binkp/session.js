@@ -902,9 +902,7 @@ class BinkpSession extends EventEmitter {
         }
 
         const file = this._sendQueue.shift();
-        // GZ only when both sides negotiated EXTCMD+GZ and the file isn't
-        // already compressed (arcmail bundles, zips, etc.)
-        const useGZ = this._useGZ && this._useEXTCMD && !_isCompressed(file.name);
+        const useGZ = this._sendCompressed(file);
         this._currentSend = {
             ...file,
             offset: 0,
@@ -921,6 +919,24 @@ class BinkpSession extends EventEmitter {
             this._pumpFile();
         }
         // else: wait for M_GET from remote before pumping
+    }
+
+    //
+    //  GZ only when both sides negotiated EXTCMD+GZ and the file isn't
+    //  already compressed (arcmail bundles, zips, etc.).
+    //
+    //  Nor when it is empty. A 0-byte file is sent as one empty data frame,
+    //  the way binkd sends it (see _pumpFile), and every receiver finishes it
+    //  on that frame. Compressed, it would be a few bytes of deflate framing
+    //  that decompress to nothing: an ENiGMA receiver (0.7.0 too) counts the
+    //  decompressed bytes to know a file is over, so it would wait for the
+    //  next M_FILE or M_EOB, and we hold M_EOB back until the file is
+    //  acknowledged.
+    //
+    _sendCompressed(file) {
+        return (
+            this._useGZ && this._useEXTCMD && file.size > 0 && !_isCompressed(file.name)
+        );
     }
 
     //
@@ -988,9 +1004,25 @@ class BinkpSession extends EventEmitter {
             setImmediate(() => this._sendNext());
         };
 
+        //  FTS-1026 sec. 2.2: an empty data frame is obsolete and SHOULD NOT
+        //  be sent, so a file ends with its last data frame -- the receiver
+        //  knows from the size in M_FILE -- and nothing follows it. Some
+        //  mailers do not expect one (#1479).
+        //
+        //  The one exception is a transfer with no data in it at all: a 0-byte
+        //  file, or a resend from its last byte. Its only frame is an empty
+        //  one, which is what binkd sends (send_block reads min(blksize,
+        //  size - offset) = 0 bytes and still writes the block header). binkd
+        //  completes a file only on a data frame, and on the next M_FILE or
+        //  M_EOB rejects one it has no bytes of as an empty partial. ENiGMA
+        //  receivers, 0.7.0 and earlier included, finish a 0-byte file on it.
+        let sentData = false;
+
         const onAllDataSent = () => {
             cs.drainHandler = null;
-            this._socket.write(EOF_FRAME);
+            if (!sentData) {
+                this._socket.write(EOF_FRAME);
+            }
             const key = `${cs.name}\0${cs.size}\0${cs.timestamp}`;
             this._pendingGots.set(key, {
                 name: cs.name,
@@ -1005,6 +1037,12 @@ class BinkpSession extends EventEmitter {
         };
 
         const sendChunk = (source, chunk) => {
+            //  An empty chunk must never become an empty data frame. Neither
+            //  fs nor zlib emits one today; this keeps it that way.
+            if (chunk.length === 0) {
+                return;
+            }
+            sentData = true;
             source.pause();
             const ok = this._socket.write(buildDataFrame(chunk));
             if (ok) {
@@ -1128,7 +1166,7 @@ class BinkpSession extends EventEmitter {
             ...pending,
             offset: 0,
             nrPending: false,
-            useGZ: this._useGZ && this._useEXTCMD && !_isCompressed(pending.name),
+            useGZ: this._sendCompressed(pending),
             readStream: null,
         };
         this._restartSend(offset);
@@ -1540,7 +1578,13 @@ class BinkpSession extends EventEmitter {
         }
 
         if (data.length === 0) {
-            // EOF frame
+            //  Empty frame. FTS-1026 calls it obsolete, but 0.7.0 and earlier
+            //  ENiGMA senders write one after every file, and binkd and we
+            //  send one as the only frame of a 0-byte file. Either way the
+            //  file is over. One that trails a file already ended on its size
+            //  was dropped above, by the _finalizing or no-receive check; one
+            //  that beats the decompressor to the end of a GZ file ends it
+            //  here, and finish() still checks the size.
             this._finalizeReceive();
             return;
         }
