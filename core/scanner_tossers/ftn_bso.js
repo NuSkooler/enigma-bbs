@@ -2267,17 +2267,19 @@ function FTNMessageScanTossModule() {
     //  origin, tossed from |inboundType| ('inbound' or 'secInbound').
     //
     //  * For this system: handled as it always was.
-    //  * For one of our own points (our net/node, another point number): the
-    //    entry of *that point* decides. Without routeNetMail the message is
-    //    imported for a local user, as it always was.
-    //  * For another system: the entry of the node that *sent the packet*
+    //  * For a node whose own entry has routeNetMail, a point of ours or a
+    //    downlink: the entry of *that node* decides, and the message goes to
+    //    it directly, whoever handed it to us.
+    //  * For one of our own points (our net/node, another point number)
+    //    without routeNetMail: imported for a local user, as it always was.
+    //  * For any other system: the entry of the node that *sent the packet*
     //    decides, a point or downlink using us as its route. Without
     //    routeNetMail the message is refused: it is not ours to hand to a
     //    local user who happens to have the addressee's name.
     //
     //  Returns one of
     //      { action: 'local' }
-    //      { action: 'transit', dest, direct }     direct: to our own point
+    //      { action: 'transit', dest, direct }     direct: to the node's own entry
     //      { action: 'refuse', dest, reason }
     //
     this.classifyInboundNetMail = function (packetHeader, message, inboundType) {
@@ -2318,16 +2320,18 @@ function FTNMessageScanTossModule() {
         const NOT_SECURE =
             '"routeNetMail: secure" needs a password-protected session or a packetPassword for the sending node';
 
-        if (localAddresses.some(la => sameNode(la, dest))) {
-            //  our node, another point number
-            const mode = self.getRouteNetMailMode(self.getNodeConfigByAddress(dest));
-            if (!mode) {
-                return { action: 'local' };
-            }
-            if ('secure' === mode && !authenticated) {
+        //  a point of ours or a downlink that has us pass its NetMail on
+        const destMode = self.getRouteNetMailMode(self.getNodeConfigByAddress(dest));
+        if (destMode) {
+            if ('secure' === destMode && !authenticated) {
                 return { action: 'refuse', dest, reason: NOT_SECURE };
             }
             return { action: 'transit', dest, direct: true };
+        }
+
+        if (localAddresses.some(la => sameNode(la, dest))) {
+            //  our node, another point number, no routeNetMail
+            return { action: 'local' };
         }
 
         const mode = self.getRouteNetMailMode(senderConfig);
@@ -2335,7 +2339,7 @@ function FTNMessageScanTossModule() {
             return {
                 action: 'refuse',
                 dest,
-                reason: 'it is for another system and the sending node has no routeNetMail',
+                reason: 'it is for another system and neither its node nor the sending node has routeNetMail',
             };
         }
         if ('secure' === mode && !authenticated) {
@@ -2414,7 +2418,7 @@ function FTNMessageScanTossModule() {
 
         //
         //  A message in transit has no message ID to seed the name with, and
-        //  the clock alone is not enough: both inbounds are tossed at once.
+        //  the clock alone is not enough: a packet can hold many of them.
         //  'wx' so that a name already taken is tried again, not overwritten.
         //
         const attempt = triesLeft => {
@@ -2482,9 +2486,10 @@ function FTNMessageScanTossModule() {
         }
 
         //
-        //  A point of ours is reached at its own nodes{} entry, whatever
-        //  netMail.routes says: a catch-all route there is for the rest of the
-        //  network, and would send the point's mail to the uplink.
+        //  A point of ours, or a downlink with routeNetMail, is reached at its
+        //  own nodes{} entry, whatever netMail.routes says: a catch-all route
+        //  there is for the rest of the network, and would send its mail to
+        //  the uplink.
         //
         self.getNetMailExportOptions(
             destAddress,
@@ -2525,7 +2530,7 @@ function FTNMessageScanTossModule() {
                             dest: destAddress.toString(),
                             route: exportOpts.routeAddress.toString(),
                             network: exportOpts.networkName,
-                            MSGID: _.get(message, 'meta.FtnKludge.MSGID'),
+                            MSGID: truncateForLog(_.get(message, 'meta.FtnKludge.MSGID')),
                         };
                         if (droppedFileFlags) {
                             Log.warn(
@@ -3158,8 +3163,8 @@ function FTNMessageScanTossModule() {
     //      https://github.com/larsks/crashmail/blob/26e5374710c7868dab3d834be14bf4041041aae5/crashmail/handle.c
     //
     //  |options.inboundType|: 'inbound' or 'secInbound', the inbound the packet
-    //  was tossed from. Handed down rather than kept on the module: the two
-    //  inbounds are worked through side by side.
+    //  was tossed from. Handed down with the packet rather than kept on the
+    //  module, so that it cannot be another packet's.
     this.importMessagesFromPacketFile = function (packetPath, password, options, cb) {
         if (_.isFunction(options)) {
             cb = options;
@@ -4050,54 +4055,82 @@ function FTNMessageScanTossModule() {
 
                             Log.debug({ bundleFile: bundleFile }, 'Processing bundle');
 
-                            self.archUtil.extractTo(
-                                bundleFile.path,
-                                self.importTempDir,
-                                bundleFile.archName,
-                                extractErr => {
-                                    if (extractErr) {
+                            //
+                            //  Each bundle is extracted to a directory of its
+                            //  own, removed when the bundle is done with
+                            //  whatever the outcome.  Nothing a bundle leaves
+                            //  behind (a failed extraction can stop half way)
+                            //  is then tossed with the next one, which may
+                            //  have come through the other inbound.
+                            //
+                            fs.mkdtemp(
+                                paths.join(self.importTempDir, 'bundle-'),
+                                (mkErr, bundleDir) => {
+                                    if (mkErr) {
+                                        //  nothing was extracted: leave the
+                                        //  bundle for the next import
                                         Log.warn(
                                             {
                                                 path: bundleFile.path,
-                                                error: extractErr.message,
+                                                error: mkErr.message,
                                             },
-                                            'Failed to extract bundle'
+                                            'Failed to create a directory to extract bundle to'
                                         );
-
-                                        return finishBundle(
-                                            bundleFile,
-                                            'reject',
-                                            nextFile
-                                        );
+                                        return nextFile(null);
                                     }
 
-                                    //
-                                    //  Toss the .pkt(s) this bundle produced, then
-                                    //  clean up the source bundle.  importPacket-
-                                    //  FilesFromDirectory removes each .pkt it
-                                    //  handles, so the temp dir does not accumulate
-                                    //  across bundles.
-                                    //
-                                    self.importPacketFilesFromDirectory(
-                                        self.importTempDir,
-                                        '',
-                                        null, //  bundle contents are never TIC payloads
-                                        importOptions,
-                                        importErr => {
-                                            if (importErr) {
+                                    const done = status =>
+                                        fse.remove(bundleDir, rmErr => {
+                                            if (rmErr) {
                                                 Log.warn(
                                                     {
-                                                        importDir: self.importTempDir,
-                                                        error: importErr.message,
+                                                        path: bundleDir,
+                                                        error: rmErr.message,
                                                     },
-                                                    'Error importing packets from extracted bundle'
+                                                    'Failed to remove bundle extraction directory'
                                                 );
                                             }
-
                                             return finishBundle(
                                                 bundleFile,
-                                                'good',
+                                                status,
                                                 nextFile
+                                            );
+                                        });
+
+                                    self.archUtil.extractTo(
+                                        bundleFile.path,
+                                        bundleDir,
+                                        bundleFile.archName,
+                                        extractErr => {
+                                            if (extractErr) {
+                                                Log.warn(
+                                                    {
+                                                        path: bundleFile.path,
+                                                        error: extractErr.message,
+                                                    },
+                                                    'Failed to extract bundle'
+                                                );
+                                                return done('reject');
+                                            }
+
+                                            //  Toss the .pkt(s) this bundle produced
+                                            self.importPacketFilesFromDirectory(
+                                                bundleDir,
+                                                '',
+                                                null, //  bundle contents are never TIC payloads
+                                                importOptions,
+                                                importErr => {
+                                                    if (importErr) {
+                                                        Log.warn(
+                                                            {
+                                                                importDir: bundleDir,
+                                                                error: importErr.message,
+                                                            },
+                                                            'Error importing packets from extracted bundle'
+                                                        );
+                                                    }
+                                                    return done('good');
+                                                }
                                             );
                                         }
                                     );

@@ -4,8 +4,8 @@
 //  NetMail in transit (#1463).
 //
 //  A NetMail that arrives for another system is passed on when a nodes{}
-//  entry has `routeNetMail`: for a point of ours when the entry is the
-//  point's, for anyone else when the entry is the sending node's. `true`
+//  entry has `routeNetMail`: the entry of the node it is for (a point of ours,
+//  a downlink), or else the entry of the node that sent the packet. `true`
 //  takes it from any inbound; "secure" only from an authenticated node (its
 //  packetPassword, or the secure inbound). What is neither for us nor passed
 //  on is refused, one message at a time, and never stored.
@@ -80,6 +80,7 @@ function makeConfig(root) {
                     '21:1/121.4': { packetType: '2+', routeNetMail: 'secure' },
                     //  a wildcard entry speaks for every node it matches
                     '21:5/*': { packetType: '2+', routeNetMail: true },
+                    '21:6/*': { packetType: '2+', routeNetMail: 'secure' },
                 },
                 //  nothing but the catch-all: the points are reached at
                 //  their own nodes{} entries
@@ -467,6 +468,52 @@ describe('ftn_bso — NetMail in transit (#1463)', function () {
         const { err } = await importPacket(writePacket(downlink, [m]));
         assert.ok(!err, err && err.message);
         assert.equal((await readOutbound()).length, 1);
+    });
+
+    // ─── from the world, to a downlink ───────────────────────────────────────
+
+    it('passes NetMail for a downlink with routeNetMail straight to it', async () => {
+        //  a reply coming back from the hub, which has no routeNetMail, with
+        //  only the catch-all route to the hub configured
+        const downlink = { zone: 21, net: 5, node: 10, point: 0 };
+        const m = netmail('reply for the downlink', { from: ELSEWHERE, to: downlink });
+        const { err, stats } = await importPacket(writePacket(HUB, [m], HUB_PASSWORD));
+        assert.ok(!err, err && err.message);
+        assert.equal(stats.notPassedOnCount, 0);
+        assert.equal(messageCount(), 0);
+
+        const out = await readOutbound();
+        assert.equal(out.length, 1);
+        assert.equal(out[0].header.destAddress.net, downlink.net);
+        assert.equal(out[0].header.destAddress.node, downlink.node);
+        assertPassedOnUnchanged(out[0].packed, m, IN_TRANSIT);
+    });
+
+    it('"secure" on a downlink: only an authenticated node may send it NetMail', async () => {
+        const downlink = { zone: 21, net: 6, node: 10, point: 0 };
+        const stranger = { zone: 21, net: 9, node: 9, point: 0 };
+        const m = netmail('for the secure downlink', { from: stranger, to: downlink });
+
+        const refused = await importPacket(writePacket(stranger, [m]), 'inbound');
+        assert.ok(!refused.err, refused.err && refused.err.message);
+        assert.equal(refused.stats.notPassedOnCount, 1);
+        assert.equal(outboundPackets().length, 0);
+
+        //  the hub has a packetPassword
+        const taken = await importPacket(writePacket(HUB, [m], HUB_PASSWORD));
+        assert.ok(!taken.err, taken.err && taken.err.message);
+        const out = await readOutbound();
+        assert.equal(out.length, 1);
+        assert.equal(out[0].header.destAddress.net, downlink.net);
+    });
+
+    it('a "secure" destination is not opened by a sender with routeNetMail: true', async () => {
+        const downlink = { zone: 21, net: 6, node: 10, point: 0 };
+        const m = netmail('point to secure downlink', { from: POINT, to: downlink });
+        const { err, stats } = await importPacket(writePacket(POINT, [m]), 'inbound');
+        assert.ok(!err, err && err.message);
+        assert.equal(stats.notPassedOnCount, 1);
+        assert.equal(outboundPackets().length, 0);
     });
 
     // ─── for another system, and not passed on ───────────────────────────────
@@ -887,5 +934,53 @@ describe('ftn_bso — NetMail in transit (#1463)', function () {
         }
         assert.equal(warnings(/^NetMail for .* not passed on/).length, 5);
         assert.equal(messageCount(), 0);
+    });
+
+    // ─── bundles ─────────────────────────────────────────────────────────────
+
+    it('does not toss what a failed extraction left behind with the next bundle', async () => {
+        //  A bundle in the unprotected inbound gives up a packet and then
+        //  fails; the next bundle, in the secure inbound, extracts cleanly.
+        //  The first packet must not be tossed as if it had come through the
+        //  secure inbound.
+        const insecure = netmail('left behind by a failed extraction', {
+            from: POINT_SECURE,
+        });
+        const secure = netmail('from the secure bundle', { from: POINT_SECURE });
+        const staging = fs.mkdtempSync(paths.join(root, 'staging-'));
+        const leftBehind = writePacket(POINT_SECURE, [insecure], '', staging);
+        const good = writePacket(POINT_SECURE, [secure], '', staging);
+
+        fs.writeFileSync(paths.join(root, 'ftn_in', '0000aaaa.mo0'), 'bad');
+        fs.writeFileSync(paths.join(root, 'ftn_secin', '0000bbbb.mo0'), 'good');
+
+        mod.hasValidConfiguration = () => true;
+        mod.maybeAutoCreateAreas = cb => cb(null);
+        const extractDirs = [];
+        mod.archUtil = {
+            detectType: (path, cb) => cb(null, 'zip'),
+            extractTo: (archivePath, extractDir, archName, cb) => {
+                extractDirs.push(extractDir);
+                if (/0000aaaa/.test(archivePath)) {
+                    fs.copyFileSync(leftBehind, paths.join(extractDir, 'left.pkt'));
+                    return cb(new Error('archive is damaged'));
+                }
+                fs.copyFileSync(good, paths.join(extractDir, 'good.pkt'));
+                return cb(null);
+            },
+        };
+
+        await new Promise((resolve, reject) =>
+            mod.performImport(err => (err ? reject(err) : resolve()))
+        );
+
+        const out = await readOutbound();
+        assert.equal(out.length, 1, 'only the packet of the secure bundle');
+        assert.equal(out[0].messages[0].subject, secure.subject);
+        assert.equal(messageCount(), 0);
+
+        assert.equal(extractDirs.length, 2);
+        assert.notEqual(extractDirs[0], extractDirs[1], 'a directory per bundle');
+        assert.deepEqual(fs.readdirSync(mod.importTempDir), [], 'nothing left behind');
     });
 });
