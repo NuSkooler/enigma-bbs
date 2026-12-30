@@ -178,6 +178,69 @@ Below is a more complete *example* illustrating some of the concepts above:
 Remember for a complete FTN experience, you'll probably also want to configure [FTN/BSO scanner/tosser](bso-import-export.md) settings.
 :::
 
+### Nodelists
+
+ENiGMA½ routes NetMail by the patterns in [`netMail.routes`](netmail.md), and does not need a nodelist to do it. A nodelist is still what tells a caller whether a node exists, who runs it and how it is reached. ENiGMA½ can read each network's nodelist, and pointlist, **out of the file areas**: the ones the [TIC processor](../filebase/tic-support.md) already fills as the network distributes its lists, so there is no import step of its own.
+
+Say where a network's list is found with `nodelist` and `pointlist` in that network's entry:
+
+```hjson
+{
+  messageNetworks: {
+    ftn: {
+      networks: {
+        fsxnet: {
+          defaultZone: 21
+          localAddress: "21:1/121"
+
+          nodelist: {
+            areas: [ "fsx_node" ]        //  file area tags
+            fileNames: [ "FSXNET.*" ]    //  DOS wildcards
+          }
+        }
+
+        fidonet: {
+          //  ...
+
+          //  a weekly list and a daily one: the newest of them is used
+          nodelist: {
+            areas: [ "nodelist", "z2daily" ]
+            fileNames: [ "NODELIST.*", "Z2DAILY.*" ]
+          }
+          pointlist: {
+            areas: [ "z2pnt" ]
+            fileNames: [ "Z2PNT.*" ]
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+| Item | Required | Description |
+|------|----------|-------------|
+| `nodelist` | No | Where the network's nodelist is found. A network without it has no list compiled. |
+| `pointlist` | No | Where its pointlist is found ([FTS-5002](http://ftsc.org/docs/fts-5002.002) `Boss` format). |
+| `areas` | Yes, in each | One file area tag or an array of them: the areas the list arrives in. |
+| `fileNames` | No | One name or an array, with DOS wildcards (`*`, `?`), matched without regard to case. Every file of the areas when unset. |
+
+How a list is picked:
+
+* **The newest by its own date.** The first line of a nodelist says which day it is for (`;A fsxNet Nodelist for Friday, December 4, 2026 -- Day number 338`). That date decides, not the upload time: an archive that was imported or hatched again can carry a list from months ago.
+* **Plain files and archives.** A list can sit in the area as itself (`Z2DAILY.338`) or inside an archive (`NODELIST.Z38`, or an infopack ZIP with the list among other files). `fileNames` is matched against the name inside the archive. Archives are opened with the configured [archivers](../configuration/archivers.md), so anything ENiGMA½ can extract works.
+* **Nothing to read, nothing lost.** A network whose areas no longer hold a list keeps the entries of the last one compiled. Taking `nodelist` and `pointlist` out of a network's entry removes its entries.
+
+The lists are compiled by the `compileNodelists` [scheduled event](../configuration/event-scheduler.md), every hour by default. What each file holds is remembered, so a run with nothing new opens no file and takes a few milliseconds. `args: [ "--force" ]` reads every list again. To have a list used as soon as its TIC arrives, give the event an `@watch:` schedule on the area's storage directory.
+
+The entries are kept in a database of their own, `db/nodelist.sqlite3`. It is a cache: it can be deleted, and the next compile builds it again.
+
+Users look through the lists with the [Nodelist Browser](../modules/nodelist-browser.md). A nodelist is information only: nothing in it changes how mail is routed.
+
+:::note[For mod authors]
+`core/ftn_nodelist.js` answers lookups: `findNode('21:1/100')` gives the entry of an address or `null`; `searchNodes(text, { network, nodesOnly, limit })` and `listNodes({ network, nodesOnly, limit })` give lists of entries; `getInternetInfo(entry)` reads the host and ports from an entry's flags; `getNodelistSources()` says what was compiled, and from which file.
+:::
+
 ### Automatic Area Creation
 EchoMail that arrives for an FTN area tag you have not configured is skipped and, because the packet is then removed, lost. ENiGMA½ can instead create those areas for you. **The feature is off unless you configure it**, and a system with no `autoAreas` block behaves exactly as it always has.
 
