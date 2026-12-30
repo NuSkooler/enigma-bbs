@@ -272,10 +272,13 @@ class PacketHeader {
 
         if (this.origPoint) {
             addr.point = this.origPoint;
-            addr.net = this.auxNet;
-        } else {
-            addr.net = this.origNet;
         }
+
+        //  FSC-0048: a point may put -1 in origNet and its real net in
+        //  auxNet. Not every mailer does: some leave origNet as it is and
+        //  auxNet at 0, and the reader has already undone the -1 by now.
+        const hiddenNet = 0xffff === this.origNet || -1 === this.origNet;
+        addr.net = hiddenNet ? this.auxNet : this.origNet;
 
         return addr;
     }
@@ -529,9 +532,9 @@ function buildMessageBodyText(message, options, cb) {
     Object.keys(message.meta.FtnKludge).forEach(k => {
         switch (k) {
             case 'PATH':
+            case 'Via':
                 break; //  save for last
 
-            case 'Via':
             case 'FMPT':
             case 'TOPT':
             case 'INTL':
@@ -554,6 +557,9 @@ function buildMessageBodyText(message, options, cb) {
         if (message.meta.FtnProperty.ftn_origin) {
             msgBody += `${message.meta.FtnProperty.ftn_origin}\r`;
         }
+        //  FTS-4009: Via lines close a NetMail, each system adding its own
+        //  after the ones already there
+        msgBody += appendMetaLines('\x01Via', message.meta.FtnKludge['Via'], '');
         msgBody += appendMetaLines('SEEN-BY', message.meta.FtnProperty.ftn_seen_by);
         msgBody += appendMetaLines('\x01PATH', message.meta.FtnKludge['PATH']);
 
@@ -1129,6 +1135,18 @@ function Packet(options) {
         if (!parsedDateTime) {
             msg.ftnUnparsedDateTime = msgData.modDateTime;
         }
+
+        //
+        //  The packed message as it arrived, header to the last byte of the
+        //  body: a view of the packet, kept so that NetMail in transit can go
+        //  on as its author wrote it. Not enumerable, so it is neither stored
+        //  nor logged with the message.
+        //
+        Object.defineProperty(msg, 'ftnPackedMessage', {
+            value: packetBuffer.subarray(0, bodyEnd),
+            enumerable: false,
+            writable: true,
+        });
 
         //  :TODO: When non-private (e.g. EchoMail), attempt to extract SRC from MSGID vs headers, when avail (or Orgin line? research further)
         msg.meta.FtnProperty = {
