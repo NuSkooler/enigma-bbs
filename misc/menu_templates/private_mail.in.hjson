@@ -17,6 +17,10 @@
                     action: @menu:privateMailMenuInbox
                 }
                 {
+                    value: { command: "N" }
+                    action: @menu:nodelistBrowser
+                }
+                {
                     value: { command: "Q" }
                     action: @systemMethod:prevMenu
                 }
@@ -25,6 +29,74 @@
                     action: @menu:fullLogoffSequence
                 }
             ]
+        }
+
+        //
+        //  The FTN nodelists compiled from the file areas: see "Nodelists"
+        //  in the FTN documentation for how a network's list is configured.
+        //  Until one is compiled, the list is empty.
+        //
+        nodelistBrowser: {
+            desc: Browsing the Nodelist
+            module: nodelist_browser
+            config: {
+                cls: true
+                art: {
+                    list: NODELIST
+                    search: NODESRCH
+                }
+                //  how many nodes a list shows at most (up to 500)
+                maxResults: 200
+                //  leave the Zone, Region and Host lines out
+                nodesOnly: true
+                //  network: fsxnet     //  only this network
+            }
+
+            form: {
+                0: {
+                    mci: {
+                        VM1: { focus: true }
+                    }
+                    actionKeys: [
+                        {
+                            keys: [ "s", "shift + s", "/" ]
+                            action: @method:newSearch
+                        }
+                        {
+                            keys: [ "a", "shift + a" ]
+                            action: @method:showAll
+                        }
+                        {
+                            keys: [ "q", "shift + q", "escape" ]
+                            action: @systemMethod:prevMenu
+                        }
+                    ]
+                }
+                1: {
+                    mci: {
+                        ET1: {
+                            argName: searchText
+                            focus: true
+                            maxLength: 40
+                            submit: true
+                        }
+                    }
+                    actionKeys: [
+                        {
+                            keys: [ "escape" ]
+                            action: @method:cancelSearch
+                        }
+                    ]
+                    submit: {
+                        *: [
+                            {
+                                value: { searchText: null }
+                                action: @method:search
+                            }
+                        ]
+                    }
+                }
+            }
         }
 
         privateMailMenuCreateMessage: {

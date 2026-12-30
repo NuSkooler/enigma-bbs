@@ -695,6 +695,37 @@
 				}
 			}
 
+			nodelistBrowser: {
+				config: {
+					listInfoFormat10: "|00|11{count}{more} |03nodes  |08{searchText}"
+				}
+				0: {
+					mci: {
+						VM1: {
+							height: 9
+							width: 31
+							itemFormat: "|00|07{address:<13.13} |03{name:<17.17}"
+							focusItemFormat: "|00|19|15{address:<13.13} {name:<17.17}"
+						}
+						TL2: { width: 28, textOverflow: "..." }
+						TL3: { width: 28, textOverflow: "..." }
+						TL4: { width: 28 }
+						TL5: { width: 28 }
+						TL6: { width: 28, textOverflow: "..." }
+						TL7: { width: 28, textOverflow: "..." }
+						TL8: { width: 28, textOverflow: "..." }
+						TL9: { width: 28 }
+						TL10: { width: 70 }
+					}
+				}
+				1: {
+					mci: {
+						ET1: { width: 40 }
+						TL2: { width: 56 }
+					}
+				}
+			}
+
 			userTwoFactorAuthOTPConfig: {
 				config: {
 					menuInfoFormat10: "{infoText}"

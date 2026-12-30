@@ -344,6 +344,27 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
         );
     });
 
+    it('takes the newest of several areas and names: a weekly list and a daily one', async () => {
+        //  as FidoNet's NODELIST.* (weekly, packed) and Z2DAILY.* (daily)
+        config.messageNetworks.ftn.networks.fsxnet.nodelist = {
+            areas: ['fsx_node', 'fsx_daily'],
+            fileNames: ['FSXNET.*', 'FSXDAILY.*'],
+        };
+        addFile('fsx_node', 'FSXNET.Z38', JSON.stringify({ 'FSXNET.338': FSX_338 }));
+        addFile('fsx_daily', 'FSXDAILY.339', FSX_340.replace('number 340', 'number 339'));
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 339/2026 FSXDAILY.339 3']);
+
+        //  the weekly list of the day after wins in its turn
+        addFile(
+            'fsx_node',
+            'FSXNET.Z45',
+            JSON.stringify({ 'FSXNET.345': FSX_338.replace('number 338', 'number 345') })
+        );
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 345/2026 FSXNET.Z45 10']);
+    });
+
     it('matches a file the area holds under a taken name', async () => {
         addFile('fsx_node', 'FSXNET(1).338', FSX_338);
         await compile();

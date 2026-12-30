@@ -776,6 +776,31 @@ function searchNodes(text, options = {}) {
         .all(...params, text, text);
 }
 
+//
+//  Entries in the order of the lists (network, then address), for a browser
+//  that starts from everything. Options as searchNodes().
+//
+function listNodes(options = {}) {
+    const limit = Math.min(Math.max(parseInt(options.limit, 10) || 50, 1), 500);
+    const where = [];
+    const params = [];
+    if (options.network) {
+        where.push('network = ?');
+        params.push(String(options.network));
+    }
+    if (options.nodesOnly) {
+        where.push("kind NOT IN ('Zone', 'Region', 'Host')");
+    }
+
+    return getDb()
+        .prepare(
+            `SELECT * FROM node ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
+            ORDER BY network, zone, net, node, point, rowid
+            LIMIT ${limit};`
+        )
+        .all(...params);
+}
+
 //  What was compiled: [{ network, list, area_tag, file_name, member, year, day, title, entries, compiled_at }]
 function getNodelistSources() {
     return getDb().prepare('SELECT * FROM source ORDER BY network, list;').all();
@@ -815,6 +840,7 @@ module.exports = {
     compileNodelistsScheduledEvent,
     findNode,
     searchNodes,
+    listNodes,
     getNodelistSources,
     getInternetInfo,
     parseList,
