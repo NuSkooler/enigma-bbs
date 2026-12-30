@@ -7207,6 +7207,57 @@ FTNMessageScanTossModule.prototype.logTicForwardingDiagnostics = function () {
     }
 };
 
+//
+//  Links that are not in the configuration (#752) are a second source of
+//  truth, so say at startup that it is there: how many subscriptions the
+//  database adds to the configured links, and which of them are for an area
+//  that is no longer configured. Those are kept, and read by nothing.
+//
+FTNMessageScanTossModule.prototype.logAreaSubscriptionDiagnostics = function () {
+    let subscriptions;
+    let orphans;
+    try {
+        subscriptions = ftnAreaLinks.listSubscriptions();
+        if (0 === subscriptions.length) {
+            return;
+        }
+        const config = Config();
+        orphans = subscriptions.filter(s => !ftnAreaLinks.isAreaConfigured(s, config));
+    } catch (err) {
+        Log.warn(
+            { error: err.message },
+            'FTN area subscriptions could not be read; only the configured links are used'
+        );
+        return;
+    }
+
+    const areas = new Set(
+        subscriptions.map(s => `${s.kind} ${s.network} ${s.areaTag}`.toLowerCase())
+    );
+    Log.info(
+        {
+            subscriptions: subscriptions.length,
+            areas: areas.size,
+            nodes: new Set(subscriptions.map(s => s.address)).size,
+        },
+        'FTN area subscriptions in the database are added to the configured links; see "oputil mb subs list"'
+    );
+
+    if (orphans.length > 0) {
+        const SHOWN = 20;
+        Log.warn(
+            {
+                subscriptions: orphans.length,
+                areas: _.uniq(orphans.map(s => `${s.network}:${s.areaTag}`)).slice(
+                    0,
+                    SHOWN
+                ),
+            },
+            'FTN area subscriptions for areas that are not configured are kept but not used; "oputil mb subs prune" removes them'
+        );
+    }
+};
+
 FTNMessageScanTossModule.prototype.logOutboundSpoolDiagnostics = function () {
     const networks = this.getNetworks();
     const defaultNetwork = this.getConfiguredDefaultNetwork();
@@ -7301,6 +7352,7 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
     this.hasValidConfiguration({ shouldLog: true }); //  just check and log
     this.logOutboundSpoolDiagnostics();
     this.logTicForwardingDiagnostics();
+    this.logAreaSubscriptionDiagnostics();
 
     //  Refresh cached top-level module config when config.hjson is hot-reloaded
     this._onConfigChanged = () => {
@@ -7329,6 +7381,7 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
         //  network and leave mail behind in the previous directory.
         this.logOutboundSpoolDiagnostics();
         this.logTicForwardingDiagnostics();
+        this.logAreaSubscriptionDiagnostics();
     };
     Events.on(Events.getSystemEvents().ConfigChanged, this._onConfigChanged);
 
@@ -7742,7 +7795,8 @@ const ScanToss = {
     Relay: ftnAreaLinks.RELAY_SCAN_TOSS,
 };
 
-//  The relay watermark is per (area, destination): see ftn_area_links.js
+//  The relay watermark is per (area, destination): see ftn_area_links.js,
+//  which also clears it when a subscribed link goes.
 const relayScanToss = ftnAreaLinks.relayScanToss;
 
 const EXPORT_WATCHDOG_MS = 10 * 60 * 1000;

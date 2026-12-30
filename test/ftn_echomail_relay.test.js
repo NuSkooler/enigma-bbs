@@ -879,4 +879,190 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
             '.clo'
         );
     }
+
+    // ─── links that are not in the configuration (#752) ──────────────────────
+
+    describe('with a node subscribed in the database', () => {
+        const SUBSCRIBER = '1:218/705';
+        const links = require('../core/ftn_area_links.js');
+        let systemDb;
+        let prevSystemDb;
+
+        const subscription = {
+            kind: links.Kinds.Echo,
+            network: 'testnet',
+            areaTag: 'TEST',
+            address: SUBSCRIBER,
+        };
+
+        beforeEach(() => {
+            const dbModule = require('../core/database.js');
+            prevSystemDb = dbModule.dbs.system;
+            systemDb = new Database(':memory:');
+            links.createTable(systemDb);
+            dbModule.dbs.system = systemDb;
+            links.addSubscription(Object.assign({ addedBy: 'test' }, subscription));
+        });
+
+        afterEach(() => {
+            require('../core/database.js').dbs.system = prevSystemDb;
+            systemDb.close();
+        });
+
+        const stranded = () =>
+            logged.filter(a => /owed to uplinks this area cannot send to/.test(a[1]));
+
+        //  the text of every packet queued for |address|
+        async function packetsFor(root, address) {
+            const flow = path.join(root, 'outbound', 'outbound', flowName(address));
+            const lines = (await fsp.readFile(flow, 'utf8')).split('\n').filter(Boolean);
+            const texts = [];
+            for (const line of lines) {
+                texts.push(
+                    (await fsp.readFile(line.replace(/^[\^#~-]/, ''))).toString('latin1')
+                );
+            }
+            return texts.join('\n');
+        }
+
+        it('relays to it, without it being in the configured uplinks', async () => {
+            const root = await freshRoot('subscribed');
+            await addImported({});
+            await runRelay(root); //  seed, the subscriber included
+
+            const fresh = await addImported({ origin: HUB, seenBy: '218/701' });
+            const err = await runRelay(root);
+
+            assert.ok(!err, err && err.message);
+            assert.ok(
+                (await flowFilesIn(root)).includes(flowName(SUBSCRIBER)),
+                'the subscriber should be sent the message'
+            );
+            assert.equal(relayScanId('relay_area', SUBSCRIBER), fresh.messageId);
+            assert.deepEqual(
+                RELAY_AREA.uplinks,
+                [HUB, PEER, POINT, POINT2],
+                "the configuration is the operator's"
+            );
+            assert.match(
+                await packetsFor(root, PEER),
+                /SEEN-BY: [^\r]*\b705\b/,
+                'the others are told the subscriber has it'
+            );
+        });
+
+        it('does not relay to it in an area it did not subscribe to', async () => {
+            const root = await freshRoot('subscribed-elsewhere');
+            await addImported({ areaTag: 'peers_area' });
+            await runRelay(root);
+            await addImported({ areaTag: 'peers_area', origin: HUB, seenBy: '218/701' });
+            await runRelay(root);
+
+            assert.ok(!(await flowFilesIn(root)).includes(flowName(SUBSCRIBER)));
+            assert.equal(relayScanId('peers_area', SUBSCRIBER), undefined);
+        });
+
+        it('sends it what users write here', async () => {
+            const root = await freshRoot('subscribed-local');
+            await addLocal();
+            const mod = makeModule(root);
+            const err = await new Promise(resolve =>
+                mod.performEchoMailExport(e => resolve(e))
+            );
+
+            assert.ok(!err, err && err.message);
+            const files = await flowFilesIn(root);
+            assert.ok(files.includes(flowName(SUBSCRIBER)), files.join(', '));
+            assert.match(await packetsFor(root, HUB), /SEEN-BY: [^\r]*\b705\b/);
+            assert.deepEqual(stranded(), []);
+        });
+
+        it('stops, and forgets the link, when the subscription is removed', async () => {
+            const root = await freshRoot('unsubscribed');
+            await addImported({});
+            await runRelay(root); //  seed
+            await addImported({ origin: HUB, seenBy: '218/701' });
+            await runRelay(root);
+            assert.notEqual(relayScanId('relay_area', SUBSCRIBER), undefined);
+
+            const result = links.removeSubscription(subscription, {
+                msgDb: testDb,
+            });
+            assert.equal(result.removed, true);
+            assert.equal(result.watermarks, 1);
+            assert.equal(relayScanId('relay_area', SUBSCRIBER), undefined);
+
+            const flow = path.join(root, 'outbound', 'outbound', flowName(SUBSCRIBER));
+            const before = await fsp.readFile(flow, 'utf8');
+            await addImported({ origin: HUB, seenBy: '218/701' });
+            const err = await runRelay(root);
+
+            assert.ok(!err, err && err.message);
+            assert.equal(await fsp.readFile(flow, 'utf8'), before, 'nothing new queued');
+            assert.equal(relayScanId('relay_area', SUBSCRIBER), undefined);
+            assert.deepEqual(stranded(), []);
+        });
+
+        it('says at startup what the database adds, and what it no longer uses', async () => {
+            links.addSubscription(
+                Object.assign({ addedBy: 'test' }, subscription, { areaTag: 'GONE' })
+            );
+            const said = [];
+            const prevInfo = loggerModule.log.info;
+            loggerModule.log.info = (...a) => said.push(a);
+            try {
+                makeModule(
+                    await freshRoot('diagnostics')
+                ).logAreaSubscriptionDiagnostics();
+            } finally {
+                loggerModule.log.info = prevInfo;
+            }
+
+            const counted = said.find(a => /added to the configured links/.test(a[1]));
+            assert.ok(counted, 'the subscriptions should be counted');
+            assert.deepEqual(counted[0], { subscriptions: 2, areas: 2, nodes: 1 });
+
+            const unused = logged.find(a => /kept but not used/.test(a[1]));
+            assert.ok(unused, 'the subscription to an unconfigured area should be named');
+            assert.deepEqual(unused[0], { subscriptions: 1, areas: ['testnet:GONE'] });
+        });
+
+        it('says nothing at startup when nobody subscribed', async () => {
+            links.removeSubscription(subscription, { msgDb: testDb });
+            const said = [];
+            const prevInfo = loggerModule.log.info;
+            loggerModule.log.info = (...a) => said.push(a);
+            try {
+                makeModule(
+                    await freshRoot('diagnostics-none')
+                ).logAreaSubscriptionDiagnostics();
+            } finally {
+                loggerModule.log.info = prevInfo;
+            }
+            assert.deepEqual(said, []);
+            assert.deepEqual(logged, []);
+        });
+
+        it('starts from current mail when it subscribes again', async () => {
+            const root = await freshRoot('resubscribed');
+            await addImported({});
+            await runRelay(root); //  seed
+            links.removeSubscription(subscription, { msgDb: testDb });
+
+            //  mail that passes while it is away
+            await addImported({ origin: HUB, seenBy: '218/701' });
+            await addImported({ origin: HUB, seenBy: '218/701' });
+            await runRelay(root);
+
+            links.addSubscription(Object.assign({ addedBy: 'test' }, subscription));
+            const last = await addImported({ origin: HUB, seenBy: '218/701' });
+            await runRelay(root); //  seeded again, at |last|
+
+            assert.equal(relayScanId('relay_area', SUBSCRIBER), last.messageId);
+            assert.ok(
+                !(await flowFilesIn(root)).includes(flowName(SUBSCRIBER)),
+                'what passed while it was away is not replayed'
+            );
+        });
+    });
 });

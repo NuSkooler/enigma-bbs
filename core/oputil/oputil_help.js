@@ -363,6 +363,15 @@ Actions:
   NetMail is sent to supplied address  with the supplied command(s). Multi-part commands
   such as "%COMPRESS ZIP" should be quoted.
 
+  subs list                   List the message area subscriptions held in the
+                              database: links that are not in config.hjson,
+                              added to each area's configured uplinks.
+  subs rm NETWORK AREA_TAG ADDRESS
+                              Remove a subscription, with what was kept for
+                              the link (relay watermark, mail still owed).
+  subs prune                  Remove subscriptions for areas that are no
+                              longer configured.
+
   import-areas PATH           Import areas using FidoNet *.NA or AREAS.BBS file
 
   auto-areas init             Prepare automatic message area creation: creates
@@ -377,6 +386,14 @@ Actions:
 
 list-confs arguments:
   --areas                     Include areas within each message conference.
+
+subs list arguments:
+  --network NETWORK           Only this network
+  --area AREA_TAG             Only this area (the FTN tag, not the local one)
+  --address ADDRESS           Only this node
+
+subs rm / subs prune arguments:
+  --yes                       Remove. Without it, only says what would go.
 
 import-areas arguments:
   --conf CONF_TAG             Conference tag in which to import areas

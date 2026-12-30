@@ -145,6 +145,25 @@ Example:
 You can import `AREAS.BBS` or FTN style `.NA` files using [oputil](../admin/oputil.md)!
 :::
 
+### Links held in the database
+
+An area's `uplinks` are the links the operator configured. ENiGMA½ can also hold links for an area in its system database: a node that subscribed to the area itself is recorded there, since `config.hjson` is the operator's and is never rewritten. An area is then linked to its configured `uplinks` **and** to the nodes subscribed to it, and both are treated alike: mail is exported and [relayed](#relaying-echomail-points-and-sub-hubs) to them, and they are named in `SEEN-BY`. The `uplinks` in the configuration are never changed.
+
+A subscription is recorded by network and by the area's FTN `tag`, not by the local area tag, so renaming an area locally keeps its subscribers.
+
+:::note
+Nothing subscribes a node yet: the AreaFix server that will let downlinks and points subscribe themselves ([#752](https://github.com/NuSkooler/enigma-bbs/issues/752)) is to follow. What is described here is where its subscriptions will live.
+:::
+
+Because these links are in no configuration file, they are shown in two places:
+
+* At startup the log says how many subscriptions the database adds to the configured links.
+* [`oputil mb subs list`](../admin/oputil.md#message-base-management) lists them: network, area, address, when each was added and by what.
+
+`oputil mb subs rm NETWORK AREA_TAG ADDRESS --yes` removes one. What was kept for the link goes with it: its relay watermark, so that a node that subscribes again starts from current mail and is not sent everything since it left, and the record of mail it was still owed. A link that is in the area's `uplinks` is not a subscription and is removed by editing the configuration.
+
+When an area is taken out of the configuration its subscriptions are kept, so that putting the area back brings its subscribers back. Meanwhile they are not used, the startup log names them, and `oputil mb subs prune --yes` removes them.
+
 ### A More Complete Example
 Below is a more complete *example* illustrating some of the concepts above:
 
