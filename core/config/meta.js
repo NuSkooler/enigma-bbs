@@ -500,7 +500,57 @@ module.exports = {
         description: 'Origin line appended to exported FTN messages.',
     },
     'messageNetworks.ftn': { type: 'object', closedKeys: true },
-    'messageNetworks.ftn.networks': { openMap: true },
+    //
+    //  A network's own keys (localAddress, defaultZone, autoAreas...) are
+    //  read in several places and are not all declared here: the value shape
+    //  types the keys it knows and tolerates the rest.
+    //
+    'messageNetworks.ftn.networks': {
+        openMap: true,
+        value: {
+            type: 'object',
+            closedKeys: false,
+            children: {
+                //
+                //  Where the network's nodelist and pointlist are found in
+                //  the file base (core/ftn_nodelist.js). Both optional: a
+                //  network without them has no list compiled.
+                //
+                nodelist: {
+                    type: 'object',
+                    closedKeys: true,
+                    description:
+                        'Where the nodelist of this network is found in the file base. The newest list, by the date in its first line, is compiled by the compileNodelists event.',
+                    children: {
+                        areas: {
+                            description:
+                                'File area tags to look for the nodelist in, usually the areas its TIC files are imported to. One tag or an array.',
+                        },
+                        fileNames: {
+                            description:
+                                'Names of the nodelist files, with DOS wildcards ("NODELIST.*"), matched against the name inside an archive too. One name or an array; every file when unset.',
+                        },
+                    },
+                },
+                pointlist: {
+                    type: 'object',
+                    closedKeys: true,
+                    description:
+                        'Where the pointlist of this network is found in the file base, as for nodelist.',
+                    children: {
+                        areas: {
+                            description:
+                                'File area tags to look for the pointlist in. One tag or an array.',
+                        },
+                        fileNames: {
+                            description:
+                                'Names of the pointlist files, with DOS wildcards ("Z2PNT.*"). One name or an array; every file when unset.',
+                        },
+                    },
+                },
+            },
+        },
+    },
     'messageNetworks.ftn.areas': { openMap: true },
     'messageNetworks.ftn.netMail': { type: 'object', closedKeys: true },
     'messageNetworks.ftn.netMail.aliases': { openMap: true },
