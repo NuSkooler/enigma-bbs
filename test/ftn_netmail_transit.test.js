@@ -489,6 +489,38 @@ describe('ftn_bso — NetMail in transit (#1463)', function () {
         assertPassedOnUnchanged(out[0].packed, m, IN_TRANSIT);
     });
 
+    it("hands NetMail for a downlink's point to its boss node", async () => {
+        //  21:5/10 does not poll for a flow file of its point: the message
+        //  goes to the boss, which delivers it on by its TOPT
+        const boss = { zone: 21, net: 5, node: 10, point: 0 };
+        const itsPoint = { zone: 21, net: 5, node: 10, point: 2 };
+        const m = netmail('for the point of a downlink', {
+            from: ELSEWHERE,
+            to: itsPoint,
+        });
+        const { err, stats } = await importPacket(writePacket(HUB, [m], HUB_PASSWORD));
+        assert.ok(!err, err && err.message);
+        assert.equal(stats.notPassedOnCount, 0);
+        assert.equal(messageCount(), 0);
+
+        const out = await readOutbound();
+        assert.equal(out.length, 1);
+        assert.equal(out[0].header.destAddress.net, boss.net);
+        assert.equal(out[0].header.destAddress.node, boss.node);
+        assert.equal(Number(out[0].header.destAddress.point) || 0, 0);
+        assert.ok(
+            !outboundFiles().some(f => /\.pnt/i.test(f)),
+            `nothing filed for the point itself: ${outboundFiles().join(', ')}`
+        );
+        //  byte for byte, so the TOPT is the one it came with
+        assertPassedOnUnchanged(out[0].packed, m, IN_TRANSIT);
+        assert.match(out[0].packed.toString('latin1'), /\x01TOPT 2\r/);
+
+        const flows = outboundFiles().filter(f => /\.[a-z]lo$/i.test(f));
+        assert.equal(flows.length, 1);
+        assert.match(paths.basename(flows[0]), /^0005000a\./i);
+    });
+
     it('"secure" on a downlink: only an authenticated node may send it NetMail', async () => {
         const downlink = { zone: 21, net: 6, node: 10, point: 0 };
         const stranger = { zone: 21, net: 9, node: 9, point: 0 };
@@ -981,6 +1013,38 @@ describe('ftn_bso — NetMail in transit (#1463)', function () {
 
         assert.equal(extractDirs.length, 2);
         assert.notEqual(extractDirs[0], extractDirs[1], 'a directory per bundle');
+        assert.deepEqual(fs.readdirSync(mod.importTempDir), [], 'nothing left behind');
+    });
+
+    it('keeps a bundle whose import reports an error', async () => {
+        //  a directory or archive step failing, not a packet being refused:
+        //  the packets not tossed yet must not be lost with the bundle
+        const bundle = paths.join(root, 'ftn_secin', '0000cccc.mo0');
+        fs.writeFileSync(bundle, 'bundle');
+
+        mod.hasValidConfiguration = () => true;
+        mod.maybeAutoCreateAreas = cb => cb(null);
+        mod.archUtil = {
+            detectType: (path, cb) => cb(null, 'zip'),
+            extractTo: (archivePath, extractDir, archName, cb) => cb(null),
+        };
+        const importPacketFiles = mod.importPacketFilesFromDirectory;
+        mod.importPacketFilesFromDirectory = (dir, password, tic, opts, cb) =>
+            dir.startsWith(mod.importTempDir)
+                ? cb(new Error('cannot read the directory'))
+                : importPacketFiles(dir, password, tic, opts, cb);
+
+        await new Promise((resolve, reject) =>
+            mod.performImport(err => (err ? reject(err) : resolve()))
+        );
+
+        assert.ok(!fs.existsSync(bundle), 'out of the inbound');
+        const rejected = filesUnder(paths.join(root, 'reject'));
+        assert.equal(
+            rejected.filter(f => /0000cccc\.mo0/i.test(f)).length,
+            1,
+            `the bundle is kept as a reject: ${rejected.join(', ')}`
+        );
         assert.deepEqual(fs.readdirSync(mod.importTempDir), [], 'nothing left behind');
     });
 });

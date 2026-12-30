@@ -2269,7 +2269,8 @@ function FTNMessageScanTossModule() {
     //  * For this system: handled as it always was.
     //  * For a node whose own entry has routeNetMail, a point of ours or a
     //    downlink: the entry of *that node* decides, and the message goes to
-    //    it directly, whoever handed it to us.
+    //    it directly, whoever handed it to us. A point that is not ours is
+    //    reached through its boss node: the message goes there, TOPT and all.
     //  * For one of our own points (our net/node, another point number)
     //    without routeNetMail: imported for a local user, as it always was.
     //  * For any other system: the entry of the node that *sent the packet*
@@ -2279,7 +2280,9 @@ function FTNMessageScanTossModule() {
     //
     //  Returns one of
     //      { action: 'local' }
-    //      { action: 'transit', dest, direct }     direct: to the node's own entry
+    //      { action: 'transit', dest, direct, deliverTo }
+    //          direct: to the node's own entry, not where netMail.routes says
+    //          deliverTo: the node to hand it to when that is not |dest|
     //      { action: 'refuse', dest, reason }
     //
     this.classifyInboundNetMail = function (packetHeader, message, inboundType) {
@@ -2320,16 +2323,32 @@ function FTNMessageScanTossModule() {
         const NOT_SECURE =
             '"routeNetMail: secure" needs a password-protected session or a packetPassword for the sending node';
 
+        const ourNode = localAddresses.some(la => sameNode(la, dest));
+
         //  a point of ours or a downlink that has us pass its NetMail on
         const destMode = self.getRouteNetMailMode(self.getNodeConfigByAddress(dest));
         if (destMode) {
             if ('secure' === destMode && !authenticated) {
                 return { action: 'refuse', dest, reason: NOT_SECURE };
             }
-            return { action: 'transit', dest, direct: true };
+            const verdict = { action: 'transit', dest, direct: true };
+            if (point(dest) > 0 && !ourNode) {
+                //
+                //  A downlink's point: nobody polls us for a point's flow
+                //  file but our own points. Its boss node collects the
+                //  message and delivers it on.
+                //
+                verdict.deliverTo = new Address({
+                    zone: dest.zone,
+                    net: dest.net,
+                    node: dest.node,
+                    domain: dest.domain,
+                });
+            }
+            return verdict;
         }
 
-        if (localAddresses.some(la => sameNode(la, dest))) {
+        if (ourNode) {
             //  our node, another point number, no routeNetMail
             return { action: 'local' };
         }
@@ -2489,10 +2508,11 @@ function FTNMessageScanTossModule() {
         //  A point of ours, or a downlink with routeNetMail, is reached at its
         //  own nodes{} entry, whatever netMail.routes says: a catch-all route
         //  there is for the rest of the network, and would send its mail to
-        //  the uplink.
+        //  the uplink. A downlink's point is reached at its boss node
+        //  (|transit.deliverTo|).
         //
         self.getNetMailExportOptions(
-            destAddress,
+            transit.deliverTo || destAddress,
             { direct: true === transit.direct },
             (err, exportOpts) => {
                 if (err) {
@@ -4121,6 +4141,10 @@ function FTNMessageScanTossModule() {
                                                 importOptions,
                                                 importErr => {
                                                     if (importErr) {
+                                                        //  a directory or archive
+                                                        //  step failed, with packets
+                                                        //  perhaps not tossed yet:
+                                                        //  keep the bundle
                                                         Log.warn(
                                                             {
                                                                 importDir: bundleDir,
@@ -4128,6 +4152,7 @@ function FTNMessageScanTossModule() {
                                                             },
                                                             'Error importing packets from extracted bundle'
                                                         );
+                                                        return done('reject');
                                                     }
                                                     return done('good');
                                                 }
@@ -8892,10 +8917,10 @@ FTNMessageScanTossModule.prototype.performImport = function (cb) {
                 //
                 areaInfoPack.ingestInfoPacks(() => {
                     //
-                    //  One inbound after the other: bundles from both are
-                    //  unpacked into the same temp directory, and a packet
-                    //  out of the unsecured inbound must not be tossed as if
-                    //  it had come through the secure one.
+                    //  One inbound after the other: a packet is judged by
+                    //  the inbound it came through, and one out of the
+                    //  unsecured inbound must not be tossed as if it had
+                    //  come through the secure one.
                     //
                     async.eachSeries(
                         ['inbound', 'secInbound'],

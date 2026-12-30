@@ -136,6 +136,7 @@ Which entry decides, for a NetMail that is not for the board itself:
 | The NetMail is for | Decided by | It goes |
 |--------------------|------------|---------|
 | a node whose entry has `routeNetMail` (a point of the board, a downlink) | that node's entry | straight to that node |
+| a point of a node whose entry has `routeNetMail` (a downlink's point) | that entry | to the point's boss node, which delivers it on |
 | a point of the board without `routeNetMail` | | to a local user, as before |
 | any other system | the entry of the node that sent the packet | where `netMail::routes` says |
 
