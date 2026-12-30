@@ -710,12 +710,20 @@ describe('ftn_bso — importMailToArea', function () {
         assert.equal(messageCount(), 0);
     });
 
-    it('refuses NetMail for a user that does not exist', async () => {
+    //  #1468: it used to fail the packet, and take the messages after it
+    //  with it. See ftn_netmail_transit.test.js for the rest of the packet.
+    it('does not deliver NetMail for a user that does not exist', async () => {
         const m = netmail('nobody', { to: 'No Such Person' });
         const err = await importPacket(writePacket([m]));
-        assert.ok(err);
-        assert.match(err.message, /Could not get local user ID/);
+        assert.ok(!err, err && err.message);
         assert.equal(messageCount(), 0);
+        assert.ok(
+            logged.some(
+                l =>
+                    'warn' === l.level &&
+                    /NetMail for "No Such Person" not delivered/.test(l.a[1])
+            )
+        );
     });
 
     it('delivers NetMail addressed only to our FTN address to the SysOp', async () => {

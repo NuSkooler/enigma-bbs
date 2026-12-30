@@ -3079,9 +3079,18 @@ function FTNMessageScanTossModule() {
                                         }
                                     );
                                 } else {
+                                    //
+                                    //  Nobody here has that name. It is
+                                    //  about this message alone, so it is
+                                    //  marked for the caller, which goes on
+                                    //  with the rest of the packet (#1468).
+                                    //
                                     return callback(
-                                        Errors.DoesNotExist(
-                                            `Could not get local user ID for "${message.toUserName}": ${err.message}`
+                                        Object.assign(
+                                            Errors.DoesNotExist(
+                                                `Could not get local user ID for "${message.toUserName}": ${err.message}`
+                                            ),
+                                            { noAddressee: true }
                                         )
                                     );
                                 }
@@ -3240,6 +3249,7 @@ function FTNMessageScanTossModule() {
             tooLongCount: 0, //  messages passed over for their length (maxMessageLength)
             transitCount: 0, //  NetMail for another system, passed on (routeNetMail)
             notPassedOnCount: 0, //  NetMail for another system, neither passed on nor stored
+            noAddresseeCount: 0, //  NetMail for this system, for a name nobody here has
         };
 
         async.eachSeries(
@@ -3408,6 +3418,36 @@ function FTNMessageScanTossModule() {
                     const importConfig = { localAreaTag };
 
                     self.importMailToArea(importConfig, packetHeader, message, err => {
+                        //
+                        //  A NetMail for a name that is neither a user nor a
+                        //  netMail.aliases entry fails on its own: said once,
+                        //  with what identifies it, and the packet goes on
+                        //  (#1468). It used to take the rest of the packet
+                        //  with it.
+                        //
+                        if (err && true === err.noAddressee) {
+                            importStats.noAddresseeCount += 1;
+                            const { from, to } =
+                                self.getAddressesFromNetMailMessage(message);
+                            const toName = truncateForLog(message.toUserName);
+                            Log.warn(
+                                {
+                                    packetPath,
+                                    sender: new Address(
+                                        packetHeader.origAddress
+                                    ).toString(),
+                                    from: from ? from.toString() : undefined,
+                                    dest: to ? to.toString() : undefined,
+                                    to: toName,
+                                    MSGID: truncateForLog(
+                                        _.get(message, 'meta.FtnKludge.MSGID')
+                                    ),
+                                },
+                                `NetMail for "${toName}" not delivered: no user or netMail alias with that name`
+                            );
+                            return next(null);
+                        }
+
                         if (err) {
                             //  the message UUID already stored, or the MSGID
                             if (isDuplicateKeyError(err) || 'DUPE_MSGID' === err.code) {
@@ -3494,6 +3534,9 @@ function FTNMessageScanTossModule() {
                                 : '') +
                             (importStats.notPassedOnCount > 0
                                 ? `, ${importStats.notPassedOnCount} NetMail for another system not passed on`
+                                : '') +
+                            (importStats.noAddresseeCount > 0
+                                ? `, ${importStats.noAddresseeCount} NetMail for an unknown user not delivered`
                                 : '')
                     );
                 }
@@ -3508,7 +3551,7 @@ function FTNMessageScanTossModule() {
     this.maybeArchiveImportFile = function (origPath, type, status, cb) {
         //
         //  type    : pkt|tic|bundle
-        //  status  : good|reject|toolong|notpassedon
+        //  status  : good|reject|toolong|notpassedon|noaddressee
         //
         //  "toolong" is a pkt that imported, but with one or more messages
         //  left out for being longer than maxMessageLength; the copy is there
@@ -3787,6 +3830,8 @@ function FTNMessageScanTossModule() {
                     const tooLong = new Map();
                     //  packetFile -> count of NetMail for another system not passed on
                     const notPassedOn = new Map();
+                    //  packetFile -> count of NetMail for a name nobody here has
+                    const noAddressee = new Map();
                     async.eachSeries(
                         packetFiles,
                         (packetFile, nextFile) => {
@@ -3805,6 +3850,15 @@ function FTNMessageScanTossModule() {
                                         notPassedOn.set(
                                             packetFile,
                                             importStats.notPassedOnCount
+                                        );
+                                    }
+                                    if (
+                                        !err &&
+                                        _.get(importStats, 'noAddresseeCount') > 0
+                                    ) {
+                                        noAddressee.set(
+                                            packetFile,
+                                            importStats.noAddresseeCount
                                         );
                                     }
                                     if (err) {
@@ -3826,7 +3880,14 @@ function FTNMessageScanTossModule() {
                         },
                         err => {
                             //  :TODO: Handle err! we should try to keep going though...
-                            callback(err, packetFiles, rejects, tooLong, notPassedOn);
+                            callback(
+                                err,
+                                packetFiles,
+                                rejects,
+                                tooLong,
+                                notPassedOn,
+                                noAddressee
+                            );
                         }
                     );
                 },
@@ -3835,6 +3896,7 @@ function FTNMessageScanTossModule() {
                     rejects,
                     tooLong,
                     notPassedOn,
+                    noAddressee,
                     callback
                 ) {
                     //
@@ -3910,24 +3972,65 @@ function FTNMessageScanTossModule() {
                         );
                     };
 
+                    //
+                    //  And for a packet with NetMail for a name nobody here
+                    //  has: the copy is there to toss again once the user or
+                    //  the netMail.aliases entry exists. What was imported
+                    //  this time is then skipped as a duplicate.
+                    //
+                    const keepNoAddresseeCopy = (packetFile, fullPath, next) => {
+                        if (
+                            rejects.includes(packetFile) ||
+                            !noAddressee.has(packetFile)
+                        ) {
+                            return next();
+                        }
+
+                        self.maybeArchiveImportFile(
+                            fullPath,
+                            'pkt',
+                            'noaddressee',
+                            (err, archivePath, copyErr) => {
+                                const count = noAddressee.get(packetFile);
+                                if (archivePath) {
+                                    Log.warn(
+                                        { packetPath: fullPath, archivePath, count },
+                                        `Packet ${packetFile} had ${count} NetMail for an unknown user; kept a copy at ${archivePath}`
+                                    );
+                                } else {
+                                    const reason = copyErr ? copyErr.message : 'unknown';
+                                    Log.warn(
+                                        { packetPath: fullPath, count, error: reason },
+                                        `Packet ${packetFile} had ${count} NetMail for an unknown user; could not keep a copy: ${reason}`
+                                    );
+                                }
+                                return next();
+                            }
+                        );
+                    };
+
                     async.each(
                         packetFiles,
                         (packetFile, nextFile) => {
                             //  possibly archive, then remove original
                             const fullPath = paths.join(importDir, packetFile);
-                            keepTooLongCopy(packetFile, fullPath, () => {
-                                keepNotPassedOnCopy(packetFile, fullPath, () => {
-                                    self.maybeArchiveImportFile(
-                                        fullPath,
-                                        'pkt',
-                                        rejects.includes(packetFile) ? 'reject' : 'good',
-                                        () => {
-                                            fs.unlink(fullPath, () => {
-                                                return nextFile(null);
-                                            });
-                                        }
-                                    );
-                                });
+                            const keepCopies = done =>
+                                keepTooLongCopy(packetFile, fullPath, () =>
+                                    keepNotPassedOnCopy(packetFile, fullPath, () =>
+                                        keepNoAddresseeCopy(packetFile, fullPath, done)
+                                    )
+                                );
+                            keepCopies(() => {
+                                self.maybeArchiveImportFile(
+                                    fullPath,
+                                    'pkt',
+                                    rejects.includes(packetFile) ? 'reject' : 'good',
+                                    () => {
+                                        fs.unlink(fullPath, () => {
+                                            return nextFile(null);
+                                        });
+                                    }
+                                );
                             });
                         },
                         err => {
