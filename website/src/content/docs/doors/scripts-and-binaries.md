@@ -124,7 +124,11 @@ The following variables can be used in `args` and `preCmdArgs`:
 | `{termHeight}` | Terminal height | `25` |
 | `{termWidth}` | Terminal width | `80` |
 
-If the door program reads command line options, put `--` before `{userName}` when it supports that, since a `users.usernamePattern` of your own may allow a name that starts with `-`.
+:::caution
+ENiGMA½ passes each entry in `args` and `preCmdArgs` as one argument, without a shell. `{userNameRaw}` can contain spaces, quotes and other characters a door or wrapper script may mishandle. Use `{userName}` for filenames and never build a shell command from the raw name.
+
+If the program reads command line options and supports `--`, put it before either username argument. A custom `users.usernamePattern` may allow names that start with `-`.
+:::
 
 ```hjson
 args: [
