@@ -381,7 +381,7 @@ function getVia(address) {
         <Program Name> <Version> [Serial Number]<CR>
     */
     const addrStr = new Address(address).toString('5D');
-    const dateTime = moment().utc().format('YYYYMMDD.HHmmSS.SSSS.UTC');
+    const dateTime = moment().utc().format('YYYYMMDD.HHmmss.SSSS.UTC');
     const version = getCleanEnigmaVersion();
 
     return `${addrStr} @${dateTime} ENiGMA1/2 ${version}`;

@@ -891,6 +891,9 @@ class BinkpSession extends EventEmitter {
             //  .req FREQ requests) and queue responses before M_EOB goes out.
             //  _onEob will call _sendNext() again once _remoteEOB becomes true.
             if (this._opts.role === 'answering' && !this._remoteEOB) return;
+            //  Every file sent must be acknowledged first, as binkd does. Each
+            //  M_GOT, M_SKIP or M_GET for one calls _sendNext() again.
+            if (this._pendingGots.size > 0) return;
             this._localEOBSent = true;
             this._localEOB = true;
             this._sendCmd(Commands.M_EOB, '');
@@ -1100,14 +1103,11 @@ class BinkpSession extends EventEmitter {
         //  acknowledge for it" -- the race the spec calls out, where we
         //  finish a file and move on to the next before its M_GET lands.
         //  Dropping it strands the remote until a session timeout.
-        const key = `${name}\0${sizeStr}\0${tsStr}`;
-        const pending = this._pendingGots.get(key);
+        const pending = this._takePendingGot(name, sizeStr, tsStr);
         if (!pending) {
             Log.warn({ name }, '[BinkP] M_GET for unknown or inactive file');
             return;
         }
-
-        this._pendingGots.delete(key);
 
         //  Anything in flight goes back to the head of the queue so it is
         //  re-offered once the re-requested file has been dealt with.
@@ -1159,18 +1159,39 @@ class BinkpSession extends EventEmitter {
         this._pumpFile();
     }
 
+    //  Takes the file a reply is for off the list of those awaiting M_GOT.
+    //  Some mailers echo a normalised timestamp back at us, so a reply that
+    //  names no file exactly is for the one sent with that name and size, if
+    //  there is only one.
+    _takePendingGot(name, sizeStr, tsStr) {
+        let key = `${name}\0${sizeStr}\0${tsStr}`;
+        if (!this._pendingGots.has(key)) {
+            const fits = f => f.name === name && String(f.size) === sizeStr;
+            const unsent = [this._currentSend, ...this._sendQueue];
+            if (unsent.some(f => f && fits(f) && String(f.timestamp) === tsStr)) {
+                return;
+            }
+            const sent = [...this._pendingGots].filter(([, f]) => fits(f));
+            if (sent.length !== 1) {
+                return;
+            }
+            key = sent[0][0];
+        }
+        const pending = this._pendingGots.get(key);
+        this._pendingGots.delete(key);
+        return pending;
+    }
+
     _onGot(arg) {
         const parts = arg.split(' ');
         if (parts.length < 3) return;
         const [name, sizeStr, tsStr] = parts;
-        const key = `${name}\0${sizeStr}\0${tsStr}`;
 
-        const pending = this._pendingGots.get(key);
+        const pending = this._takePendingGot(name, sizeStr, tsStr);
         if (pending) {
-            this._pendingGots.delete(key);
             this._applyDisposition(pending);
-            this.emit('file-sent', name, parseInt(sizeStr), parseInt(tsStr));
-            this._checkDone();
+            this.emit('file-sent', pending.name, pending.size, pending.timestamp);
+            this._sendNext();
             return;
         }
 
@@ -1854,11 +1875,10 @@ class BinkpSession extends EventEmitter {
             this.emit('file-skipped', name, parseInt(sizeStr, 10), parseInt(tsStr, 10));
         };
 
-        const key = `${name}\0${sizeStr}\0${tsStr}`;
-        if (this._pendingGots.delete(key)) {
+        if (this._takePendingGot(name, sizeStr, tsStr)) {
             Log.debug({ name }, '[BinkP] M_SKIP for a file awaiting M_GOT');
             skipped();
-            this._checkDone();
+            this._sendNext();
             return;
         }
 

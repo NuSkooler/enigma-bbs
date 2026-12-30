@@ -2,6 +2,7 @@
 
 const { strict: assert } = require('assert');
 
+const { Commands } = require('../core/binkp/commands');
 const {
     makeScriptedPair,
     runAnswering,
@@ -135,6 +136,96 @@ describe('BinkpSession — binkp/1.1 batching', function () {
 });
 
 // ── Peers that do not batch ───────────────────────────────────────────────────
+
+describe('BinkpSession — M_EOB waits for the files sent (#1087)', function () {
+    this.timeout(10000);
+
+    //  Leaves a received file unanswered for a while, then sends |replies| for
+    //  it one by one, noting before each whether M_EOB is already here.
+    function lateReplies(replies) {
+        const eobSeen = [];
+        const pending = replies.slice();
+        const onComplete = (peer, file) => {
+            setTimeout(() => {
+                eobSeen.push(peer.framesIn.some(f => f.cmd === Commands.M_EOB));
+                const { cmd, offset, drift = 0 } = pending.shift();
+                peer._send(
+                    cmd,
+                    `${file.name} ${file.size} ${file.timestamp + drift}${offset || ''}`
+                );
+            }, 50);
+            return 'none';
+        };
+        return { eobSeen, onComplete };
+    }
+
+    const got = { cmd: Commands.M_GOT };
+    const cases = [
+        ['an M_GOT', [got]],
+        ['an M_SKIP', [{ cmd: Commands.M_SKIP }]],
+        ['an M_GET and the M_GOT after it', [{ cmd: Commands.M_GET, offset: ' 0' }, got]],
+        ['an M_GOT with another timestamp', [{ ...got, drift: 1 }]],
+        ['an M_SKIP with another timestamp', [{ cmd: Commands.M_SKIP, drift: 1 }]],
+        [
+            'an M_GET with another timestamp',
+            [{ cmd: Commands.M_GET, offset: ' 0', drift: 1 }, got],
+        ],
+    ];
+
+    for (const [what, replies] of cases) {
+        it(`calling, until ${what}`, async () => {
+            const f = await makeTempFile('HELD');
+            const { eobSeen, onComplete } = lateReplies(replies);
+            const { session, peer } = await makeScriptedPair({ opts: [], onComplete });
+            session.queueFile(f.filePath, f.name, f.size, f.timestamp, 'keep');
+
+            await runSession(session);
+
+            assert.deepEqual(
+                eobSeen,
+                replies.map(() => false)
+            );
+            assert.equal(peer.batches.length, 2);
+            assert.equal(peer.batches[1], 2, 'both sides count the last batch as empty');
+        });
+
+        it(`answering, until ${what}`, async () => {
+            const f = await makeTempFile('HELD');
+            const { eobSeen, onComplete } = lateReplies(replies);
+            const { peer } = await runAnswering({ opts: [], onComplete }, {}, session =>
+                session.queueFile(f.filePath, f.name, f.size, f.timestamp, 'keep')
+            );
+
+            assert.deepEqual(
+                eobSeen,
+                replies.map(() => false)
+            );
+            assert.equal(peer.batches.length, 2);
+            assert.equal(peer.batches[1], 2, 'both sides count the last batch as empty');
+        });
+    }
+
+    it('takes no file for an M_GOT that could be for two', async () => {
+        const { session } = await makeScriptedPair({ opts: [] });
+        const sent = [];
+        session.on('file-sent', (name, size, timestamp) => sent.push(timestamp));
+        for (const timestamp of [100, 200]) {
+            session._pendingGots.set(['a.pkt', 5, timestamp].join('\0'), {
+                name: 'a.pkt',
+                size: 5,
+                timestamp,
+                disposition: 'keep',
+            });
+        }
+
+        session._onGot('a.pkt 5 300');
+        assert.deepEqual(sent, []);
+
+        session._onGot('a.pkt 5 200');
+        session._onGot('a.pkt 5 300');
+        assert.deepEqual(sent, [200, 100]);
+    });
+});
 
 describe('BinkpSession — batching against older peers', function () {
     this.timeout(10000);
