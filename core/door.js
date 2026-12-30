@@ -195,7 +195,12 @@ module.exports = class Door {
                                 { exitCode, signal },
                                 'Door pre-command exited'
                             );
-                            return callback(null);
+                            //  node-pty often reports the exit from inside its
+                            //  native callback, where Node drops an exception
+                            //  (DEP0168) rather than raising it: one thrown by
+                            //  what runs next would vanish, and the door would
+                            //  never start. Carry on from a fresh turn instead.
+                            setImmediate(() => callback(null));
                         });
                     } catch (e) {
                         return callback(e);
@@ -306,7 +311,15 @@ module.exports = class Door {
                     this.doorPty.onExit(exitEvent => {
                         const { exitCode, signal } = exitEvent;
                         this.client.log.info({ exitCode, signal }, 'Door exited');
-                        exitHandler();
+                        //  the door is gone: a hang-up from here on has nothing to kill
+                        Events.removeListener(disconnectEvent, disconnectHandler);
+                        //  node-pty often reports the exit from inside its native
+                        //  callback, where Node drops an exception (DEP0168)
+                        //  rather than raising it: one thrown by exitHandler() or
+                        //  what it calls would vanish, and the caller would be
+                        //  left in a door that is gone. Report the exit from a
+                        //  fresh turn instead.
+                        setImmediate(exitHandler);
                     });
                 },
             ],
