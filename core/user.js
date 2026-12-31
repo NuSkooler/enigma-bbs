@@ -1839,12 +1839,19 @@ module.exports = class User {
         return cb(Errors.DoesNotExist('No matching real name'));
     }
 
+    //
+    //  By user name, then by real name. The real name is tried only when no
+    //  user has that name: any other error (a busy or damaged database) is
+    //  passed on, so a caller never takes it for "not found" (#1485).
+    //
     static getUserIdAndNameByLookup(lookup, cb) {
         User.getUserIdAndName(lookup, (err, userId, userName) => {
-            if (err) {
+            if (err && ErrorCodes.DoesNotExist === err.code) {
                 User.getUserIdAndNameByRealName(lookup, (err, userId, userName) => {
                     return cb(err, userId, userName);
                 });
+            } else if (err) {
+                return cb(err);
             } else {
                 return cb(null, userId, userName);
             }
