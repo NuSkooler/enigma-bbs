@@ -786,6 +786,17 @@ function isCompiled(prev, best) {
     );
 }
 
+//  true when |cand| comes after the compiled list |prev| in byNewest() order
+function isNewerThanCompiled(cand, prev) {
+    return (
+        byNewest(cand, {
+            year: prev.year,
+            day: prev.day,
+            entry: { fileId: prev.file_id },
+        }) < 0
+    );
+}
+
 //
 //  Compiles every configured network. Options: force (open every file and
 //  read the newest list again, whatever is remembered and whichever is
@@ -837,10 +848,24 @@ async function compile(options = {}) {
         //  back the good one before it.
         //
         let settled = false;
+        let passedOver = false;
         for (const cand of lists) {
             if (!options.force && isCompiled(prev, cand)) {
                 progress(
                     `${label}: day ${cand.day}/${cand.year}, unchanged (${prev.entries} entries)`
+                );
+                settled = true;
+                break;
+            }
+
+            //
+            //  With force, a newer list that could not be read this time
+            //  (archiver error, timeout) must not let an older one replace
+            //  what is compiled: we go no further back than that.
+            //
+            if (options.force && passedOver && prev && !isNewerThanCompiled(cand, prev)) {
+                progress(
+                    `${label}: no newer list read, keeping day ${prev.day}/${prev.year} (${prev.entries} entries)`
                 );
                 settled = true;
                 break;
@@ -856,6 +881,9 @@ async function compile(options = {}) {
                 if (err instanceof NotAList) {
                     //  it stays that way until the file changes: said once
                     forgetList(cand, err.message);
+                } else {
+                    //  it may read next time: not forgotten
+                    passedOver = true;
                 }
                 continue;
             }
