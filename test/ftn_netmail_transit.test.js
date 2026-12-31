@@ -24,6 +24,7 @@ const Database = require('better-sqlite3');
 
 const configModule = require('../core/config.js');
 const loggerModule = require('../core/logger.js');
+const { Errors } = require('../core/enig_error.js');
 
 const LOCAL = { zone: 21, net: 1, node: 121, point: 0 };
 const HUB = { zone: 21, net: 1, node: 100, point: 0 };
@@ -150,10 +151,22 @@ describe('ftn_bso — NetMail in transit (#1463)', function () {
             getUserIdAndNameByLookup: User.getUserIdAndNameByLookup,
             getUserName: User.getUserName,
         };
-        User.getUserIdAndNameByLookup = (lookup, cb) =>
-            'sysop' === String(lookup).toLowerCase()
-                ? cb(null, User.RootUserID, 'SysOp')
-                : cb(new Error(`No user "${lookup}"`));
+        //  as the real lookups do: Errors.DoesNotExist for a name they do
+        //  not find, the database's own error when the lookup fails
+        User.getUserIdAndNameByLookup = (lookup, cb) => {
+            const name = String(lookup).toLowerCase();
+            if ('sysop' === name) {
+                return cb(null, User.RootUserID, 'SysOp');
+            }
+            if ('locked out' === name) {
+                return cb(
+                    Object.assign(new Error('database is locked'), {
+                        code: 'SQLITE_BUSY',
+                    })
+                );
+            }
+            return cb(Errors.DoesNotExist(`No user "${lookup}"`));
+        };
         User.getUserName = (userId, cb) => cb(null, 'SysOp');
     });
 
@@ -1046,5 +1059,182 @@ describe('ftn_bso — NetMail in transit (#1463)', function () {
             `the bundle is kept as a reject: ${rejected.join(', ')}`
         );
         assert.deepEqual(fs.readdirSync(mod.importTempDir), [], 'nothing left behind');
+    });
+
+    // ─── for this system, for a name nobody here has (#1468) ─────────────────
+
+    describe('NetMail for a user that does not exist (#1468)', () => {
+        const subjects = () =>
+            testDb
+                .prepare('SELECT subject FROM message ORDER BY message_id;')
+                .all()
+                .map(r => r.subject);
+
+        const forUs = (label, toName, from = ELSEWHERE) =>
+            netmail(label, { from, to: LOCAL, toName });
+
+        const noAddressee = () => warnings(/not delivered: no user or netMail alias/);
+
+        async function runImport() {
+            mod.hasValidConfiguration = () => true;
+            mod.maybeAutoCreateAreas = cb => cb(null);
+            await new Promise((resolve, reject) =>
+                mod.performImport(err => (err ? reject(err) : resolve()))
+            );
+        }
+
+        const rejected = () =>
+            filesUnder(paths.join(root, 'reject')).map(f => paths.basename(f));
+
+        it('costs only that message, not the rest of the packet', async () => {
+            const first = forUs('first good', 'SysOp');
+            const ping = forUs('for a robot', 'PING');
+            const last = forUs('last good', 'SysOp');
+
+            const { err, stats } = await importPacket(
+                writePacket(HUB, [first, ping, last], HUB_PASSWORD)
+            );
+
+            assert.ok(!err, err && err.message);
+            assert.deepEqual(subjects(), [first.subject, last.subject]);
+            assert.equal(stats.noAddresseeCount, 1);
+            assert.equal(stats.notPassedOnCount, 0);
+            assert.deepEqual(stats.areaFail, {});
+            assert.equal(outboundFiles().length, 0, 'nothing is sent back');
+        });
+
+        it('warns once, naming the message', async () => {
+            const ping = forUs('for a robot', 'PING');
+            await importPacket(writePacket(HUB, [ping], HUB_PASSWORD));
+
+            const said = noAddressee();
+            assert.equal(said.length, 1);
+            const fields = said[0].a[0];
+            assert.equal(fields.sender, '21:1/100');
+            assert.equal(fields.from, '21:4/106');
+            assert.equal(fields.dest, '21:1/121');
+            assert.equal(fields.to, 'PING');
+            assert.equal(fields.MSGID, ping.msgId);
+            assert.match(lastArg(said[0]), /^NetMail for "PING" not delivered/);
+            assert.ok(
+                !warned(/import reported \d+ error/),
+                'the packet itself did not fail'
+            );
+        });
+
+        it('does not let a hostile name into the log as it is', async () => {
+            const long = forUs('long name', `${'A'.repeat(30)}\x1b[2J`);
+            await importPacket(writePacket(HUB, [long], HUB_PASSWORD));
+
+            const said = noAddressee();
+            assert.equal(said.length, 1);
+            assert.ok(!/\x1b/.test(JSON.stringify(said[0].a)), 'no control characters');
+        });
+
+        it('still delivers a name that netMail.aliases maps to a user', async () => {
+            const config = configModule.get();
+            config.messageNetworks.ftn.netMail = { aliases: { ping: 'SysOp' } };
+            try {
+                const ping = forUs('aliased', 'PING');
+                const { err, stats } = await importPacket(
+                    writePacket(HUB, [ping], HUB_PASSWORD)
+                );
+                assert.ok(!err, err && err.message);
+                assert.equal(stats.noAddresseeCount, 0);
+                assert.deepEqual(subjects(), [ping.subject]);
+                assert.deepEqual(noAddressee(), []);
+            } finally {
+                delete config.messageNetworks.ftn.netMail;
+            }
+        });
+
+        it('still gives the sysop a NetMail addressed to an FTN address', async () => {
+            const m = forUs('to an address', '21:1/121');
+            const { err, stats } = await importPacket(
+                writePacket(HUB, [m], HUB_PASSWORD)
+            );
+            assert.ok(!err, err && err.message);
+            assert.equal(stats.noAddresseeCount, 0);
+            assert.deepEqual(subjects(), [m.subject]);
+        });
+
+        it('fails the packet when the lookup itself fails', async () => {
+            //  a locked user database says nothing about who exists
+            const first = forUs('first good', 'SysOp');
+            const busy = forUs('lookup fails', 'Locked Out');
+
+            const { err, stats } = await importPacket(
+                writePacket(HUB, [first, busy], HUB_PASSWORD)
+            );
+
+            assert.ok(err, 'the packet fails');
+            assert.equal(err.code, 'SQLITE_BUSY');
+            assert.equal(stats.noAddresseeCount, 0);
+            assert.equal(stats.areaFail.private_mail, 1);
+            assert.deepEqual(noAddressee(), []);
+            assert.ok(warned(/import reported 1 error/));
+        });
+
+        it('keeps a copy of the packet, under its own name, and imports the others', async () => {
+            const first = forUs('first good', 'SysOp');
+            const ping = forUs('for a robot', 'PING');
+            const last = forUs('last good', 'SysOp');
+            const other = forUs('other packet', 'SysOp');
+            const secin = paths.join(root, 'ftn_secin');
+            writePacket(HUB, [first, ping, last], HUB_PASSWORD, secin);
+            writePacket(HUB, [other], HUB_PASSWORD, secin);
+
+            await runImport();
+
+            assert.deepEqual(
+                subjects().sort(),
+                [first.subject, last.subject, other.subject].sort()
+            );
+            assert.deepEqual(fs.readdirSync(secin), [], 'the inbound is empty');
+            const kept = rejected();
+            assert.equal(kept.length, 1, kept.join(', '));
+            assert.match(kept[0], /^noaddressee-pkt--/);
+            assert.ok(warned(/had 1 NetMail for an unknown user; kept a copy at/));
+        });
+
+        it('delivers it from the kept copy once the name exists', async () => {
+            const first = forUs('first good', 'SysOp');
+            const ping = forUs('for a robot', 'PING');
+            const secin = paths.join(root, 'ftn_secin');
+            writePacket(HUB, [first, ping], HUB_PASSWORD, secin);
+            await runImport();
+            assert.deepEqual(subjects(), [first.subject]);
+
+            //  the operator adds the alias and tosses the copy again
+            const config = configModule.get();
+            config.messageNetworks.ftn.netMail = { aliases: { ping: 'SysOp' } };
+            try {
+                const [copy] = filesUnder(paths.join(root, 'reject'));
+                fs.renameSync(copy, paths.join(secin, 'again.pkt'));
+                await runImport();
+
+                assert.deepEqual(subjects(), [first.subject, ping.subject]);
+                assert.deepEqual(rejected(), [], 'no second copy: nothing was left out');
+            } finally {
+                delete config.messageNetworks.ftn.netMail;
+            }
+        });
+
+        it('keeps one copy for each reason when a packet has both', async () => {
+            const ping = forUs('for a robot', 'PING');
+            const elsewhere = netmail('for another system', { from: ELSEWHERE });
+            const secin = paths.join(root, 'ftn_secin');
+            writePacket(HUB, [ping, elsewhere], HUB_PASSWORD, secin);
+
+            await runImport();
+
+            assert.deepEqual(
+                rejected()
+                    .map(f => f.split('--')[0])
+                    .sort(),
+                ['noaddressee-pkt', 'notpassedon-pkt']
+            );
+            assert.deepEqual(subjects(), []);
+        });
     });
 });
