@@ -49,6 +49,8 @@ const Flags = {
 //  scan_toss key of the relay scan in message_area_last_scan; see
 //  relayScanToss()
 const RELAY_SCAN_TOSS = 'ftn_bso_relay';
+//  the export scan's own watermark of an area, in the same table
+const EXPORT_SCAN_TOSS = 'ftn_bso';
 
 //
 //  The relay watermark is per (area, destination), not per area.
@@ -307,7 +309,11 @@ function addSubscription(
     }
 
     if (Kinds.Echo === kind) {
-        clearEchoLinkState(network, areaTag, canonical, config || getConfig(), msgDb);
+        const useConfig = config || getConfig();
+        clearEchoLinkState(network, areaTag, canonical, useConfig, msgDb);
+        if (0 === subscribedAddresses(kind, network, areaTag, db).length) {
+            seedExportOfUnlinkedAreas(network, areaTag, useConfig, msgDb);
+        }
     }
 
     const { getISOTimestampString } = require('./database.js');
@@ -421,6 +427,44 @@ function clearEchoLinkState(network, areaTag, address, config, msgDb) {
 }
 
 //
+//  An area nobody is linked to is not scanned for export, so its export
+//  watermark stays where it was while local users go on posting. The first
+//  node to subscribe would then be sent everything posted since: the area's
+//  whole local history, on a board that never had a link for it. So when an
+//  area with no configured link gets its first subscriber, its export
+//  watermark is brought to current mail, as the relay watermark of a new
+//  link is. The same holds when the last subscriber left and another comes.
+//
+//  Returns how many local areas were brought up to date.
+//
+function seedExportOfUnlinkedAreas(network, areaTag, config, msgDb) {
+    if (!msgDb) {
+        return 0;
+    }
+    let seeded = 0;
+    localEchoAreasFor(network, areaTag, config).forEach(([localAreaTag, areaConfig]) => {
+        if (configuredEchoLinks(areaConfig).length > 0) {
+            return;
+        }
+        msgDb.transaction(() => {
+            const row = msgDb
+                .prepare(
+                    'SELECT MAX(message_id) AS max_id FROM message WHERE area_tag = ?;'
+                )
+                .get(localAreaTag);
+            msgDb
+                .prepare(
+                    `REPLACE INTO message_area_last_scan (scan_toss, area_tag, message_id)
+                    VALUES (?, ?, ?);`
+                )
+                .run(EXPORT_SCAN_TOSS, localAreaTag, (row && row.max_id) || 0);
+        })();
+        seeded += 1;
+    });
+    return seeded;
+}
+
+//
 //  Unsubscribe |address| from an area, and clear what was kept for the link
 //  (see clearEchoLinkState()). The state goes first: stopping half way then
 //  leaves a link that starts again from current mail, not a watermark for a
@@ -511,6 +555,7 @@ module.exports = {
     Kinds,
     Flags,
     RELAY_SCAN_TOSS,
+    EXPORT_SCAN_TOSS,
     relayScanToss,
     createTable,
     canonicalAddress,

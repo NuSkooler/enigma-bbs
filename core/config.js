@@ -78,6 +78,9 @@ exports.Config = class Config extends ConfigLoader {
             'loginServers.ssh.algorithms.compress',
             //  a merge could never narrow the default trusted ranges
             'trustedProxies',
+            //  the names written are the names: a merge would always keep
+            //  "AreaFix" and "AreaMgr" as well
+            'scannerTossers.ftn_bso.areaFix.names',
         ];
 
         const replaceKeys = ['args', 'sendArgs', 'recvArgs', 'recvArgsNonBatch'];
