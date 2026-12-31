@@ -28,6 +28,7 @@ const HUB = { zone: 21, net: 1, node: 100, point: 0 };
 const NODE = { zone: 21, net: 1, node: 200, point: 0 }; //  may send requests
 const POINT = { zone: 21, net: 1, node: 121, point: 2 }; //  may send requests
 const STRANGER = { zone: 21, net: 1, node: 300, point: 0 }; //  an entry, no password
+const OTHER_LOCAL = { zone: 99, net: 1, node: 5, point: 0 }; //  ours, in othernet
 const WILD = { zone: 21, net: 5, node: 7, point: 0 }; //  covered by "21:5/*" only
 const NODE_PASSWORD = 'FiXpAsS';
 
@@ -241,6 +242,9 @@ describe('ftn_areafix — who is listened to, and what is offered (#752)', () =>
             true
         );
         assert.equal(areaFix.passwordMatches(entry, 'wrong'), false);
+        //  the whole word, not the start of it nor more than it
+        assert.equal(areaFix.passwordMatches(entry, NODE_PASSWORD.slice(0, 3)), false);
+        assert.equal(areaFix.passwordMatches(entry, `${NODE_PASSWORD}x`), false);
         assert.equal(areaFix.passwordMatches(entry, ''), false);
         assert.equal(areaFix.passwordMatches(entry, `x ${NODE_PASSWORD}`), false);
         assert.equal(
@@ -249,6 +253,19 @@ describe('ftn_areafix — who is listened to, and what is offered (#752)', () =>
             'no password is not an empty one'
         );
         assert.equal(areaFix.passwordMatches({ areaFixPassword: '' }, ''), false);
+    });
+
+    it('takes a password HJSON read as a number, and never one with a space', () => {
+        //  areaFixPassword: 12345, unquoted
+        assert.equal(areaFix.passwordMatches({ areaFixPassword: 12345 }, '12345'), true);
+        assert.equal(areaFix.passwordMatches({ areaFixPassword: 12345 }, '1234'), false);
+        assert.equal(areaFix.isInUse({ '21:1/200': { areaFixPassword: 12345 } }), true);
+        assert.equal(areaFix.isInUse({ '21:1/200': { areaFixPassword: true } }), false);
+        //  only the first word of the subject is read
+        assert.equal(
+            areaFix.passwordMatches({ areaFixPassword: 'two words' }, 'two words'),
+            false
+        );
     });
 
     it('offers the areas of the network that opt in and have relay on', () => {
@@ -386,6 +403,27 @@ describe('ftn_areafix — carrying a request out (#752)', () => {
         config.messageNetworks.ftn.areas.fsx_gen.areaFix = false;
         assert.deepEqual(run('-FSX_GEN\r').lines, ['FSX_GEN: unsubscribed']);
         assert.deepEqual(subscribed(), []);
+    });
+
+    it('lets it leave such an area whatever the case of the tag', () => {
+        run('+FSX_GEN\r');
+        config.messageNetworks.ftn.areas.fsx_gen.areaFix = false;
+        const r = run('-fsx_gen\r');
+        assert.deepEqual(r.lines, ['FSX_GEN: unsubscribed']);
+        assert.deepEqual(r.removed, ['FSX_GEN']);
+        assert.deepEqual(subscribed(), []);
+    });
+
+    it('answers a question once, however often it is asked', () => {
+        const once = run('%LIST\r%QUERY\r%HELP\r');
+        const often = run('%LIST\r%list\r%QUERY\r%HELP\r%LIST\r%QUERY\r%HELP\r');
+        assert.deepEqual(often.lines, once.lines);
+        assert.equal(often.lines.filter(l => /^Areas available/.test(l)).length, 1);
+
+        //  what is between two of them is still carried out
+        const mixed = run('%QUERY\r+FSX_GEN\r%QUERY\r');
+        assert.deepEqual(mixed.added, ['FSX_GEN']);
+        assert.equal(mixed.lines.filter(l => /^Areas you are linked/.test(l)).length, 1);
     });
 
     it('lists what is offered and marks what is linked', () => {
@@ -625,20 +663,21 @@ describe('ftn_bso — requests to the AreaFix robot (#752)', function () {
     //  A request from |from|, or any NetMail for this system
     function netmail({
         from = NODE,
+        to = LOCAL,
         toName = 'AreaFix',
         fromName = 'Remote Sysop',
         subject = NODE_PASSWORD,
         text = '+FSX_GEN\r',
     } = {}) {
         ++seq;
-        let top = `\x01INTL ${addr3D(LOCAL)} ${addr3D(from)}\r`;
+        let top = `\x01INTL ${addr3D(to)} ${addr3D(from)}\r`;
         if (from.point) {
             top += `\x01FMPT ${from.point}\r`;
         }
         top += `\x01MSGID: ${addr4D(from)} ${(0x2000 + seq).toString(16)}\r`;
         return {
             from,
-            to: LOCAL,
+            to,
             toName,
             fromName,
             subject,
@@ -839,6 +878,85 @@ describe('ftn_bso — requests to the AreaFix robot (#752)', function () {
 
         it('from a node that only a pattern with a password covers', () =>
             ignored({ from: WILD }, {}, /no areaFixPassword in an entry of its own/));
+
+        //  21:1/200, an fsxNet node, writes to our address in the other
+        //  network and asks for an area of it
+        it("from a node of one network, to our address in another's", () =>
+            ignored(
+                { to: OTHER_LOCAL, text: '+OTH_GEN\r' },
+                {},
+                /not of the network it wrote to/
+            ));
+
+        it('from a node whose entry names another network than the one it wrote to', async () => {
+            mod.moduleConfig.nodes['21:1/200'].network = 'othernet';
+            await ignored({}, {}, /not of the network it wrote to/);
+        });
+
+        //  an answer to a robot would be answered in turn, without end
+        it('from a robot, whatever its subject', async () => {
+            await ignored({ fromName: 'AreaFix', subject: 'Guess' }, {}, /from a robot/);
+            logged.length = 0;
+            await ignored({ fromName: 'filefix' }, {}, /from a robot/);
+        });
+
+        it('from one of the names in areaFix.names', async () => {
+            mod.moduleConfig.areaFix = { names: ['Conference Manager'] };
+            await ignored(
+                { toName: 'Conference Manager', fromName: 'conference manager' },
+                {},
+                /from a robot/
+            );
+        });
+    });
+
+    it("goes by the network of the node's entry before its zone", async () => {
+        mod.moduleConfig.nodes['21:1/200'].network = 'othernet';
+        await request({ to: OTHER_LOCAL, text: '+OTH_GEN\r+FSX_GEN\r' });
+        assert.deepEqual(subscribed(), ['OTH_GEN 21:1/200']);
+        assert.match(replies()[0].message, /FSX_GEN: no such area here/);
+    });
+
+    it('stores every answer and every notice, the same text in the same second too', async () => {
+        //  five refused requests in one packet: the same answer and the
+        //  same notice five times, within the second
+        const wrong = [1, 2, 3, 4, 5].map(() => netmail({ subject: 'Guess' }));
+        const { err, stats } = await importPacket(writePacket(NODE, wrong));
+
+        assert.ok(!err, err && err.message);
+        assert.equal(stats.areaFixCount, 5);
+        assert.equal(replies().length, 5);
+        assert.equal(notices().length, 5);
+        assert.deepEqual(warnings(/Failed to (queue|notify)/), []);
+
+        //  and two nodes asking the same thing
+        testDb.exec('DELETE FROM message_meta; DELETE FROM message;');
+        await request({ text: '%HELP\r' });
+        await request({ from: POINT, text: '%HELP\r' });
+        assert.deepEqual(
+            replies().map(m => metaOf(m.message_id, 'remote_to_user')),
+            ['21:1/200', '21:1/121.2']
+        );
+    });
+
+    it('answers a repeated %LIST once', async () => {
+        await request({ text: '%LIST\r'.repeat(50) });
+        assert.equal(replies().length, 1);
+        assert.equal(replies()[0].message.match(/Areas available/g).length, 1);
+    });
+
+    it('keeps the subject out of the log when the robot has a name of its own', async () => {
+        mod.moduleConfig.areaFix = { names: ['Conference Manager'] };
+        mod.moduleConfig.maxMessageLength = 16384;
+        const { stats } = await request({
+            toName: 'Conference Manager',
+            text: '+FSX_GEN\r'.repeat(3000),
+        });
+
+        assert.equal(stats.tooLongCount, 1);
+        assert.deepEqual(subscribed(), []);
+        assert.equal(warnings(/too long|maxMessageLength|skipped/i).length, 1);
+        assert.ok(!JSON.stringify(logged.map(l => l.a)).includes(NODE_PASSWORD));
     });
 
     it('takes requests from the insecure inbound when secureInOnly is off', async () => {
@@ -940,5 +1058,63 @@ describe('ftn_bso — requests to the AreaFix robot (#752)', function () {
         assert.equal(parts.length, 3);
         assert.match(parts[0].message, /^\(part 1 of 3\)/);
         assert.match(parts[2].message, /404 area\(s\)\r\n$/);
+    });
+});
+
+describe('ftn_areafix — areaFix.names in the configuration (#752)', function () {
+    this.timeout(10000);
+
+    let saved;
+    let tempDir;
+
+    before(() => {
+        //  Config.create() rebinds these module-level exports
+        saved = {
+            get: configModule.get,
+            reload: configModule.reload,
+            getUserConfig: configModule.getUserConfig,
+        };
+        tempDir = fs.mkdtempSync(paths.join(os.tmpdir(), 'enigma_areafix_names_'));
+    });
+
+    after(() => {
+        Object.assign(configModule, saved);
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    let loads = 0;
+    const load = hjsonText =>
+        new Promise((resolve, reject) => {
+            const configPath = paths.join(tempDir, `config${++loads}.hjson`);
+            fs.writeFileSync(configPath, hjsonText);
+            configModule.Config.create(
+                configPath,
+                { hotReload: false, reportValidation: false },
+                err => (err ? reject(err) : resolve(configModule.get()))
+            );
+        });
+
+    it('has the two usual names by default', async () => {
+        const config = await load('{ general: { boardName: "Test" } }');
+        assert.deepEqual(config.scannerTossers.ftn_bso.areaFix.names, [
+            'AreaFix',
+            'AreaMgr',
+        ]);
+    });
+
+    it('replaces them with the names written, and does not add to them', async () => {
+        const config = await load(
+            `{
+                general: { boardName: "Test" }
+                scannerTossers: { ftn_bso: { areaFix: { names: [ "Conference Manager" ] } } }
+            }`
+        );
+        assert.deepEqual(config.scannerTossers.ftn_bso.areaFix.names, [
+            'Conference Manager',
+        ]);
+        assert.equal(
+            areaFix.isRobotName('AreaFix', config.scannerTossers.ftn_bso.areaFix.names),
+            false
+        );
     });
 });

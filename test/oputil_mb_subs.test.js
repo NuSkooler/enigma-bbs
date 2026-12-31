@@ -185,6 +185,37 @@ describe('oputil mb subs', function () {
         assert.doesNotMatch(filtered.out, /GONE/);
     });
 
+    it('list takes --network and --address as text', async () => {
+        const root = await makeFixture('filters', [
+            ['TEST_GEN', NODE],
+            ['TEST_GEN', '1:218/706'],
+        ]);
+        //  a network whose name is all digits: as a number it would be 7
+        const systemDb = new Database(path.join(root, 'db', 'system.sqlite3'));
+        links.addSubscription(
+            {
+                kind: links.Kinds.Echo,
+                network: '007',
+                areaTag: 'BOND',
+                address: '7:7/7',
+                addedBy: 'test',
+            },
+            { db: systemDb, msgDb: null, config: {} }
+        );
+        systemDb.close();
+
+        const byNetwork = runOputil(root, ['list', '--network', '007']);
+        assert.equal(byNetwork.code, 0, byNetwork.out);
+        assert.match(byNetwork.out, /007\s+BOND\s+7:7\/7\s/);
+        assert.match(byNetwork.out, /1 subscription,/);
+
+        const byAddress = runOputil(root, ['list', '--address', '1:218/706']);
+        assert.equal(byAddress.code, 0, byAddress.out);
+        assert.match(byAddress.out, /TEST_GEN\s+1:218\/706\s/);
+        assert.doesNotMatch(byAddress.out, /1:218\/705/);
+        assert.match(byAddress.out, /1 subscription,/);
+    });
+
     it('rm without --yes removes nothing', async () => {
         const root = await makeFixture('gate', [['TEST_GEN', NODE]]);
         const before = stateOf(root);

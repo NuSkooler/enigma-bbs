@@ -3369,10 +3369,15 @@ function FTNMessageScanTossModule() {
                             msgId: truncateForLog(skipped.msgId),
                             from: skipped.fromUserName,
                             to: skipped.toUserName,
-                            subject: ftnUtil.subjectForLog(
-                                skipped.toUserName,
-                                skipped.subject
-                            ),
+                            //  no NetMail subject: a request to a robot
+                            //  carries its password there, whatever the
+                            //  robot is called (areaFix.names, rescanTo)
+                            subject: skipped.area
+                                ? ftnUtil.subjectForLog(
+                                      skipped.toUserName,
+                                      skipped.subject
+                                  )
+                                : undefined,
                             bodyLength: skipped.bodyLength,
                             maxMessageLength: skipped.maxMessageLength,
                         },
@@ -3555,10 +3560,14 @@ function FTNMessageScanTossModule() {
                                 Log.info(
                                     {
                                         area: localAreaTag,
-                                        subject: ftnUtil.subjectForLog(
-                                            message.toUserName,
-                                            message.subject
-                                        ),
+                                        //  no NetMail subject: it may be
+                                        //  a request's password
+                                        subject: self.isNetMailMessage(message)
+                                            ? undefined
+                                            : ftnUtil.subjectForLog(
+                                                  message.toUserName,
+                                                  message.subject
+                                              ),
                                         uuid: message.messageUuid,
                                         MSGID: msgId,
                                     },
@@ -9179,6 +9188,26 @@ FTNMessageScanTossModule.prototype.isAreaFixRequest = function (message) {
 };
 
 //
+//  The network the node at |address| belongs to, as its answer will be sent
+//  (getNetMailRouteInfoFromAddress()): the |network| of its nodes{} entry,
+//  else the network of its zone. undefined when neither names one.
+//
+FTNMessageScanTossModule.prototype.getNetworkNameOfNode = function (address, nodeEntry) {
+    const networks = this.getNetworks();
+    const named = _.get(nodeEntry, 'network');
+    if (named) {
+        return canonicalNetworkName(networks, named) || undefined;
+    }
+    return (
+        resolveNetworkNameForZone(
+            networks,
+            this.getConfiguredDefaultNetwork(),
+            address.zone
+        ).name || undefined
+    );
+};
+
+//
 //  Carries out a request and answers it. cb() takes no error: whatever goes
 //  wrong is about this message alone, is logged here, and the message is
 //  dropped either way. It is never put in the message base. (The packet it
@@ -9186,14 +9215,21 @@ FTNMessageScanTossModule.prototype.isAreaFixRequest = function (message) {
 //  password included: that is the operator's copy of what arrived.)
 //
 //  A request is listened to when
+//  - it is not from a robot itself: two boards answering each other's
+//    answers would never stop,
 //  - it came in the secure inbound (unless areaFix.secureInOnly is off),
 //  - the packet it came in is from the node the request says it is from:
 //    a request passed on by somebody else is not that node's word,
 //  - that node has an entry of its own in nodes{} with an areaFixPassword,
+//  - the node is of the network whose address of ours it wrote to,
 //  - and the subject carries that password.
 //
-//  A node that fails the first three gets no answer: there is nobody known
+//  A node that fails any but the last gets no answer: there is nobody known
 //  to answer. A wrong password is answered, without the password.
+//
+//  A request that arrives twice (the same MSGID) is carried out twice.
+//  Sending it again takes the node's own session and password, so a node can
+//  only repeat what it asked itself, and asking twice changes nothing more.
 //
 FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
     packetHeader,
@@ -9223,6 +9259,12 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
     if (!from || !from.isValid()) {
         return ignore('it does not say where it is from');
     }
+    if (
+        ftnUtil.isAreaFixRobotName(message.fromUserName) ||
+        areaFix.isRobotName(message.fromUserName, config.names)
+    ) {
+        return ignore('it is from a robot');
+    }
     if (config.secureInOnly && 'secInbound' !== inboundType) {
         return ignore('it did not arrive in a password-protected session');
     }
@@ -9236,13 +9278,17 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
 
     //
     //  The network is the one of the address of ours the request was sent
-    //  to: a node is offered the areas of that network and no other.
+    //  to, and the node must be of that network: a node is offered the areas
+    //  of its own network and no other.
     //
     const networkName = self.getNetworkNameByAddress(
         to && to.isValid() ? to : new Address(_.get(packetHeader, 'destAddress') || {})
     );
     if (!networkName) {
         return ignore('it is not addressed to one of our networks');
+    }
+    if (self.getNetworkNameOfNode(from, nodeEntry) !== networkName) {
+        return ignore('that node is not of the network it wrote to');
     }
 
     const finish = (lines, summary) => {
@@ -9345,6 +9391,9 @@ FTNMessageScanTossModule.prototype.queueAreaFixReply = function (
                 },
             });
             message.setLocalFromUserId(User.RootUserID);
+            //  not the UUID made from area, time, subject and text: two
+            //  nodes given the same answer in the same second would be one
+            message.messageUuid = randomUUID();
 
             //  persistMessage(), which tells the message networks: an
             //  "@immediate" export sends it now
@@ -9379,6 +9428,7 @@ FTNMessageScanTossModule.prototype.notifyOpOfAreaFixRequest = function (
         areaTag: Message.WellKnownAreaTags.Private,
     });
     message.setLocalToUserId(User.RootUserID);
+    message.messageUuid = randomUUID(); //  as for the answer
 
     message.persist(err => {
         if (err) {

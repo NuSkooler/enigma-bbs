@@ -33,6 +33,7 @@ const ftnAreaLinks = require('./ftn_area_links.js');
 
 //  deps
 const _ = require('lodash');
+const crypto = require('crypto');
 
 //  the names a request is addressed to, lower case
 const RobotNames = Object.freeze(['areafix', 'areamgr']);
@@ -181,10 +182,19 @@ function exactNodeEntry(nodes, address) {
     return key ? nodes[key] : undefined;
 }
 
+//
+//  The password of a nodes{} entry, or null. A number is taken as its digits:
+//  HJSON reads an unquoted 12345 as one, and the operator meant a password.
+//
 function passwordOf(entry) {
-    const password = entry && entry.areaFixPassword;
+    let password = entry && entry.areaFixPassword;
+    if (_.isFinite(password)) {
+        password = String(password);
+    }
     return _.isString(password) && password.trim().length > 0 ? password.trim() : null;
 }
+
+const digestOf = text => crypto.createHash('sha256').update(text, 'utf8').digest();
 
 //  true when some node may send requests: the robot is in use
 function isInUse(nodes) {
@@ -202,8 +212,9 @@ function isInUse(nodes) {
 //
 //  Whether |given|, the subject of a request, carries the password of
 //  |entry|. The password is the first word of the subject; what follows it
-//  is switches of other robots. Compared without regard to case, as
-//  FSC-0057 says.
+//  is switches of other robots, so a password with a space in it can never
+//  match. Compared whole and without regard to case, as FSC-0057 says, and
+//  in constant time.
 //
 function passwordMatches(entry, given) {
     const expected = passwordOf(entry);
@@ -213,7 +224,13 @@ function passwordMatches(entry, given) {
     const first = String(given || '')
         .trim()
         .split(/\s+/)[0];
-    return first.length > 0 && first.toLowerCase() === expected.toLowerCase();
+    return (
+        first.length > 0 &&
+        crypto.timingSafeEqual(
+            digestOf(first.toLowerCase()),
+            digestOf(expected.toLowerCase())
+        )
+    );
 }
 
 //
@@ -269,6 +286,8 @@ const HelpLines = [
 //  tags subscribed and unsubscribed, and how many commands were not carried
 //  out. An area that is not offered and one that does not exist get the
 //  same answer: a request is not a way to find out what the board carries.
+//  %LIST, %QUERY and %HELP are answered once however often a request asks:
+//  a hundred %LIST lines would otherwise be a hundred lists.
 //
 function processRequest(
     { config, networkName, address, commands, tooMany, addedBy },
@@ -286,7 +305,25 @@ function processRequest(
             .subscribedAddresses(ftnAreaLinks.Kinds.Echo, networkName, area.tag, db)
             .includes(canonical);
 
+    //  the tag this node is subscribed under, whatever the case it was given
+    //  in: for an area that is no longer offered, which |byTag| cannot spell
+    const subscribedTag = tag => {
+        const wanted = tag.toLowerCase();
+        const row = ftnAreaLinks
+            .listSubscriptions(
+                {
+                    kind: ftnAreaLinks.Kinds.Echo,
+                    network: networkName,
+                    address: canonical,
+                },
+                db
+            )
+            .find(s => s.areaTag.toLowerCase() === wanted);
+        return row ? row.areaTag : tag;
+    };
+
     const result = { lines: [], added: [], removed: [], refused: 0 };
+    const answered = new Set();
     const say = line => result.lines.push(line);
     const refuse = line => {
         result.refused += 1;
@@ -294,6 +331,17 @@ function processRequest(
     };
 
     for (const command of commands) {
+        if (
+            [CommandTypes.List, CommandTypes.Query, CommandTypes.Help].includes(
+                command.type
+            )
+        ) {
+            if (answered.has(command.type)) {
+                continue;
+            }
+            answered.add(command.type);
+        }
+
         switch (command.type) {
             case CommandTypes.Add: {
                 const area = byTag.get(command.tag.toLowerCase());
@@ -327,7 +375,7 @@ function processRequest(
                 }
                 //  by the tag as given too: an area that is no longer
                 //  offered, or no longer configured, can still be left
-                const tag = area ? area.tag : command.tag;
+                const tag = area ? area.tag : subscribedTag(command.tag);
                 const removed = ftnAreaLinks.removeSubscription(
                     {
                         kind: ftnAreaLinks.Kinds.Echo,

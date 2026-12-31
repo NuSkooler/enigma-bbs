@@ -220,14 +220,14 @@ An area is offered when it says so, or when its network says so for all its area
 
 | Item | Where | Description |
 |------|-------|-------------|
-| `areaFixPassword` | a `nodes` entry | The password this node puts in the subject of a request. Separate from `packetPassword` and from the TIC password. Compared without regard to case. Only an entry for the node's exact address counts: a pattern such as `21:1/*` with a password lets nobody in. |
+| `areaFixPassword` | a `nodes` entry | The password this node puts in the subject of a request. Separate from `packetPassword` and from the TIC password. One word, without spaces: only the first word of the subject is read. Compared without regard to case. Only an entry for the node's exact address counts: a pattern such as `21:1/*` with a password lets nobody in. |
 | `areaFix` | an area | `true` offers the area, `false` does not, whatever its network says. |
 | `areaFix` | a network | The default for that network's areas. Off when unset. |
 | `areaFix.secureInOnly` | `scannerTossers.ftn_bso` | Take requests from the secure inbound only: a password-protected session. Defaults to `true`. |
 | `areaFix.maxRequestLines` | `scannerTossers.ftn_bso` | How many commands are read from one request. Defaults to `100`. |
-| `areaFix.names` | `scannerTossers.ftn_bso` | The names a request is addressed to. Defaults to `AreaFix` and `AreaMgr`. |
+| `areaFix.names` | `scannerTossers.ftn_bso` | The names a request is addressed to. Defaults to `AreaFix` and `AreaMgr`; a list written here replaces them. |
 
-An area without `relay: true` is never offered, because its subscriber would get what users write on the board and nothing from the rest of the network. A node is only offered the areas of the network it wrote to.
+An area without `relay: true` is never offered, because its subscriber would get what users write on the board and nothing from the rest of the network. A node is only offered the areas of its own network: the one whose address of yours it wrote to, which must also be the node's network (the `network` of its `nodes` entry, else the network of its zone).
 
 A request is a NetMail to `AreaFix` at the board's address, with the password as its subject and one command a line:
 
@@ -239,16 +239,18 @@ A request is a NetMail to `AreaFix` at the board's address, with the password as
 | `%QUERY` | The areas the node is linked to |
 | `%HELP` | The commands |
 
-A line of `---` ends the commands. Wildcards are not supported, and neither are `%RESCAN`, `%FROM`, `%PWD`, `%PKTPWD`, `%COMPRESS`, `%PAUSE` and `%RESUME`: each is answered as not supported. A request for an area the board does not carry is never passed on to an uplink.
+A line of `---` ends the commands. `%LIST`, `%QUERY` and `%HELP` are answered once, however often a request repeats them. Wildcards are not supported, and neither are `%RESCAN`, `%FROM`, `%PWD`, `%PKTPWD`, `%COMPRESS`, `%PAUSE` and `%RESUME`: each is answered as not supported. A request for an area the board does not carry is never passed on to an uplink.
 
 A request is listened to only when all of this holds:
 
+* it is not from a robot itself (a sender called `AreaFix`, `FileFix` and the like, or one of `areaFix.names`): two boards answering each other's answers would never stop;
 * it arrived in the secure inbound (unless `secureInOnly` is off);
 * the packet it came in is from the node the request says it is from: a request handed on by another node is not that node's word;
 * that node has an `areaFixPassword` in an entry of its own;
+* the node is of the network it wrote to;
 * the subject carries that password.
 
-A request that fails one of the first three is dropped with a warning in the log and gets no answer. A wrong password is answered, without the password, and the sysop is told.
+A request that fails any but the last is dropped with a warning in the log and gets no answer. A wrong password is answered, without the password, and the sysop is told.
 
 The answer is a NetMail from `AreaFix` sent straight to the node, not through [`netMail.routes`](netmail.md): a catch-all route there would hand the list of areas to your hub. A long `%LIST` is split over several messages. When a request subscribed or unsubscribed something, the sysop gets a short NetMail saying what; [`oputil mb subs list`](../admin/oputil.md#message-base-management) shows the result.
 
