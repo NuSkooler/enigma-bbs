@@ -1155,6 +1155,42 @@ describe('ftn_bso — EchoMail relay to secondary uplinks (issue #748)', functio
             assert.equal(relayScanId('relay_area', SUBSCRIBER), fresh.messageId);
         });
 
+        it('leaves an immediate export of the area for the scan as well', async () => {
+            const root = await freshRoot('unreadable-record');
+            const mod = makeModule(root);
+            mod.exportImmediate = true;
+            const local = await addLocal();
+
+            breakSubscriptions();
+            mod.record(local);
+            await new Promise(resolve => setImmediate(resolve));
+            assert.deepEqual(await flowFilesIn(root), [], 'nothing went to anybody');
+            assert.ok(unreadable().length > 0);
+
+            //  the export scan finds the message unexported
+            mendSubscriptions();
+            assert.ok(!(await runExport(root)));
+            assert.ok((await flowFilesIn(root)).includes(flowName(SUBSCRIBER)));
+        });
+
+        it('says so for an area without uplinks, which no scan reaches then', async () => {
+            links.addSubscription(Object.assign({ addedBy: 'test' }, bareSubscription));
+            const root = await freshRoot('unreadable-bare');
+            await addLocal('bare_area');
+
+            breakSubscriptions();
+            assert.ok(!(await runExport(root)));
+            assert.deepEqual(await flowFilesIn(root), []);
+            assert.ok(
+                unreadable().some(a => 'BARE' === a[0].areaTag),
+                'the area is named in the warning'
+            );
+
+            mendSubscriptions();
+            assert.ok(!(await runExport(root)));
+            assert.ok((await flowFilesIn(root)).includes(flowName(SUBSCRIBER)));
+        });
+
         it('starts from current mail when it subscribes again', async () => {
             const root = await freshRoot('resubscribed');
             await addImported({});

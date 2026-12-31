@@ -1452,6 +1452,33 @@ module.exports = () => {
                 packetMsgEncoding: 'cp437', //  default packet encoding. Override per node if desired.
                 packetAnsiMsgEncoding: 'cp437', //  packet encoding for *ANSI ART* messages
 
+                //
+                //  The AreaFix robot for message areas: a linked node adds
+                //  and removes its own subscription to the board's echo
+                //  areas by NetMail. Nothing here switches it on. It is in
+                //  use once a node may send requests, and offers only the
+                //  areas that say so:
+                //
+                //      scannerTossers.ftn_bso.nodes."21:1/200": {
+                //          areaFixPassword: "secret"   //  an entry for that exact address
+                //      }
+                //      messageNetworks.ftn.areas.<areaTag>: {
+                //          areaFix: true               //  offered; needs relay: true as well
+                //      }
+                //      messageNetworks.ftn.networks.<name>: {
+                //          areaFix: true               //  the default for that network's areas
+                //      }
+                //
+                areaFix: {
+                    //  requests are taken from the secure inbound only
+                    //  (|secInbound| path, a password-protected session)
+                    secureInOnly: true,
+                    //  commands read from one request; the rest is refused
+                    maxRequestLines: 100,
+                    //  the names a request is addressed to
+                    names: ['AreaFix', 'AreaMgr'],
+                },
+
                 tic: {
                     secureInOnly: true, //  only bring in from secure inbound (|secInbound| path, password protected)
                     uploadBy: 'ENiGMA TIC', //  default upload by username (override @ network)

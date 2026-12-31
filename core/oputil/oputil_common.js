@@ -75,7 +75,7 @@ const argvOptions = (exports.argvOptions = {
     //  Values that must stay text: a SHA-256 or a name can be all digits,
     //  and minimist would otherwise make it a number (and a long one, an
     //  inexact one).
-    string: ['remove', 'note', 'area', 'name'],
+    string: ['remove', 'note', 'area', 'name', 'network', 'address'],
 });
 const argv = (exports.argv = require('minimist')(process.argv.slice(2), argvOptions));
 

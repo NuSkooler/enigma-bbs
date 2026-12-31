@@ -38,6 +38,7 @@ const SystemMetaNames = {
     RemoteToUser: 'remote_to_user', //  Opaque value depends on external system, e.g. FTN address
     RemoteFromUser: 'remote_from_user', //  Opaque value depends on external system, e.g. FTN address
     FtnExportPending: 'ftn_export_pending', //  FTN uplink an EchoMail export has yet to deliver to; one row per uplink
+    FtnNetMailDirect: 'ftn_netmail_direct', //  '1': an outgoing FTN NetMail goes straight to its addressee's own nodes{} entry, whatever netMail.routes says
 };
 exports.SystemMetaNames = SystemMetaNames;
 
