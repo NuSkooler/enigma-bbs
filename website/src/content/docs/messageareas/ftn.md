@@ -299,6 +299,72 @@ Below is a more complete *example* illustrating some of the concepts above:
 Remember for a complete FTN experience, you'll probably also want to configure [FTN/BSO scanner/tosser](bso-import-export.md) settings.
 :::
 
+### Nodelists
+
+ENiGMA½ routes NetMail by the patterns in [`netMail.routes`](netmail.md), and does not need a nodelist to do it. A nodelist is still what tells a caller whether a node exists, who runs it and how it is reached. ENiGMA½ can read each network's nodelist **out of the file areas**: the ones the [TIC processor](../filebase/tic-support.md) already fills as the network distributes its lists, so there is no import step of its own.
+
+Say where a network's list is found with `nodelist` in that network's entry:
+
+```hjson
+{
+  messageNetworks: {
+    ftn: {
+      networks: {
+        fsxnet: {
+          defaultZone: 21
+          localAddress: "21:1/121"
+
+          nodelist: {
+            areas: [ "fsx_node" ]        //  file area tags
+            fileNames: [ "FSXNET.*" ]    //  DOS wildcards
+          }
+        }
+
+        fidonet: {
+          //  ...
+
+          //  a weekly list and a daily one: the newest of them is used
+          nodelist: {
+            areas: [ "nodelist", "z2daily" ]
+            fileNames: [ "NODELIST.*", "Z2DAILY.*" ]
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+| Item | Required | Description |
+|------|----------|-------------|
+| `nodelist` | No | Where the network's nodelist is found. A network without it has no list compiled. |
+| `areas` | Yes | An array of file area tags: the areas the list arrives in. Name areas that only the file echo, or you, write to: see the caution below. |
+| `fileNames` | Yes | An array of names, with wildcards (`*`, `?`), matched without regard to case. Only files with these names, and members of archives with these names, are opened. |
+
+How a list is picked:
+
+* **The newest by its own date.** The first line of a nodelist says which day it is for (`;A fsxNet Nodelist for Friday, December 4, 2026 -- Day number 338`). That date decides, not the upload time: an archive that was imported or hatched again can carry a list from months ago.
+* **Plain files and archives.** A list can sit in the area as itself (`Z2DAILY.338`) or inside an archive (`NODELIST.Z38`, or an infopack ZIP with the list among other files). `fileNames` is matched against the name inside the archive. Archives are opened with the configured [archivers](../configuration/archivers.md), so anything ENiGMA½ can extract works. Only the members named by `fileNames` are taken out of an archive.
+* **Nothing to read, nothing lost.** A network whose areas no longer hold a list keeps the entries of the last one compiled. Taking `nodelist` out of a network's entry removes its entries.
+* **Only what is a list, and whole.** A file is taken for a list when its first line is a nodelist's, with a day of the year that exists. When that line states a CRC, the list must have it: one damaged or cut short on the way is passed over, said once in the log, and the next newest is used. A list or an archive member over 16 MB is not read.
+* **Not ahead of its day.** A list dated more than two days ahead of the board's clock waits: it is used once its day has come.
+* **Diffs are not used.** A `NODEDIFF` is recognised and passed over, not applied: configure the areas and names of the full lists.
+* **Files marked infected** by a [file scan](../filebase/file-scanning.md) are not opened.
+
+The lists are compiled by the `compileFtnNodelists` [scheduled event](../configuration/event-scheduler.md), every hour by default. What each file holds is remembered until the file changes, a file that could not be read included, so a run with nothing new opens no file and takes a fraction of a second. `args: [ "--force" ]` forgets what is remembered: every file is opened again, one that could not be read before included, and the newest list is compiled again.
+
+:::caution
+A first line that states no CRC is accepted, because some networks' lists have none. So in an area that takes uploads, a made-up file with one of the `fileNames` and a date within the two days is taken for the newest list until a later one arrives. Keep `areas` to file areas that only your TIC file echoes, or you, can write to.
+:::
+
+The entries are kept in a database of their own, `db/nodelist.sqlite3`. It is a cache: it can be deleted, and the next compile builds it again.
+
+Users look through the lists with the [Nodelist Browser](../modules/nodelist-browser.md). A nodelist is information only: nothing in it changes how mail is routed.
+
+:::note[For mod authors]
+`core/ftn_nodelist.js` answers lookups: `findNode('21:1/100')` gives the entry of an address or `null`; `searchNodes(text, { network, nodesOnly, limit, offset })` and `listNodes({ network, nodesOnly, limit, offset })` give lists of entries; `getInternetInfo(entry)` reads the host and ports from an entry's flags; `getNodelistSources()` says what was compiled, and from which file. Before the database is open they answer with nothing, not with an error. What a nodelist says is a stranger's text: escape it (`PipeCodes.escape()`) before it goes through a format that draws pipe codes.
+:::
+
 ### Automatic Area Creation
 EchoMail that arrives for an FTN area tag you have not configured is skipped and, because the packet is then removed, lost. ENiGMA½ can instead create those areas for you. **The feature is off unless you configure it**, and a system with no `autoAreas` block behaves exactly as it always has.
 

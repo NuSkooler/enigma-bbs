@@ -50,6 +50,7 @@ with the system, see [Menu Modules](../modding/menu-modules.md).
 | [Onelinerz](onelinerz.md) | The retro onelinerz wall |
 | [Rumorz](rumorz.md) | The classic rumorz board |
 | [BBS List](bbs-list.md) | A user-maintained list of other boards |
+| [Nodelist Browser](nodelist-browser.md) | Browsing and searching the FTN nodelists of the board's networks |
 
 ## SysOp & Account
 

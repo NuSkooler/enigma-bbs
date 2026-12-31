@@ -500,7 +500,45 @@ module.exports = {
         description: 'Origin line appended to exported FTN messages.',
     },
     'messageNetworks.ftn': { type: 'object', closedKeys: true },
-    'messageNetworks.ftn.networks': { openMap: true },
+    //
+    //  A network's own keys (localAddress, defaultZone, autoAreas...) are
+    //  read in several places and are not all declared here: the value shape
+    //  types the keys it knows and tolerates the rest.
+    //
+    'messageNetworks.ftn.networks': {
+        openMap: true,
+        value: {
+            type: 'object',
+            closedKeys: false,
+            children: {
+                //
+                //  Where the network's nodelist is found in the file base
+                //  (core/ftn_nodelist.js). Optional: a network without it
+                //  has no list compiled.
+                //
+                nodelist: {
+                    type: 'object',
+                    closedKeys: true,
+                    description:
+                        'Where the nodelist of this network is found in the file base. The newest list, by the date in its first line, is compiled by the compileFtnNodelists event. Both keys are needed.',
+                    children: {
+                        areas: {
+                            type: 'array',
+                            items: { type: 'string' },
+                            description:
+                                'File area tags to look for the nodelist in, usually the areas its TIC files are imported to.',
+                        },
+                        fileNames: {
+                            type: 'array',
+                            items: { type: 'string' },
+                            description:
+                                'Names of the nodelist files, with wildcards ("NODELIST.*"), matched against the name inside an archive too. Only files and archive members with these names are opened.',
+                        },
+                    },
+                },
+            },
+        },
+    },
     'messageNetworks.ftn.areas': { openMap: true },
     'messageNetworks.ftn.netMail': { type: 'object', closedKeys: true },
     'messageNetworks.ftn.netMail.aliases': { openMap: true },

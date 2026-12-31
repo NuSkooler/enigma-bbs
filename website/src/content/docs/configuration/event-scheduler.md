@@ -123,6 +123,7 @@ ENiGMA½ ships with these events. Each can be switched off with `enabled: false`
 | `trimMessageAreas` | every 24 hours | Deletes messages beyond each area's age and count limits. Asks for confirmation when run by hand. |
 | `nntpMaintenance` | every 12 hours | NNTP server housekeeping. |
 | `updateFileAreaStats` | every 1 hours | Recounts the file base statistics. |
+| `compileFtnNodelists` | every 1 hours | Reads the newest [nodelist](../messageareas/ftn.md#nodelists) of each FTN network from the file areas. Does nothing when no network has one configured. |
 | `forgotPasswordMaintenance` | every 24 hours | Removes expired password reset tokens. |
 | `twoFactorRegisterTokenMaintenance` | every 24 hours | Removes expired 2FA registration tokens. |
 | `activityPubActorCacheMaintenance` | every 24 hours | Removes old ActivityPub actor records. |

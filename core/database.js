@@ -167,7 +167,14 @@ function getISOTimestampString(ts) {
 
 function initializeDatabases(cb) {
     try {
-        for (const dbName of ['system', 'user', 'message', 'file', 'activitypub']) {
+        for (const dbName of [
+            'system',
+            'user',
+            'message',
+            'file',
+            'activitypub',
+            'nodelist',
+        ]) {
             dbs[dbName] = openDatabase(getDatabasePath(dbName));
             DB_INIT_TABLE[dbName]();
         }
@@ -1049,6 +1056,15 @@ const DB_INIT_TABLE = {
                 `ALTER TABLE file ADD COLUMN storage_tag_rel_path VARCHAR DEFAULT NULL`
             );
         }
+    },
+
+    //
+    //  FTN nodelists compiled from the file areas (core/ftn_nodelist.js). A
+    //  cache in a file of its own: it can be deleted, and is rebuilt from the
+    //  lists by the next compile.
+    //
+    nodelist: () => {
+        require('./ftn_nodelist.js').createSchema(dbs.nodelist);
     },
 
     activitypub: () => {
