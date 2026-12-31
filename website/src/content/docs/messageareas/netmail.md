@@ -102,6 +102,28 @@ nodes: {
 ````
 
 If no configured network claims the destination's zone, the message is refused rather than sent from an unrelated address.
+
+## NetMail For A User That Does Not Exist
+
+NetMail for the board is delivered to the local user it names. A name that is not a user's can be given to one with `aliases`:
+
+```hjson
+{
+  messageNetworks: {
+    ftn: {
+      netMail: {
+        aliases: {
+          //  NetMail for "Postmaster" goes to the user "SysOp"
+          postmaster: SysOp
+        }
+      }
+    }
+  }
+}
+```
+
+A NetMail whose addressee is an FTN address and nothing else is given to the SysOp. Any other NetMail for a name that is neither a user nor an alias is not delivered: nothing is stored, and no message is sent back to the author. Only that message is left out, and the rest of the packet is imported as usual. A warning names the sending node, the origin and destination addresses, the addressee and the `MSGID`, and a copy of the packet is kept in the reject directory (`noaddressee-pkt--…`). To deliver it after all, create the user or add the alias and put the copy back in the inbound: the messages already imported are skipped as duplicates.
+
 ## NetMail In Transit: Points and Downlinks
 
 By default ENiGMA½ only takes NetMail that is for the board itself. With `routeNetMail` on a `nodes` entry it also passes NetMail on for that node, so the board can be the boss of a point, or the route of a downlink:

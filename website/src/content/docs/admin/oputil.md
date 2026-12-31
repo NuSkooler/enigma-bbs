@@ -563,6 +563,15 @@ Actions:
   NetMail is sent to supplied address  with the supplied command(s). Multi-part commands
   such as "%COMPRESS ZIP" should be quoted.
 
+  subs list                   List the message area subscriptions held in the
+                              database: links that are not in config.hjson,
+                              added to each area's configured uplinks.
+  subs rm NETWORK AREA_TAG ADDRESS
+                              Remove a subscription, with what was kept for
+                              the link (relay watermark, mail still owed).
+  subs prune                  Remove subscriptions for areas that are no
+                              longer configured.
+
   import-areas PATH           Import areas using FidoNet *.NA or AREAS.BBS file
 
   auto-areas init             Prepare automatic message area creation: creates
@@ -574,6 +583,14 @@ Actions:
   qwk-export [AREA_TAGS] PATH Exports one or more configured message area to a QWK
                               packet in the directory specified by PATH. The QWK
                               BBS ID will be obtained by the final component of PATH.
+
+subs list arguments:
+  --network NETWORK           Only this network
+  --area AREA_TAG             Only this area (the FTN tag, not the local one)
+  --address ADDRESS           Only this node
+
+subs rm / subs prune arguments:
+  --yes                       Remove. Without it, only says what would go.
 
 import-areas arguments:
   --conf CONF_TAG             Conference tag in which to import areas
@@ -596,6 +613,9 @@ qwk-export arguments:
 | `import-areas`    | Imports areas using a FidoNet style *.NA or AREAS.BBS formatted file. Optionally maps areas to FTN networks.  | `./oputil.js mb import-areas /some/path/l33tnet.na`   |
 | `auto-areas init` | One-time setup for [automatic area creation](../messageareas/ftn.md#automatic-area-creation) | `./oputil.js mb auto-areas init` |
 | `areafix` | Utility for sending AreaFix mails without logging into the system | |
+| `subs list` | Lists the [subscriptions held in the database](../messageareas/ftn.md#links-held-in-the-database) | `./oputil.js mb subs list --network fsxnet` |
+| `subs rm` | Removes one subscription. Only says what it would remove unless `--yes` is given | `./oputil.js mb subs rm fsxnet FSX_GEN 21:5/10 --yes` |
+| `subs prune` | Removes the subscriptions for areas that are no longer configured. Only says what it would remove unless `--yes` is given | `./oputil.js mb subs prune --yes` |
 | `qwk-dump` | Dump a QWK packet to stdout | `./oputil.js mb qwk-dump /path/to/XIBALBA.QWK` |
 | `qwk-export` | Export messages to a QWK packet | `./oputil.js mb qwk-export /path/to/XIBALBA.QWK` |
 

@@ -86,6 +86,7 @@ function absoluteFlowRef(p) {
 const TicFileWriter = require('../tic_file_writer.js');
 const FtnPacketWriter = require('../ftn_packet_writer.js');
 const ticForward = require('../tic_forward.js');
+const ftnAreaLinks = require('../ftn_area_links.js');
 const ticPassthrough = require('../tic_passthrough.js');
 const ticStore = require('../tic_store.js');
 const autoAreaCreate = require('../auto_area_create.js');
@@ -736,8 +737,21 @@ function FTNMessageScanTossModule() {
             //  When exporting messages, we should create/update SEEN-BY
             //  with remote address(s) we are exporting to.
             //
+            //
+            //  The scans read the area's links before they get here, and
+            //  leave the area when the subscriptions cannot be read; should
+            //  that happen between there and here, SEEN-BY names the
+            //  configured links.
+            //
+            const areaConfig = config.messageNetworks.ftn.areas[message.areaTag];
+            let areaLinks;
+            try {
+                areaLinks = ftnAreaLinks.echoLinksOf(areaConfig);
+            } catch (err) {
+                areaLinks = ftnAreaLinks.configuredEchoLinks(areaConfig);
+            }
             const seenByAdditions = [`${localAddress.net}/${localAddress.node}`].concat(
-                config.messageNetworks.ftn.areas[message.areaTag].uplinks
+                areaLinks
             );
             message.meta.FtnProperty.ftn_seen_by = ftnUtil.getUpdatedSeenByEntries(
                 message.meta.FtnProperty.ftn_seen_by,
@@ -878,7 +892,42 @@ function FTNMessageScanTossModule() {
             areaConfig.uplinks = areaConfig.uplinks.split(' ');
         }
 
-        return Array.isArray(areaConfig.uplinks);
+        if (Array.isArray(areaConfig.uplinks)) {
+            return true;
+        }
+
+        //
+        //  No |uplinks| at all is no configured link, which is how
+        //  auto_area_create writes an area: it is still an area to export
+        //  when a node has subscribed to it (#752). With nobody subscribed
+        //  it stays what it was, an area that is not exported.
+        //
+        if (undefined !== areaConfig.uplinks) {
+            return false;
+        }
+        try {
+            return ftnAreaLinks.hasEchoSubscribers(areaConfig);
+        } catch (err) {
+            return false; //  could not look: echoLinksForScan() says so
+        }
+    };
+
+    //
+    //  The links of an area for a scan that is about to export to them, or
+    //  null when the subscriptions cannot be read. The caller then leaves
+    //  the area for its next pass: going on with the configured links alone
+    //  would move the area's watermark past mail its subscribers never got.
+    //
+    this.echoLinksForScan = function (areaTag, areaConfig) {
+        try {
+            return ftnAreaLinks.echoLinksOf(areaConfig);
+        } catch (err) {
+            Log.warn(
+                { areaTag, error: err.message },
+                'FTN area subscriptions could not be read; area left for the next scan'
+            );
+            return null;
+        }
     };
 
     this.hasValidConfiguration = function ({ shouldLog = false } = {}) {
@@ -3078,10 +3127,27 @@ function FTNMessageScanTossModule() {
                                             return callback(null);
                                         }
                                     );
+                                } else if (ErrorCodes.DoesNotExist !== err.code) {
+                                    //
+                                    //  The lookup itself failed (a locked or
+                                    //  damaged user database): the user may
+                                    //  well exist, so the packet fails and is
+                                    //  kept, as it always did.
+                                    //
+                                    return callback(err);
                                 } else {
+                                    //
+                                    //  Nobody here has that name. It is
+                                    //  about this message alone, so it is
+                                    //  marked for the caller, which goes on
+                                    //  with the rest of the packet (#1468).
+                                    //
                                     return callback(
-                                        Errors.DoesNotExist(
-                                            `Could not get local user ID for "${message.toUserName}": ${err.message}`
+                                        Object.assign(
+                                            Errors.DoesNotExist(
+                                                `Could not get local user ID for "${message.toUserName}": ${err.message}`
+                                            ),
+                                            { noAddressee: true }
                                         )
                                     );
                                 }
@@ -3240,6 +3306,7 @@ function FTNMessageScanTossModule() {
             tooLongCount: 0, //  messages passed over for their length (maxMessageLength)
             transitCount: 0, //  NetMail for another system, passed on (routeNetMail)
             notPassedOnCount: 0, //  NetMail for another system, neither passed on nor stored
+            noAddresseeCount: 0, //  NetMail for this system, for a name nobody here has
         };
 
         async.eachSeries(
@@ -3408,6 +3475,36 @@ function FTNMessageScanTossModule() {
                     const importConfig = { localAreaTag };
 
                     self.importMailToArea(importConfig, packetHeader, message, err => {
+                        //
+                        //  A NetMail for a name that is neither a user nor a
+                        //  netMail.aliases entry fails on its own: said once,
+                        //  with what identifies it, and the packet goes on
+                        //  (#1468). It used to take the rest of the packet
+                        //  with it.
+                        //
+                        if (err && true === err.noAddressee) {
+                            importStats.noAddresseeCount += 1;
+                            const { from, to } =
+                                self.getAddressesFromNetMailMessage(message);
+                            const toName = truncateForLog(message.toUserName);
+                            Log.warn(
+                                {
+                                    packetPath,
+                                    sender: new Address(
+                                        packetHeader.origAddress
+                                    ).toString(),
+                                    from: from ? from.toString() : undefined,
+                                    dest: to ? to.toString() : undefined,
+                                    to: toName,
+                                    MSGID: truncateForLog(
+                                        _.get(message, 'meta.FtnKludge.MSGID')
+                                    ),
+                                },
+                                `NetMail for "${toName}" not delivered: no user or netMail alias with that name`
+                            );
+                            return next(null);
+                        }
+
                         if (err) {
                             //  the message UUID already stored, or the MSGID
                             if (isDuplicateKeyError(err) || 'DUPE_MSGID' === err.code) {
@@ -3494,6 +3591,9 @@ function FTNMessageScanTossModule() {
                                 : '') +
                             (importStats.notPassedOnCount > 0
                                 ? `, ${importStats.notPassedOnCount} NetMail for another system not passed on`
+                                : '') +
+                            (importStats.noAddresseeCount > 0
+                                ? `, ${importStats.noAddresseeCount} NetMail for an unknown user not delivered`
                                 : '')
                     );
                 }
@@ -3508,7 +3608,7 @@ function FTNMessageScanTossModule() {
     this.maybeArchiveImportFile = function (origPath, type, status, cb) {
         //
         //  type    : pkt|tic|bundle
-        //  status  : good|reject|toolong|notpassedon
+        //  status  : good|reject|toolong|notpassedon|noaddressee
         //
         //  "toolong" is a pkt that imported, but with one or more messages
         //  left out for being longer than maxMessageLength; the copy is there
@@ -3787,6 +3887,8 @@ function FTNMessageScanTossModule() {
                     const tooLong = new Map();
                     //  packetFile -> count of NetMail for another system not passed on
                     const notPassedOn = new Map();
+                    //  packetFile -> count of NetMail for a name nobody here has
+                    const noAddressee = new Map();
                     async.eachSeries(
                         packetFiles,
                         (packetFile, nextFile) => {
@@ -3805,6 +3907,15 @@ function FTNMessageScanTossModule() {
                                         notPassedOn.set(
                                             packetFile,
                                             importStats.notPassedOnCount
+                                        );
+                                    }
+                                    if (
+                                        !err &&
+                                        _.get(importStats, 'noAddresseeCount') > 0
+                                    ) {
+                                        noAddressee.set(
+                                            packetFile,
+                                            importStats.noAddresseeCount
                                         );
                                     }
                                     if (err) {
@@ -3826,7 +3937,14 @@ function FTNMessageScanTossModule() {
                         },
                         err => {
                             //  :TODO: Handle err! we should try to keep going though...
-                            callback(err, packetFiles, rejects, tooLong, notPassedOn);
+                            callback(
+                                err,
+                                packetFiles,
+                                rejects,
+                                tooLong,
+                                notPassedOn,
+                                noAddressee
+                            );
                         }
                     );
                 },
@@ -3835,6 +3953,7 @@ function FTNMessageScanTossModule() {
                     rejects,
                     tooLong,
                     notPassedOn,
+                    noAddressee,
                     callback
                 ) {
                     //
@@ -3910,24 +4029,65 @@ function FTNMessageScanTossModule() {
                         );
                     };
 
+                    //
+                    //  And for a packet with NetMail for a name nobody here
+                    //  has: the copy is there to toss again once the user or
+                    //  the netMail.aliases entry exists. What was imported
+                    //  this time is then skipped as a duplicate.
+                    //
+                    const keepNoAddresseeCopy = (packetFile, fullPath, next) => {
+                        if (
+                            rejects.includes(packetFile) ||
+                            !noAddressee.has(packetFile)
+                        ) {
+                            return next();
+                        }
+
+                        self.maybeArchiveImportFile(
+                            fullPath,
+                            'pkt',
+                            'noaddressee',
+                            (err, archivePath, copyErr) => {
+                                const count = noAddressee.get(packetFile);
+                                if (archivePath) {
+                                    Log.warn(
+                                        { packetPath: fullPath, archivePath, count },
+                                        `Packet ${packetFile} had ${count} NetMail for an unknown user; kept a copy at ${archivePath}`
+                                    );
+                                } else {
+                                    const reason = copyErr ? copyErr.message : 'unknown';
+                                    Log.warn(
+                                        { packetPath: fullPath, count, error: reason },
+                                        `Packet ${packetFile} had ${count} NetMail for an unknown user; could not keep a copy: ${reason}`
+                                    );
+                                }
+                                return next();
+                            }
+                        );
+                    };
+
                     async.each(
                         packetFiles,
                         (packetFile, nextFile) => {
                             //  possibly archive, then remove original
                             const fullPath = paths.join(importDir, packetFile);
-                            keepTooLongCopy(packetFile, fullPath, () => {
-                                keepNotPassedOnCopy(packetFile, fullPath, () => {
-                                    self.maybeArchiveImportFile(
-                                        fullPath,
-                                        'pkt',
-                                        rejects.includes(packetFile) ? 'reject' : 'good',
-                                        () => {
-                                            fs.unlink(fullPath, () => {
-                                                return nextFile(null);
-                                            });
-                                        }
-                                    );
-                                });
+                            const keepCopies = done =>
+                                keepTooLongCopy(packetFile, fullPath, () =>
+                                    keepNotPassedOnCopy(packetFile, fullPath, () =>
+                                        keepNoAddresseeCopy(packetFile, fullPath, done)
+                                    )
+                                );
+                            keepCopies(() => {
+                                self.maybeArchiveImportFile(
+                                    fullPath,
+                                    'pkt',
+                                    rejects.includes(packetFile) ? 'reject' : 'good',
+                                    () => {
+                                        fs.unlink(fullPath, () => {
+                                            return nextFile(null);
+                                        });
+                                    }
+                                );
                             });
                         },
                         err => {
@@ -6138,15 +6298,15 @@ function FTNMessageScanTossModule() {
                 return cb(null, msgRows);
             });
 
-        const createNewMailBatch = (areaTag, areaConfig, msgRows) => {
+        const createNewMailBatch = (areaTag, areaConfig, msgRows, links) => {
             return {
                 ...self.createEchoMailBatch(
                     msgRows.map(r => ({
                         uuid: r.message_uuid,
-                        uplinks: areaConfig.uplinks,
+                        uplinks: links,
                     })),
                     areaConfig,
-                    areaConfig.uplinks
+                    links
                 ),
                 finish: (err, next) => {
                     if (err) {
@@ -6199,6 +6359,10 @@ function FTNMessageScanTossModule() {
                             if (!self.isAreaConfigValid(areaConfig)) {
                                 return nextArea();
                             }
+                            const links = self.echoLinksForScan(areaTag, areaConfig);
+                            if (!links) {
+                                return nextArea();
+                            }
 
                             getNewMailRows(areaTag, (err, msgRows) => {
                                 if (err) {
@@ -6209,10 +6373,19 @@ function FTNMessageScanTossModule() {
                                 }
 
                                 const areaBatches = [
-                                    self.getPendingEchoMailBatch(areaTag, areaConfig),
+                                    self.getPendingEchoMailBatch(
+                                        areaTag,
+                                        areaConfig,
+                                        links
+                                    ),
                                     msgRows &&
                                         msgRows.length > 0 &&
-                                        createNewMailBatch(areaTag, areaConfig, msgRows),
+                                        createNewMailBatch(
+                                            areaTag,
+                                            areaConfig,
+                                            msgRows,
+                                            links
+                                        ),
                                 ].filter(Boolean);
                                 batches.push(...areaBatches);
 
@@ -6278,7 +6451,7 @@ function FTNMessageScanTossModule() {
     //  silently lose the mail if the edit were a mistake. It is warned about
     //  on every scan instead, since the rows wait for the config to change.
     //
-    this.getPendingEchoMailBatch = function (areaTag, areaConfig) {
+    this.getPendingEchoMailBatch = function (areaTag, areaConfig, links) {
         let rows;
         try {
             rows = msgDb
@@ -6302,7 +6475,7 @@ function FTNMessageScanTossModule() {
             return undefined;
         }
 
-        const configured = areaConfig.uplinks;
+        const configured = links;
         const entries = [];
         const stranded = { uplinks: new Set(), messages: new Set() };
         rows.forEach(row => {
@@ -6523,9 +6696,13 @@ function FTNMessageScanTossModule() {
                 //  this pass, exactly as a new area is -- which is also what
                 //  makes adding an uplink to a live area safe.
                 //
+                const links = self.echoLinksForScan(areaTag, areaConfig);
+                if (!links) {
+                    return nextArea();
+                }
                 const marks = new Map();
                 return async.eachSeries(
-                    areaConfig.uplinks,
+                    links,
                     (uplink, nextUplink) => {
                         const scanToss = relayScanToss(uplink);
                         try {
@@ -6581,7 +6758,7 @@ function FTNMessageScanTossModule() {
                         rows.forEach(row => {
                             const meta = metaByMessageId.get(row.message_id) || {};
                             const targets = self.relayTargetsForMessage(
-                                areaConfig.uplinks,
+                                links,
                                 meta.seenBy || [],
                                 meta.origin,
                                 localAddress
@@ -7764,6 +7941,58 @@ FTNMessageScanTossModule.prototype.logTicForwardingDiagnostics = function () {
     }
 };
 
+//
+//  Links that are not in the configuration (#752) are a second source of
+//  truth, so say at startup that it is there: how many subscriptions the
+//  database adds to the configured links, and which of them are for an area
+//  that is no longer configured. Those are kept, and read by nothing.
+//
+FTNMessageScanTossModule.prototype.logAreaSubscriptionDiagnostics = function () {
+    let subscriptions;
+    let orphans;
+    try {
+        //  message areas only: it is what "oputil mb subs" shows
+        subscriptions = ftnAreaLinks.listSubscriptions({ kind: ftnAreaLinks.Kinds.Echo });
+        if (0 === subscriptions.length) {
+            return;
+        }
+        const config = Config();
+        orphans = subscriptions.filter(s => !ftnAreaLinks.isAreaConfigured(s, config));
+    } catch (err) {
+        Log.warn(
+            { error: err.message },
+            'FTN area subscriptions could not be read; only the configured links are used'
+        );
+        return;
+    }
+
+    const areas = new Set(
+        subscriptions.map(s => `${s.network} ${s.areaTag}`.toLowerCase())
+    );
+    Log.info(
+        {
+            subscriptions: subscriptions.length,
+            areas: areas.size,
+            nodes: new Set(subscriptions.map(s => s.address)).size,
+        },
+        'Message area subscriptions in the database are added to the configured links; see "oputil mb subs list"'
+    );
+
+    if (orphans.length > 0) {
+        const SHOWN = 20;
+        Log.warn(
+            {
+                subscriptions: orphans.length,
+                areas: _.uniq(orphans.map(s => `${s.network}:${s.areaTag}`)).slice(
+                    0,
+                    SHOWN
+                ),
+            },
+            'Message area subscriptions for areas that are not configured are kept but not used; "oputil mb subs prune" removes them'
+        );
+    }
+};
+
 FTNMessageScanTossModule.prototype.logOutboundSpoolDiagnostics = function () {
     const networks = this.getNetworks();
     const defaultNetwork = this.getConfiguredDefaultNetwork();
@@ -7858,6 +8087,7 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
     this.hasValidConfiguration({ shouldLog: true }); //  just check and log
     this.logOutboundSpoolDiagnostics();
     this.logTicForwardingDiagnostics();
+    this.logAreaSubscriptionDiagnostics();
 
     //  Refresh cached top-level module config when config.hjson is hot-reloaded
     this._onConfigChanged = () => {
@@ -7886,6 +8116,7 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
         //  network and leave mail behind in the previous directory.
         this.logOutboundSpoolDiagnostics();
         this.logTicForwardingDiagnostics();
+        this.logAreaSubscriptionDiagnostics();
     };
     Events.on(Events.getSystemEvents().ConfigChanged, this._onConfigChanged);
 
@@ -8296,21 +8527,12 @@ const IMPORT_WATCHDOG_MS = 5 * 60 * 1000;
 //
 const ScanToss = {
     Export: 'ftn_bso',
-    Relay: 'ftn_bso_relay',
+    Relay: ftnAreaLinks.RELAY_SCAN_TOSS,
 };
 
-//
-//  The relay watermark is per (area, destination), not per area.
-//
-//  A single watermark for the whole area means one unreachable uplink holds it
-//  back for all of them: every pass then re-selects a set that only grows, and
-//  re-sends all of it to the uplinks that are working. A dead point would
-//  quietly turn into an ever-larger duplicate feed for everyone else. Each
-//  destination tracks its own progress instead.
-//
-function relayScanToss(uplink) {
-    return `${ScanToss.Relay}:${uplink}`;
-}
+//  The relay watermark is per (area, destination): see ftn_area_links.js,
+//  which also clears it when a subscribed link goes.
+const relayScanToss = ftnAreaLinks.relayScanToss;
 
 const EXPORT_WATCHDOG_MS = 10 * 60 * 1000;
 
@@ -9052,12 +9274,17 @@ FTNMessageScanTossModule.prototype.record = function (message) {
         if (!this.isAreaConfigValid(areaConfig)) {
             return;
         }
+        //  left to the export scan, which finds the message unexported
+        const links = this.echoLinksForScan(message.areaTag, areaConfig);
+        if (!links) {
+            return;
+        }
 
         if (this.exportingStart()) {
             this.exportEchoMailMessagesToUplinks(
                 [message.messageUuid],
                 areaConfig,
-                areaConfig.uplinks,
+                links,
                 err => {
                     this.exportingEnd(() => exportLog(err));
                 }
