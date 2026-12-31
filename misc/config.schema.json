@@ -2888,30 +2888,22 @@
                                 "type": "object",
                                 "properties": {
                                     "nodelist": {
-                                        "description": "Where the nodelist of this network is found in the file base. The newest list, by the date in its first line, is compiled by the compileNodelists event.",
+                                        "description": "Where the nodelist of this network is found in the file base. The newest list, by the date in its first line, is compiled by the compileFtnNodelists event. Both keys are needed.",
                                         "type": "object",
                                         "properties": {
                                             "areas": {
-                                                "description": "File area tags to look for the nodelist in, usually the areas its TIC files are imported to. One tag or an array."
+                                                "description": "File area tags to look for the nodelist in, usually the areas its TIC files are imported to.",
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
                                             },
                                             "fileNames": {
-                                                "description": "Names of the nodelist files, with DOS wildcards (\"NODELIST.*\"), matched against the name inside an archive too. One name or an array; every file when unset."
-                                            }
-                                        },
-                                        "patternProperties": {
-                                            "^_": true
-                                        },
-                                        "additionalProperties": false
-                                    },
-                                    "pointlist": {
-                                        "description": "Where the pointlist of this network is found in the file base, as for nodelist.",
-                                        "type": "object",
-                                        "properties": {
-                                            "areas": {
-                                                "description": "File area tags to look for the pointlist in. One tag or an array."
-                                            },
-                                            "fileNames": {
-                                                "description": "Names of the pointlist files, with DOS wildcards (\"Z2PNT.*\"). One name or an array; every file when unset."
+                                                "description": "Names of the nodelist files, with wildcards (\"NODELIST.*\"), matched against the name inside an archive too. Only files and archive members with these names are opened.",
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
                                             }
                                         },
                                         "patternProperties": {

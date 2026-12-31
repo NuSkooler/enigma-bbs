@@ -7,6 +7,7 @@ const { ViewController, FormLifecycle } = require('./view_controller.js');
 const ansi = require('./ansi_term.js');
 const theme = require('./theme.js');
 const nodelist = require('./ftn_nodelist.js');
+const PipeCodes = require('./pipe_codes.js');
 
 //  deps
 const async = require('async');
@@ -23,7 +24,9 @@ const _ = require('lodash');
 //  * the list (config.art.list, form 0): VM1 is the list; TL2..TL9 show the
 //    selected entry (system, sysop, address, network, location, Internet
 //    host, flags, kind); custom views from 10 up are given the state of the
-//    browser, e.g. listInfoFormat10: "{count} of {total}".
+//    browser, e.g. listInfoFormat10: "page {page}, {network}".
+//    The list holds one page of config.maxResults entries: nextPage and
+//    prevPage turn it, nextNetwork goes from all networks to each one.
 //  * the search (config.art.search, form 1): ET1 is the text, TL2 says what
 //    went wrong.
 //
@@ -60,7 +63,7 @@ const MciViewIds = {
     },
 };
 
-//  how many entries a list holds at most; a search that finds more says so
+//  how many entries a page of the list holds; more are a page further on
 const MAX_RESULTS_DEFAULT = 200;
 const MAX_RESULTS_LIMIT = 500;
 
@@ -93,8 +96,13 @@ exports.getModule = class NodelistBrowserModule extends MenuModule {
         this.selected = -1;
         this.searchText = '';
         this.more = false;
+        this.page = 0;
+        this.network = null;
 
         this.menuMethods = {
+            nextPage: (formData, extraArgs, cb) => this.turnPage(1, cb),
+            prevPage: (formData, extraArgs, cb) => this.turnPage(-1, cb),
+            nextNetwork: (formData, extraArgs, cb) => this.nextNetwork(cb),
             newSearch: (formData, extraArgs, cb) => this.displaySearch(cb),
             search: (formData, extraArgs, cb) =>
                 this.search(_.get(formData, 'value.searchText'), cb),
@@ -108,7 +116,9 @@ exports.getModule = class NodelistBrowserModule extends MenuModule {
 
     //  what the custom views of the list say when the menu sets no format
     getDefaultCustomInfoFormats(formName) {
-        return 'list' === formName ? { 10: '{count}{more} nodes' } : {};
+        return 'list' === formName
+            ? { 10: '{count}{more} nodes, page {page}, {network}' }
+            : {};
     }
 
     //
@@ -128,7 +138,7 @@ exports.getModule = class NodelistBrowserModule extends MenuModule {
             );
         }
 
-        const found = this.find(text);
+        const found = this.find(text, 0);
         if (0 === found.entries.length) {
             return this.showSearchError(
                 _.get(this, 'menuConfig.config.noMatchText', 'No node matches that'),
@@ -137,9 +147,57 @@ exports.getModule = class NodelistBrowserModule extends MenuModule {
         }
 
         this.searchText = text;
+        this.page = 0;
         this.entries = found.entries;
         this.more = found.more;
         this.selected = 0;
+        return this.displayList(true, cb);
+    }
+
+    //  The page after or before this one, of the list or of the search
+    turnPage(by, cb) {
+        const page = (this.page || 0) + by;
+        if (page < 0 || (by > 0 && !this.more)) {
+            return cb(null);
+        }
+        const found = this.find(this.searchText || null, page);
+        if (0 === found.entries.length) {
+            this.more = false;
+            return cb(null);
+        }
+        this.page = page;
+        this.entries = found.entries;
+        this.more = found.more;
+        this.selected = 0;
+        return this.displayList(true, cb);
+    }
+
+    //  the networks that have a list, in the order they are gone through
+    get networks() {
+        try {
+            return _.uniq(nodelist.getNodelistSources().map(s => s.network));
+        } catch (err) {
+            return [];
+        }
+    }
+
+    //
+    //  From all networks to the first, the next, and back to all. A menu
+    //  that names its network (config.network) stays on it.
+    //
+    nextNetwork(cb) {
+        const fixed = _.get(this, 'menuConfig.config.network');
+        const networks = this.networks;
+        if ((_.isString(fixed) && fixed.length > 0) || 0 === networks.length) {
+            return cb(null);
+        }
+        const at = networks.indexOf(this.network);
+        this.network = at + 1 < networks.length ? networks[at + 1] : null;
+        this.page = 0;
+        const found = this.find(this.searchText || null, 0);
+        this.entries = found.entries;
+        this.more = found.more;
+        this.selected = found.entries.length > 0 ? 0 : -1;
         return this.displayList(true, cb);
     }
 
@@ -153,16 +211,27 @@ exports.getModule = class NodelistBrowserModule extends MenuModule {
         const options = { nodesOnly: false !== config.nodesOnly };
         if (_.isString(config.network) && config.network.length > 0) {
             options.network = config.network;
+        } else if (this.network) {
+            options.network = this.network;
         }
         return options;
     }
 
-    //  { entries, more }: one more than is shown is asked for, to know
-    find(text) {
+    //
+    //  { entries, more } for |page|: one more than is shown is asked for, to
+    //  know. An entry of the list is the nodelist's entry with every text
+    //  made safe to draw: a list item goes through itemFormat, where a
+    //  system named "|20|14LOUD" would otherwise set its own colours. The
+    //  entry as the nodelist has it is kept in |entry|.
+    //
+    find(text, page = 0) {
         const limit = this.maxResults;
         let rows;
         try {
-            const options = Object.assign({}, this.searchOptions, { limit: limit + 1 });
+            const options = Object.assign({}, this.searchOptions, {
+                limit: limit + 1,
+                offset: page * limit,
+            });
             rows =
                 null === text
                     ? nodelist.listNodes(options)
@@ -172,19 +241,21 @@ exports.getModule = class NodelistBrowserModule extends MenuModule {
             rows = [];
         }
         return {
-            entries: rows.slice(0, limit).map(entry =>
-                Object.assign({}, entry, {
-                    text: entry.address,
-                    internet: internetText(entry),
-                })
-            ),
+            entries: rows.slice(0, limit).map(row => {
+                const entry = Object.assign({}, row, { internet: internetText(row) });
+                const item = _.mapValues(entry, v =>
+                    _.isString(v) ? PipeCodes.escape(v) : v
+                );
+                return Object.assign(item, { text: item.address, entry });
+            }),
             more: rows.length > limit,
         };
     }
 
     loadAll() {
-        const found = this.find(null);
+        const found = this.find(null, 0);
         this.searchText = '';
+        this.page = 0;
         this.entries = found.entries;
         this.more = found.more;
         this.selected = found.entries.length > 0 ? 0 : -1;
@@ -211,7 +282,8 @@ exports.getModule = class NodelistBrowserModule extends MenuModule {
         );
     }
 
-    drawSelected(entry) {
+    drawSelected(item) {
+        const entry = item && item.entry;
         const fields = {
             System: 'name',
             Sysop: 'sysop',
@@ -238,6 +310,10 @@ exports.getModule = class NodelistBrowserModule extends MenuModule {
             count: this.entries.length,
             selected: this.selected >= 0 ? this.selected + 1 : 0,
             more: this.more ? '+' : '',
+            page: (this.page || 0) + 1,
+            network:
+                this.searchOptions.network ||
+                _.get(this, 'menuConfig.config.allNetworksText', 'all networks'),
             list: entry ? entry.list : '',
         });
     }

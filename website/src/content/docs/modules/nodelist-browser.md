@@ -19,6 +19,8 @@ The module has two screens that take turns, each with its own art and form:
 | The list | `config.art.list` | `0` | The nodes, and the entry of the selected one |
 | The search | `config.art.search` | `1` | The text to search for |
 
+The list is shown a page at a time, `maxResults` nodes to a page, in the order of the lists: network, then address. With several networks, one key goes from all of them to each one in turn, so the nodes of a small network are not pages away behind a large one's.
+
 A search replaces the list with what it found. A search that finds nothing leaves the list as it was and says so on the search screen.
 
 The text of a search is taken as:
@@ -30,9 +32,10 @@ The text of a search is taken as:
 ### Config Block
 Available `config` block entries:
 * `art`: The art of the two screens: `list` and `search`.
-* `maxResults`: The most nodes a list holds. Defaults to `200`, and cannot be more than `500`. When a list is cut short, `{more}` below is `+`.
+* `maxResults`: How many nodes a page of the list holds. Defaults to `200`, and cannot be more than `500`. When there is a page after the one shown, `{more}` below is `+`.
 * `nodesOnly`: Leave the `Zone`, `Region` and `Host` lines of a nodelist out. Defaults to `true`.
-* `network`: Show the nodes of this network only (its key in `messageNetworks.ftn.networks`). Every network when unset.
+* `network`: Show the nodes of this network only (its key in `messageNetworks.ftn.networks`), with no way to another. Every network when unset.
+* `allNetworksText`: What `{network}` below says when every network is shown. Defaults to `all networks`.
 * `emptySearchText`: What the search screen says to a search with no text. Defaults to `Type an address or a name`.
 * `noMatchText`: What it says when nothing was found. Defaults to `No node matches that`.
 
@@ -42,7 +45,10 @@ Available `config` block entries:
 | `@method:newSearch` | Shows the search screen |
 | `@method:search` | Searches for the form's `searchText` |
 | `@method:cancelSearch` | Goes back to the list as it was |
-| `@method:showAll` | Lists every node again |
+| `@method:showAll` | Lists every node again, from the first page |
+| `@method:nextPage` | The page after this one, of the list or of a search |
+| `@method:prevPage` | The page before |
+| `@method:nextNetwork` | From all networks to the first with a list, the next, and back to all |
 
 ### Theming
 The list screen (form `0`):
@@ -66,7 +72,7 @@ The following `itemFormat` object is provided to MCI 1 (ie: `%VM1`):
 * `sysop`: Sysop
 * `location`: Location
 * `network`: The network's key in `messageNetworks.ftn.networks`
-* `list`: `nodelist` or `pointlist`
+* `list`: `nodelist`
 * `kind`: Kind of entry, as for `TL9`
 * `flags`: The flags
 * `internet`: As for `TL7`
@@ -74,13 +80,17 @@ The following `itemFormat` object is provided to MCI 1 (ie: `%VM1`):
 * `phone`, `speed`: The phone number and speed fields of the entry
 
 Custom views from MCI 10 up take their format from `listInfoFormat10`, `listInfoFormat11`... in the `config` block, with these fields:
-* `count`: How many nodes the list holds
-* `more`: `+` when the list was cut short at `maxResults`, otherwise empty
+* `count`: How many nodes this page of the list holds
+* `more`: `+` when there is a page after this one, otherwise empty
+* `page`: The page shown, from 1
+* `network`: The network shown, or `allNetworksText` for all of them
 * `selected`: The position of the selected node in the list
 * `searchText`: What was searched for; empty when every node is listed
-* `list`: `nodelist` or `pointlist`, for the selected node
+* `list`: `nodelist`, for the selected node
 
-Without a `listInfoFormat10`, MCI 10 shows `{count}{more} nodes`.
+Without a `listInfoFormat10`, MCI 10 shows `{count}{more} nodes, page {page}, {network}`.
+
+The texts given to `itemFormat` have their pipe characters doubled, so a system name such as `|20|14LOUD` is shown as written and sets no colours.
 
 The search screen (form `1`):
 

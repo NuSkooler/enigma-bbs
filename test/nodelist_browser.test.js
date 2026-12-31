@@ -59,6 +59,8 @@ describe('nodelist_browser — the menu module (#221)', () => {
         mod.selected = -1;
         mod.searchText = '';
         mod.more = false;
+        mod.page = 0;
+        mod.network = null;
         const vc = {
             getView: id => views[id],
             getFocusedView: () => null,
@@ -140,6 +142,132 @@ describe('nodelist_browser — the menu module (#221)', () => {
         assert.equal(mod.maxResults, 200);
     });
 
+    it('says there are more at the largest page size too', () => {
+        const insert = dbModule.dbs.nodelist.prepare(
+            `INSERT INTO node (network, list, zone, net, node, point, address, kind, name)
+            VALUES ('bignet', 'nodelist', 7, 7, ?, 0, ?, 'Node', 'Filler');`
+        );
+        for (let n = 1; n <= 501; n++) {
+            insert.run(n, `7:7/${n}`);
+        }
+        try {
+            const mod = makeModule({ maxResults: 500, network: 'bignet' });
+            mod.loadAll();
+            assert.equal(mod.entries.length, 500);
+            assert.equal(mod.more, true);
+        } finally {
+            dbModule.dbs.nodelist
+                .prepare("DELETE FROM node WHERE network = 'bignet';")
+                .run();
+        }
+    });
+
+    const call = (mod, method) =>
+        new Promise((resolve, reject) =>
+            mod[method](err => (err ? reject(err) : resolve()))
+        );
+    const turn = (mod, by) =>
+        new Promise((resolve, reject) =>
+            mod.turnPage(by, err => (err ? reject(err) : resolve()))
+        );
+
+    it('turns the pages of the list, and stops at both ends', async () => {
+        const mod = makeModule({ maxResults: 2 });
+        mod.loadAll();
+
+        await turn(mod, 1);
+        assert.deepEqual(addresses(mod), ['21:1/102', '21:1/103']);
+        assert.equal(mod.page, 1);
+        assert.equal(mod.selected, 0);
+
+        await turn(mod, 1);
+        assert.deepEqual(addresses(mod), ['99:99/5']);
+        assert.equal(mod.more, false);
+
+        shown.length = 0;
+        await turn(mod, 1);
+        assert.deepEqual(addresses(mod), ['99:99/5'], 'no page after the last');
+        assert.deepEqual(shown, []);
+
+        await turn(mod, -1);
+        await turn(mod, -1);
+        assert.deepEqual(addresses(mod), ['21:1/100', '21:1/101']);
+        shown.length = 0;
+        await turn(mod, -1);
+        assert.equal(mod.page, 0, 'no page before the first');
+        assert.deepEqual(shown, []);
+    });
+
+    it('turns the pages of a search, and a new search starts from the first', async () => {
+        const mod = makeModule({ maxResults: 1 });
+        await search(mod, 'nowhere');
+        assert.deepEqual(addresses(mod), ['21:1/102']);
+        await turn(mod, 1);
+        assert.deepEqual(addresses(mod), ['21:1/103']);
+        assert.equal(mod.searchText, 'nowhere');
+
+        await search(mod, 'agency');
+        assert.equal(mod.page, 0);
+        assert.deepEqual(addresses(mod), ['21:1/100']);
+    });
+
+    describe('with more than one network', () => {
+        before(() => {
+            dbModule.dbs.nodelist
+                .prepare(
+                    `INSERT INTO source (network, list, day, year, entries)
+                    VALUES ('fsxnet', 'nodelist', 338, 2026, 6), ('othernet', 'nodelist', 338, 2026, 2);`
+                )
+                .run();
+        });
+        after(() => dbModule.dbs.nodelist.prepare('DELETE FROM source;').run());
+
+        it('goes from all networks to each one and back', async () => {
+            const mod = makeModule({ maxResults: 2 });
+            mod.loadAll();
+            await turn(mod, 1);
+
+            await call(mod, 'nextNetwork');
+            assert.equal(mod.network, 'fsxnet');
+            assert.equal(mod.page, 0);
+            assert.deepEqual(addresses(mod), ['21:1/100', '21:1/101']);
+
+            await call(mod, 'nextNetwork');
+            assert.deepEqual(
+                addresses(mod),
+                ['99:99/5'],
+                'a small network is one key away'
+            );
+            mod.drawSelected(mod.entries[0]);
+            assert.equal(views[10].text, '1 nodes, page 1, othernet');
+
+            await call(mod, 'nextNetwork');
+            assert.equal(mod.network, null);
+            assert.deepEqual(addresses(mod), ['21:1/100', '21:1/101']);
+        });
+
+        it('keeps a search while the network changes', async () => {
+            const mod = makeModule();
+            await search(mod, 'bbs');
+            const all = addresses(mod).length;
+            await call(mod, 'nextNetwork');
+            await call(mod, 'nextNetwork');
+            assert.deepEqual(addresses(mod), ['99:99/5']);
+            assert.equal(mod.searchText, 'bbs');
+            assert.ok(all > 1);
+        });
+
+        it('stays on the network the menu names', async () => {
+            const mod = makeModule({ network: 'othernet' });
+            mod.loadAll();
+            shown.length = 0;
+            await call(mod, 'nextNetwork');
+            assert.equal(mod.network, null);
+            assert.deepEqual(addresses(mod), ['99:99/5']);
+            assert.deepEqual(shown, []);
+        });
+    });
+
     it('a search replaces the list and goes back to it', async () => {
         const mod = makeModule();
         mod.loadAll();
@@ -187,7 +315,7 @@ describe('nodelist_browser — the menu module (#221)', () => {
                 'Node',
             ]
         );
-        assert.equal(views[10].text, '1 nodes');
+        assert.equal(views[10].text, '1 nodes, page 1, all networks');
     });
 
     it('leaves the default BinkP port out, and says when there is only telnet', async () => {
@@ -215,12 +343,35 @@ describe('nodelist_browser — the menu module (#221)', () => {
         assert.equal(views[3].text, '|01Pipe Sysop');
     });
 
+    it('gives the list rows texts that cannot set colours', async () => {
+        //  a list item goes through itemFormat, which draws pipe codes
+        const mod = makeModule();
+        await search(mod, '21:1/103');
+        const [item] = mod.entries;
+        assert.equal(item.sysop, '||01Pipe Sysop');
+        assert.equal(item.text, '21:1/103');
+        assert.equal(
+            item.entry.sysop,
+            '|01Pipe Sysop',
+            'the entry itself is kept as it is'
+        );
+        assert.ok(
+            Object.entries(item).every(
+                ([k, v]) =>
+                    'entry' === k ||
+                    'string' !== typeof v ||
+                    !/(^|[^|])\|(\|\|)*[^|]/.test(v)
+            ),
+            'no single pipe in any text of a row'
+        );
+    });
+
     it('clears the entry when nothing is selected', () => {
         const mod = makeModule();
         views[2].text = 'left over';
         mod.drawSelected(undefined);
         assert.equal(views[2].text, '');
-        assert.equal(views[10].text, '0 nodes');
+        assert.equal(views[10].text, '0 nodes, page 1, all networks');
     });
 
     it('fills the custom views with the state of the browser', async () => {

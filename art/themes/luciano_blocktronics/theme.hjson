@@ -697,7 +697,7 @@
 
 			nodelistBrowser: {
 				config: {
-					listInfoFormat10: "|00|11{count}{more} |03nodes  |08{searchText}"
+					listInfoFormat10: "|00|11{count}{more} |03nodes  |08page |07{page}  |03{network}  |08{searchText}"
 				}
 				0: {
 					mci: {

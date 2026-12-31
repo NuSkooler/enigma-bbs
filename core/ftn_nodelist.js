@@ -6,28 +6,31 @@
 //
 //  The tosser routes NetMail by pattern (scannerTossers.ftn_bso.netMail.routes)
 //  and never reads a nodelist, so a board has nothing to look a node up in.
-//  This finds the newest nodelist (and pointlist) of each network in the
-//  file areas the TIC processor already fills, unpacks it and keeps its
-//  entries in a database of its own, db/nodelist.sqlite3. Menu modules and
-//  mods then ask it: findNode('21:1/100'), searchNodes('Smith').
+//  This finds the newest nodelist of each network in the file areas the TIC
+//  processor already fills, unpacks it and keeps its entries in a database
+//  of its own, db/nodelist.sqlite3. Menu modules and mods then ask it:
+//  findNode('21:1/100'), searchNodes('Smith').
 //
 //  The database is a cache: everything in it can be compiled again from the
 //  lists, and nothing else is kept there.
 //
 //  Which areas and file names make a network's list is that network's
-//  configuration:
+//  configuration, both keys being needed:
 //
 //      messageNetworks.ftn.networks.<name>.nodelist  { areas, fileNames }
-//      messageNetworks.ftn.networks.<name>.pointlist { areas, fileNames }
 //
 //  - "Newest" is the date in the list's own first line (";A ... Day number
 //    341"), not the upload date: an imported or re-hatched archive can carry
 //    an old list.
 //  - A list is read from a plain file (Z2DAILY.341) or from inside any
 //    archive the configured archivers can extract (NODELIST.Z38, an infopack
-//    ZIP with the list among other files).
-//  - What each file holds is cached by file ID and SHA-256, so after the
-//    first run only new files are opened.
+//    ZIP with the list among other files). Only files and members with the
+//    configured names are opened, within fixed limits.
+//  - A file is a list when its first line says so with a day that exists
+//    and is not in the future, and the CRC that line states is the list's.
+//    A NODEDIFF is not a list, and is not applied.
+//  - What each file holds is remembered until the file changes, so after
+//    the first run only new files are opened.
 //  - A network whose areas have no list left (emptied at New Year, say)
 //    keeps the entries of its last compiled list.
 //
@@ -37,7 +40,6 @@
 //  routing.
 //
 //  * FTS-5000.005, The Distribution Nodelist @ http://ftsc.org/docs/fts-5000.005
-//  * FTS-5002.002, Pointlist Formats @ http://ftsc.org/docs/fts-5002.002
 //  * FTS-5001.006, Nodelist flags and userflags @ http://ftsc.org/docs/fts-5001.006
 //
 
@@ -47,26 +49,45 @@ const Address = require('./ftn_address.js');
 
 //  deps
 const fs = require('fs');
-const { execFile } = require('child_process');
-const os = require('os');
+const fse = require('fs-extra');
 const paths = require('path');
 const iconv = require('iconv-lite');
 const _ = require('lodash');
 
-const KINDS = ['nodelist', 'pointlist'];
+const LIST = 'nodelist';
 
 //  a list's first line: ";A FidoNet Nodelist for Monday, December 7, 2026 -- Day number 341 : 00808"
-const DAY_NUMBER_RE = /Day\s+number\s+(\d{1,3})/i;
+const DAY_NUMBER_RE = /Day\s+number\s+(\d{1,3})\b/i;
 const YEAR_RE = /\b((?:19|20)\d\d)\b/;
+const CRC_RE = /:\s*(\d{1,5})\s*$/;
+//  an edit command of a NODEDIFF: A<n>, C<n> or D<n> on a line of its own
+const DIFF_COMMAND_RE = /^[ACD]\d+$/i;
 //  "NODELIST(1).338" is the area's copy of NODELIST.338 under a taken name
 const COPY_SUFFIX_RE = /\(\d+\)(?=\.[^.]*$|$)/;
 //  how much of a file is read to tell whether it is a list
 const HEAD_BYTES = 512;
+//  a list may be dated this far ahead of the board's clock: a hub east of
+//  here issues tomorrow's list while it is still today
+const FUTURE_TOLERANCE_DAYS = 2;
+
+//
+//  A list comes from a file area, which may take uploads, and an archive in
+//  it from whoever sent it: everything read is bounded. The largest FidoNet
+//  nodelist there has been is a few megabytes.
+//
+const MaxListBytes = 16 * 1024 * 1024;
+const MaxTotalExtractedBytes = 2 * MaxListBytes;
+const MaxMemberCount = 8;
+
+//  what an entry keeps of an over-long field
+const MaxFieldLength = 96;
+const MaxFlagsLength = 512;
+const MaxAddressPart = 65535;
 
 const SCHEMA = `
     CREATE TABLE IF NOT EXISTS node (
         network     TEXT NOT NULL,
-        list        TEXT NOT NULL,      --  nodelist | pointlist
+        list        TEXT NOT NULL,      --  nodelist
         zone        INTEGER NOT NULL,
         net         INTEGER NOT NULL,
         node        INTEGER NOT NULL,
@@ -92,6 +113,7 @@ const SCHEMA = `
         file_id     INTEGER,
         file_name   TEXT,
         member      TEXT,
+        signature   TEXT,               --  of the file the list was read from
         year        INTEGER,
         day         INTEGER,
         title       TEXT,
@@ -100,30 +122,36 @@ const SCHEMA = `
         PRIMARY KEY (network, list)
     );
 
-    --  what a file of the file base holds: [{ member, year, day, title }]
+    --  what a file of the file base holds for a set of file names:
+    --  [{ member, year, day, title }], or why it could not be read
     CREATE TABLE IF NOT EXISTS file_seen (
-        file_id     INTEGER PRIMARY KEY,
-        sha256      TEXT NOT NULL,
-        lists       TEXT NOT NULL
+        file_id     INTEGER NOT NULL,
+        names       TEXT NOT NULL,
+        signature   TEXT NOT NULL,
+        lists       TEXT NOT NULL,
+        error       TEXT,
+        PRIMARY KEY (file_id, names)
     );
 `;
 
 let compiling = null;
+let tempSession = null;
 
 function createSchema(db) {
     db.exec(SCHEMA);
 }
 
+//  the database, or undefined before it is open
+function openDb() {
+    return require('./database.js').dbs.nodelist;
+}
+
 function getDb() {
-    const db = require('./database.js').dbs.nodelist;
+    const db = openDb();
     if (!db) {
         throw new Error('The nodelist database is not open');
     }
     return db;
-}
-
-function fileDb() {
-    return require('./database.js').dbs.file;
 }
 
 function log() {
@@ -135,26 +163,15 @@ function Config() {
     return configModule.get();
 }
 
-//
-//  { networkName: { nodelist: spec, pointlist: spec } } for the networks
-//  that configure a list, each |spec| being { areas, fileNames }.
-//
-function getNetworksConfig() {
-    const networks = _.get(Config(), 'messageNetworks.ftn.networks', {});
-    const out = {};
-    Object.entries(networks || {}).forEach(([name, network]) => {
-        const lists = {};
-        KINDS.forEach(kind => {
-            const spec = network && network[kind];
-            if (_.isPlainObject(spec) && asArray(spec.areas).length > 0) {
-                lists[kind] = spec;
-            }
-        });
-        if (!_.isEmpty(lists)) {
-            out[name] = lists;
-        }
-    });
-    return out;
+function archiveUtil() {
+    return require('./archive_util.js');
+}
+
+function temptmp() {
+    if (!tempSession) {
+        tempSession = require('temptmp').createTrackedSession('ftn_nodelist');
+    }
+    return tempSession;
 }
 
 function asArray(v) {
@@ -164,45 +181,118 @@ function asArray(v) {
     return Array.isArray(v) ? v : [v];
 }
 
-//  "NODELIST.*" -> /^NODELIST\.[^/]*$/i ("*" and "?" as in a DOS file spec)
-function wildcardToRegExp(spec) {
-    const re = String(spec)
-        .split('')
-        .map(c => {
-            if ('*' === c) {
-                return '.*';
-            }
-            if ('?' === c) {
-                return '.';
-            }
-            return _.escapeRegExp(c);
-        })
-        .join('');
-    return new RegExp(`^${re}$`, 'i');
+const nonEmptyStrings = v =>
+    asArray(v)
+        .filter(x => _.isString(x) && x.trim().length > 0)
+        .map(x => x.trim());
+
+//
+//  { configured: { networkName: { areas, fileNames } }, incomplete: [ names ] }
+//  for the networks with a |nodelist| block. Both keys are needed: without
+//  file names every file of the areas would have to be opened to see what
+//  it is.
+//
+function getNetworksConfig() {
+    const networks = _.get(Config(), 'messageNetworks.ftn.networks', {});
+    const configured = {};
+    const incomplete = [];
+    Object.entries(networks || {}).forEach(([name, network]) => {
+        const spec = network && network[LIST];
+        if (!_.isPlainObject(spec)) {
+            return;
+        }
+        const areas = nonEmptyStrings(spec.areas);
+        const fileNames = nonEmptyStrings(spec.fileNames);
+        if (0 === areas.length || 0 === fileNames.length) {
+            return incomplete.push(name);
+        }
+        configured[name] = { areas, fileNames };
+    });
+    return { configured, incomplete };
 }
 
-function memberMatches(member, patterns) {
-    const base = paths.basename(member).replace(COPY_SUFFIX_RE, '');
+//  "NODELIST.*" matches NODELIST.338 and the area's copy NODELIST(1).338
+function nameMatches(name, patterns) {
+    const base = paths.basename(String(name)).replace(COPY_SUFFIX_RE, '');
     return patterns.some(re => re.test(base));
 }
 
-//  { year, day, title } from the first line of a list, or null
-function parseHeader(buf) {
-    const text = iconv.decode(buf, 'cp437');
-    const first = text.split(/\r?\n/, 1)[0] || '';
+//  true for a |day| of |year| no later than |now| plus the tolerance
+function isPlausibleDate(year, day, now) {
+    const leap = (0 === year % 4 && 0 !== year % 100) || 0 === year % 400;
+    if (year < 1984 || day < 1 || day > (leap ? 366 : 365)) {
+        return false;
+    }
+    const listDay = Date.UTC(year, 0, day);
+    const limit = now.getTime() + FUTURE_TOLERANCE_DAYS * 24 * 60 * 60 * 1000;
+    return listDay <= limit;
+}
+
+//
+//  { year, day, title, crc } from the first lines of a list, or null. It is
+//  a list when the first line is the one FTS-5000 gives it, the day exists
+//  and is not in the future, and what follows is not an edit command: a
+//  NODEDIFF begins with the first line of the list it changes.
+//
+function parseHeader(buf, now = new Date()) {
+    const lines = iconv.decode(buf, 'cp437').split(/\r\n|\n|\r/);
+    const first = lines[0] || '';
     if (!first.startsWith(';')) {
         return null;
     }
-    const day = first.match(DAY_NUMBER_RE);
-    const year = first.match(YEAR_RE);
-    if (!day || !year) {
+    const dayMatch = first.match(DAY_NUMBER_RE);
+    const yearMatch = first.match(YEAR_RE);
+    if (!dayMatch || !yearMatch) {
         return null;
     }
+    const year = parseInt(yearMatch[1], 10);
+    const day = parseInt(dayMatch[1], 10);
+    if (!isPlausibleDate(year, day, now)) {
+        return null;
+    }
+    const second = lines.slice(1).find(l => l.trim().length > 0);
+    if (second && DIFF_COMMAND_RE.test(second.trim())) {
+        return null;
+    }
+    const crc = first.match(CRC_RE);
     return {
-        year: parseInt(year[1], 10),
-        day: parseInt(day[1], 10),
+        year,
+        day,
         title: first.replace(/^;[A-Z]?\s*/, '').trim(),
+        crc: crc ? parseInt(crc[1], 10) : null,
     };
+}
+
+//  CRC-16 (polynomial 0x1021, start 0), as FTS-5000 asks of a list
+function crc16(buf) {
+    let crc = 0;
+    for (let i = 0; i < buf.length; ++i) {
+        crc ^= buf[i] << 8;
+        for (let bit = 0; bit < 8; ++bit) {
+            crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+        }
+    }
+    return crc;
+}
+
+//
+//  Whether |buf|, a whole list, has the CRC its first line states: the CRC
+//  is of everything after that line, up to the end-of-file mark. A list cut
+//  short in transit fails it. True when the first line states none.
+//
+function hasValidCrc(buf, crc) {
+    if (!_.isInteger(crc)) {
+        return true;
+    }
+    let start = buf.indexOf(0x0a);
+    if (start < 0) {
+        start = buf.indexOf(0x0d);
+    }
+    if (start < 0) {
+        return false;
+    }
+    const eof = buf.indexOf(0x1a, start + 1);
+    return crc16(buf.subarray(start + 1, eof < 0 ? buf.length : eof)) === crc;
 }
 
 function readHead(filePath) {
@@ -216,152 +306,234 @@ function readHead(filePath) {
     }
 }
 
-function walk(dir) {
-    const out = [];
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = paths.join(dir, ent.name);
-        if (ent.isDirectory()) {
-            out.push(...walk(full));
-        } else if (ent.isFile()) {
-            out.push(full);
-        }
+//  The size of |filePath| if it is a regular file within the limit, else -1
+function listFileSize(filePath) {
+    let stat;
+    try {
+        stat = fs.lstatSync(filePath);
+    } catch (e) {
+        return -1;
     }
-    return out;
+    return stat.isFile() && stat.size <= MaxListBytes ? stat.size : -1;
 }
+
+const promised = fn => new Promise((resolve, reject) => fn(reject, resolve));
 
 function detectArchiveType(filePath) {
     return new Promise(resolve => {
-        require('./archive_util.js')
+        archiveUtil()
             .getInstance()
-            .detectType(filePath, (err, archType) => {
-                resolve(err ? null : archType);
-            });
+            .detectType(filePath, (err, archType) => resolve(err ? null : archType));
     });
 }
 
-function extractAll(filePath, archType, toDir) {
-    return new Promise((resolve, reject) => {
-        require('./archive_util.js')
-            .getInstance()
-            .extractTo(filePath, toDir, archType, err => {
-                return err ? reject(err) : resolve();
-            });
-    });
-}
-
-//
-//  Some hubs' ZIPs (a doubled central directory entry) are refused by 7-Zip,
-//  ENiGMA's default ZIP handler, which leaves empty files behind; Info-ZIP's
-//  unzip reads them. On a failed or empty extraction of a ZIP the configured
-//  InfoZip archiver is tried as well.
-//
-function extractWithInfoZip(filePath, toDir) {
-    const archiver = _.get(Config(), 'archives.archivers.InfoZip.decompress');
-    if (!archiver || !archiver.cmd) {
-        return Promise.reject(new Error('no InfoZip archiver configured'));
+//  a member an archiver may be asked for, that stays inside the directory
+function isSafeMemberName(name) {
+    if (!_.isString(name) || !archiveUtil().isSafeMemberArg(name)) {
+        return false;
     }
-    const args = archiver.args.map(a =>
-        a.replace('{archivePath}', filePath).replace('{extractPath}', toDir)
+    return (
+        !paths.isAbsolute(name) &&
+        !/^[A-Za-z]:/.test(name) &&
+        !name.split(/[/\\]/).includes('..')
     );
-    return new Promise((resolve, reject) => {
-        execFile(archiver.cmd, args, { timeout: 60000 }, err =>
-            err ? reject(err) : resolve()
-        );
-    });
-}
-
-function isZip(filePath) {
-    const head = readHead(filePath);
-    return head.length >= 4 && 0x50 === head[0] && 0x4b === head[1];
-}
-
-function emptyDir(dir) {
-    for (const ent of fs.readdirSync(dir)) {
-        fs.rmSync(paths.join(dir, ent), { recursive: true, force: true });
-    }
 }
 
 //
-//  Calls |withDir(dir, members)| with the file unpacked in a temporary
-//  directory (members relative to it); a plain file is "unpacked" as itself.
+//  Extracts |members| of the archive at |filePath|, and nothing else, and
+//  calls |withFiles([{ member, path }])| with what landed.
 //
-async function withUnpacked(filePath, withDir) {
-    const archType = await detectArchiveType(filePath);
-    if (!archType) {
-        const dir = paths.dirname(filePath);
-        return withDir(dir, [paths.basename(filePath)]);
-    }
-    const tmp = fs.mkdtempSync(paths.join(os.tmpdir(), 'enigma_nodelist_'));
+//  The members are named by the archive, so nothing about them is taken on
+//  trust: extractTo() falls back to a full decompress when the archiver has
+//  no way to extract by name, and the sizes listEntries() gives are read
+//  from the archiver's output. What counts is what is on disk afterwards:
+//  only regular files inside the directory, each within the size limit and
+//  all of them within the total, are handed on.
+//
+async function withExtracted(filePath, archType, members, withFiles) {
+    const ArchiveUtil = archiveUtil();
+    const tempDir = await promised((reject, resolve) =>
+        temptmp().mkdir({ prefix: 'enignodelist-' }, (err, dir) =>
+            err ? reject(err) : resolve(dir)
+        )
+    );
     try {
-        let failure = null;
-        try {
-            await extractAll(filePath, archType, tmp);
-        } catch (err) {
-            failure = err;
-        }
-        let files = walk(tmp);
-        const empty = files.some(f => 0 === fs.statSync(f).size);
-        if ((failure || empty) && isZip(filePath)) {
-            emptyDir(tmp);
-            try {
-                await extractWithInfoZip(filePath, tmp);
-                failure = null;
-            } catch (err) {
-                failure = failure || err;
-            }
-            files = walk(tmp);
-        }
-        if (failure) {
-            throw failure;
-        }
-        return await withDir(
-            tmp,
-            files.map(f => paths.relative(tmp, f))
+        await promised((reject, resolve) =>
+            ArchiveUtil.getInstance().extractTo(
+                filePath,
+                tempDir,
+                archType,
+                members,
+                err => (err ? reject(err) : resolve())
+            )
         );
+
+        const landed = [];
+        let totalBytes = 0;
+        for (const member of members) {
+            const path = await new Promise(resolve =>
+                ArchiveUtil.findExtractedFile(tempDir, member, (err, found) =>
+                    resolve(err ? null : found)
+                )
+            );
+            const size = path ? listFileSize(path) : -1;
+            if (size < 0 || totalBytes + size > MaxTotalExtractedBytes) {
+                continue;
+            }
+            totalBytes += size;
+            landed.push({ member, path });
+        }
+        return await withFiles(landed);
     } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
+        await fse.remove(tempDir).catch(() => {});
     }
 }
 
-function filePathOf(row) {
-    return paths.resolve(
-        require('./file_base_area.js').getAreaStorageDirectoryByTag(row.storage_tag),
-        row.storage_tag_rel_path || '',
-        row.file_name
+//  The members of an archive that may be lists: [ names ], by |patterns|
+async function candidateMembers(filePath, archType, patterns) {
+    const entries = await promised((reject, resolve) =>
+        archiveUtil()
+            .getInstance()
+            .listEntries(filePath, archType, (err, list) =>
+                err ? reject(err) : resolve(list || [])
+            )
     );
+    return entries
+        .filter(
+            e =>
+                e &&
+                isSafeMemberName(e.fileName) &&
+                nameMatches(e.fileName, patterns) &&
+                !(e.byteSize > MaxListBytes)
+        )
+        .map(e => e.fileName)
+        .slice(0, MaxMemberCount);
 }
 
-//  [{ member, year, day, title }] for one file of the file base, cached
-async function listsInFile(row) {
-    const cached = getDb()
-        .prepare('SELECT sha256, lists FROM file_seen WHERE file_id = ?;')
-        .get(row.file_id);
-    if (cached && cached.sha256 === row.file_sha256) {
+//
+//  Calls |withFiles([{ member, path }])| with the files of |entry| that may
+//  be lists: the file itself when it is one by name, or the members of an
+//  archive that are. |onlyMember| narrows an archive down to that member.
+//
+async function withListFiles(entry, patterns, onlyMember, withFiles) {
+    const archType = await detectArchiveType(entry.filePath);
+    if (!archType) {
+        const isList =
+            nameMatches(entry.fileName, patterns) && listFileSize(entry.filePath) >= 0;
+        return withFiles(
+            isList ? [{ member: entry.fileName, path: entry.filePath }] : []
+        );
+    }
+    let members = await candidateMembers(entry.filePath, archType, patterns);
+    if (onlyMember) {
+        members = members.filter(m => m === onlyMember);
+    }
+    if (0 === members.length) {
+        return withFiles([]);
+    }
+    return withExtracted(entry.filePath, archType, members, withFiles);
+}
+
+//
+//  The files of |areas| in the file base, newest upload first, each with its
+//  path and a signature that changes when its content does. Files a scan
+//  marked infected are left out.
+//
+async function areaFiles(areas) {
+    const FileEntry = require('./file_entry.js');
+    const fileIds = await promised((reject, resolve) =>
+        FileEntry.findFiles(
+            {
+                areaTag: areas,
+                sort: 'upload_timestamp',
+                order: 'descending',
+                excludeInfected: true,
+            },
+            (err, ids) => (err ? reject(err) : resolve(ids || []))
+        )
+    );
+
+    const files = [];
+    for (const fileId of fileIds) {
+        const basic = await new Promise(resolve =>
+            FileEntry.loadBasicEntry(fileId, {}, (err, e) => resolve(err ? null : e))
+        );
+        if (!basic) {
+            continue;
+        }
+        let filePath;
+        let stat;
+        try {
+            filePath = new FileEntry(basic).filePath;
+            stat = fs.statSync(filePath);
+        } catch (e) {
+            continue; //  gone from the disk, or a storage tag that is no more
+        }
+        files.push({
+            fileId,
+            areaTag: basic.areaTag,
+            fileName: basic.fileName,
+            filePath,
+            //  the hash the file base keeps; a replaced file changes it
+            signature: basic.fileSha256 || `${stat.size}:${stat.mtimeMs}`,
+        });
+    }
+    return files;
+}
+
+//
+//  [{ member, year, day, title, crc }] for one file of the file base. What a
+//  file holds is remembered until the file changes, and so is a failure to
+//  read it: it is reported once, not at every run.
+//
+async function listsInFile(entry, patterns, namesKey, now, progress) {
+    const d = getDb();
+    const cached = d
+        .prepare(
+            'SELECT signature, lists FROM file_seen WHERE file_id = ? AND names = ?;'
+        )
+        .get(entry.fileId, namesKey);
+    if (cached && cached.signature === entry.signature) {
         return JSON.parse(cached.lists);
     }
 
-    const filePath = filePathOf(row);
     let lists = [];
-    if (fs.existsSync(filePath)) {
-        lists = await withUnpacked(filePath, (dir, members) =>
-            members
-                .map(member => {
-                    const header = parseHeader(readHead(paths.join(dir, member)));
+    let error = null;
+    try {
+        lists = await withListFiles(entry, patterns, null, files =>
+            files
+                .map(({ member, path }) => {
+                    const header = parseHeader(readHead(path), now);
                     return header ? Object.assign({ member }, header) : null;
                 })
                 .filter(Boolean)
         );
+    } catch (err) {
+        error = err.message;
+        progress(`  ${entry.areaTag}/${entry.fileName}: not readable (${error})`);
     }
-    getDb()
-        .prepare('REPLACE INTO file_seen (file_id, sha256, lists) VALUES (?, ?, ?);')
-        .run(row.file_id, row.file_sha256, JSON.stringify(lists));
+    d.prepare(
+        `REPLACE INTO file_seen (file_id, names, signature, lists, error)
+        VALUES (?, ?, ?, ?, ?);`
+    ).run(entry.fileId, namesKey, entry.signature, JSON.stringify(lists), error);
     return lists;
 }
 
 function displayText(s) {
     return String(s || '')
         .replace(/_/g, ' ')
-        .trim();
+        .trim()
+        .slice(0, MaxFieldLength);
+}
+
+//  a zone, net, node or point number: digits only, within 16 bits
+function addressPart(text) {
+    const t = String(text || '').trim();
+    if (!/^\d{1,5}$/.test(t)) {
+        return -1;
+    }
+    const n = parseInt(t, 10);
+    return n <= MaxAddressPart ? n : -1;
 }
 
 //
@@ -377,8 +549,11 @@ function parseList(text) {
     let zone = 0;
     let net = 0;
     let boss = null;
+    //  after a Boss line that names no address, the lines that follow are
+    //  points of nobody: they are skipped, not taken for nodes
+    let lostBoss = false;
 
-    for (const raw of text.split(/\r?\n/)) {
+    for (const raw of text.split(/\r\n|\n|\r/)) {
         const line = raw.replace(/\x1a/g, '').trim();
         if (!line || line.startsWith(';')) {
             continue;
@@ -389,11 +564,12 @@ function parseList(text) {
         if ('boss' === keyword) {
             const addr = Address.fromString((f[1] || '').trim());
             boss = addr && addr.zone && addr.net ? addr : null;
+            lostBoss = !boss;
             continue;
         }
 
-        const num = parseInt(f[1], 10);
-        if (!Number.isInteger(num) || num < 0) {
+        const num = addressPart(f[1]);
+        if (num < 0) {
             continue;
         }
 
@@ -407,6 +583,7 @@ function parseList(text) {
             case 'zone':
                 zone = net = num;
                 boss = null;
+                lostBoss = false;
                 z = n = num;
                 node = 0;
                 kind = 'Zone';
@@ -418,6 +595,7 @@ function parseList(text) {
                 }
                 net = num;
                 boss = null;
+                lostBoss = false;
                 n = num;
                 node = 0;
                 kind = 'region' === keyword ? 'Region' : 'Host';
@@ -428,6 +606,9 @@ function parseList(text) {
             case 'pvt':
             case 'hold':
             case 'down':
+                if (lostBoss) {
+                    continue;
+                }
                 if (boss) {
                     //  a pointlist's Boss block, or a point in a nodelist
                     z = boss.zone;
@@ -460,9 +641,9 @@ function parseList(text) {
             name: displayText(f[2]),
             location: displayText(f[3]),
             sysop: displayText(f[4]),
-            phone: (f[5] || '').trim(),
-            speed: (f[6] || '').trim(),
-            flags: f.slice(7).join(',').trim(),
+            phone: (f[5] || '').trim().slice(0, MaxFieldLength),
+            speed: (f[6] || '').trim().slice(0, MaxFieldLength),
+            flags: f.slice(7).join(',').trim().slice(0, MaxFlagsLength),
         });
     }
     return entries;
@@ -474,39 +655,19 @@ function newer(a, b) {
     }
     const ka = a.year * 1000 + a.day;
     const kb = b.year * 1000 + b.day;
-    return ka !== kb ? ka > kb : a.row.file_id > b.row.file_id;
+    return ka !== kb ? ka > kb : a.entry.fileId > b.entry.fileId;
 }
 
 //  The newest list for |spec| ({ areas, fileNames }) in the file base
-async function findNewest(spec, progress) {
-    const areas = asArray(spec.areas).map(String);
-    const patterns = asArray(spec.fileNames || '*').map(wildcardToRegExp);
-    if (0 === areas.length) {
-        return null;
-    }
-
-    const rows = fileDb()
-        .prepare(
-            `SELECT file_id, area_tag, file_sha256, file_name, storage_tag, storage_tag_rel_path
-            FROM file WHERE area_tag IN (${areas.map(() => '?').join(',')})
-            ORDER BY file_id DESC;`
-        )
-        .all(...areas);
+async function findNewest(spec, now, progress) {
+    const { globToRegExp } = require('./area_info_pack.js');
+    const patterns = spec.fileNames.map(globToRegExp);
+    const namesKey = JSON.stringify(spec.fileNames.map(n => n.toLowerCase()).sort());
 
     let best = null;
-    for (const row of rows) {
-        let lists;
-        try {
-            lists = await listsInFile(row);
-        } catch (err) {
-            progress(`  ${row.area_tag}/${row.file_name}: not readable (${err.message})`);
-            continue;
-        }
-        for (const l of lists) {
-            if (!memberMatches(l.member, patterns)) {
-                continue;
-            }
-            const cand = Object.assign({ row }, l);
+    for (const entry of await areaFiles(spec.areas)) {
+        for (const l of await listsInFile(entry, patterns, namesKey, now, progress)) {
+            const cand = Object.assign({ entry, patterns }, l);
             if (newer(cand, best)) {
                 best = cand;
             }
@@ -515,16 +676,24 @@ async function findNewest(spec, progress) {
     return best;
 }
 
-function readMember(best) {
-    return withUnpacked(filePathOf(best.row), (dir, members) => {
-        if (!members.includes(best.member)) {
-            throw new Error(`${best.member} is gone from ${best.row.file_name}`);
+//  The text of the list |best| points at, read again from its file
+function readList(best) {
+    return withListFiles(best.entry, best.patterns, best.member, files => {
+        const file = files.find(f => f.member === best.member);
+        if (!file) {
+            throw new Error(`${best.member} is gone from ${best.entry.fileName}`);
         }
-        return iconv.decode(fs.readFileSync(paths.join(dir, best.member)), 'cp437');
+        const buf = fs.readFileSync(file.path);
+        if (!hasValidCrc(buf, best.crc)) {
+            throw new Error(
+                `${best.member} does not have the CRC its first line states: damaged or cut short`
+            );
+        }
+        return iconv.decode(buf, 'cp437');
     });
 }
 
-function storeList(network, list, best, entries) {
+function storeList(network, best, entries) {
     const d = getDb();
     const insert = d.prepare(
         `INSERT INTO node (network, list, zone, net, node, point, address, kind,
@@ -533,21 +702,22 @@ function storeList(network, list, best, entries) {
             @name, @location, @sysop, @phone, @speed, @flags);`
     );
     d.transaction(() => {
-        d.prepare('DELETE FROM node WHERE network = ? AND list = ?;').run(network, list);
+        d.prepare('DELETE FROM node WHERE network = ? AND list = ?;').run(network, LIST);
         for (const e of entries) {
-            insert.run(Object.assign({ network, list }, e));
+            insert.run(Object.assign({ network, list: LIST }, e));
         }
         d.prepare(
             `REPLACE INTO source (network, list, area_tag, file_id, file_name, member,
-                year, day, title, entries, compiled_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
+                signature, year, day, title, entries, compiled_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
         ).run(
             network,
-            list,
-            best.row.area_tag,
-            best.row.file_id,
-            best.row.file_name,
+            LIST,
+            best.entry.areaTag,
+            best.entry.fileId,
+            best.entry.fileName,
             best.member,
+            best.entry.signature,
             best.year,
             best.day,
             best.title,
@@ -557,10 +727,22 @@ function storeList(network, list, best, entries) {
     })();
 }
 
+//  the same list as the one compiled: same file, same content, same day
+function isCompiled(prev, best) {
+    return (
+        prev &&
+        prev.file_id === best.entry.fileId &&
+        prev.member === best.member &&
+        prev.signature === best.entry.signature &&
+        prev.year === best.year &&
+        prev.day === best.day
+    );
+}
+
 //
 //  Compiles every configured network. Options: force (re-read the lists even
-//  if the newest is the one already compiled), progress (fn(line)).
-//  Resolves to the summary lines.
+//  if the newest is the one already compiled), progress (fn(line)), now (a
+//  Date, for the check on a list's date). Resolves to the summary lines.
 //
 async function compile(options = {}) {
     const lines = [];
@@ -570,88 +752,88 @@ async function compile(options = {}) {
             options.progress(line);
         }
     };
+    const now = _.isDate(options.now) ? options.now : new Date();
 
-    const networks = getNetworksConfig();
+    const { configured, incomplete } = getNetworksConfig();
     const d = getDb();
 
+    incomplete.forEach(network =>
+        progress(`${network} ${LIST}: needs both "areas" and "fileNames", not compiled`)
+    );
+
     //  a network that no longer configures a list loses its entries
-    const configured = Object.keys(networks);
+    const names = Object.keys(configured);
     for (const { network } of d.prepare('SELECT DISTINCT network FROM source;').all()) {
-        if (!configured.includes(network)) {
-            d.prepare('DELETE FROM node WHERE network = ?;').run(network);
-            d.prepare('DELETE FROM source WHERE network = ?;').run(network);
+        if (!names.includes(network)) {
+            d.transaction(() => {
+                d.prepare('DELETE FROM node WHERE network = ?;').run(network);
+                d.prepare('DELETE FROM source WHERE network = ?;').run(network);
+            })();
             progress(`${network}: no list configured any more, removed`);
         }
     }
-    if (0 === configured.length) {
+    if (0 === names.length) {
         return lines;
     }
 
-    for (const [network, netConf] of Object.entries(networks)) {
-        for (const list of KINDS) {
-            const spec = netConf && netConf[list];
-            if (!spec) {
-                continue;
-            }
-            const label = `${network} ${list}`;
-            const best = await findNewest(spec, progress);
-            const prev = d
-                .prepare('SELECT * FROM source WHERE network = ? AND list = ?;')
-                .get(network, list);
+    for (const [network, spec] of Object.entries(configured)) {
+        const label = `${network} ${LIST}`;
+        const best = await findNewest(spec, now, progress);
+        const prev = d
+            .prepare('SELECT * FROM source WHERE network = ? AND list = ?;')
+            .get(network, LIST);
 
-            if (!best) {
-                progress(
-                    prev
-                        ? `${label}: no list in ${asArray(spec.areas).join(', ')}, keeping day ${prev.day}/${prev.year} (${prev.entries} entries)`
-                        : `${label}: no list in ${asArray(spec.areas).join(', ')}`
-                );
-                continue;
-            }
-            if (
-                !options.force &&
-                prev &&
-                prev.file_id === best.row.file_id &&
-                prev.member === best.member
-            ) {
-                progress(
-                    `${label}: day ${best.day}/${best.year}, unchanged (${prev.entries} entries)`
-                );
-                continue;
-            }
-
-            let entries;
-            try {
-                entries = parseList(await readMember(best));
-            } catch (err) {
-                progress(`${label}: ${best.row.file_name} not readable (${err.message})`);
-                continue;
-            }
-            if (0 === entries.length) {
-                progress(`${label}: ${best.row.file_name} holds no entries, ignored`);
-                continue;
-            }
-            storeList(network, list, best, entries);
+        if (!best) {
             progress(
-                `${label}: day ${best.day}/${best.year} from ${best.row.area_tag}/${best.row.file_name}` +
-                    (best.member !== best.row.file_name ? ` (${best.member})` : '') +
-                    `, ${entries.length} entries`
+                prev
+                    ? `${label}: no list in ${spec.areas.join(', ')}, keeping day ${prev.day}/${prev.year} (${prev.entries} entries)`
+                    : `${label}: no list in ${spec.areas.join(', ')}`
             );
+            continue;
         }
+        if (!options.force && isCompiled(prev, best)) {
+            progress(
+                `${label}: day ${best.day}/${best.year}, unchanged (${prev.entries} entries)`
+            );
+            continue;
+        }
+
+        let entries;
+        try {
+            entries = parseList(await readList(best));
+        } catch (err) {
+            progress(`${label}: ${best.entry.fileName} not readable (${err.message})`);
+            continue;
+        }
+        if (0 === entries.length) {
+            progress(`${label}: ${best.entry.fileName} holds no entries, ignored`);
+            continue;
+        }
+        storeList(network, best, entries);
+        progress(
+            `${label}: day ${best.day}/${best.year} from ${best.entry.areaTag}/${best.entry.fileName}` +
+                (best.member !== best.entry.fileName ? ` (${best.member})` : '') +
+                `, ${entries.length} entries`
+        );
     }
 
-    //  forget the files that left the file base
+    forgetFilesThatLeft(d);
+    return lines;
+}
+
+//  what was remembered of files that are no longer in the file base
+function forgetFilesThatLeft(d) {
+    const fileDb = require('./database.js').dbs.file;
+    if (!fileDb) {
+        return;
+    }
+    const present = fileDb
+        .prepare('SELECT file_id FROM file;')
+        .all()
+        .map(r => r.file_id);
     d.prepare(
         'DELETE FROM file_seen WHERE file_id NOT IN (SELECT value FROM json_each(?));'
-    ).run(
-        JSON.stringify(
-            fileDb()
-                .prepare('SELECT file_id FROM file;')
-                .all()
-                .map(r => r.file_id)
-        )
-    );
-
-    return lines;
+    ).run(JSON.stringify(present));
 }
 
 function compileNodelists(options, cb) {
@@ -662,16 +844,15 @@ function compileNodelists(options, cb) {
     if (compiling) {
         return cb(new Error('Nodelist compile already running'));
     }
+    //  the callback runs outside the promise: what it throws is its own
+    const done = (err, lines) => {
+        compiling = null;
+        return setImmediate(cb, err, lines);
+    };
     compiling = compile(options || {});
     compiling.then(
-        lines => {
-            compiling = null;
-            return cb(null, lines);
-        },
-        err => {
-            compiling = null;
-            return cb(err);
-        }
+        lines => done(null, lines),
+        err => done(err)
     );
 }
 
@@ -715,8 +896,12 @@ function findNode(address) {
     if (!key) {
         return null;
     }
+    const d = openDb();
+    if (!d) {
+        return null;
+    }
     return (
-        getDb()
+        d
             .prepare(
                 `SELECT * FROM node WHERE address = ?
                 ORDER BY CASE list WHEN 'nodelist' THEN 0 ELSE 1 END, rowid LIMIT 1;`
@@ -728,11 +913,21 @@ function findNode(address) {
 //
 //  Entries matching |text|: an address or the start of one ("21:1/",
 //  "1/100" within any zone), or words found in the sysop, system name or
-//  location. Options: network, limit (default 50), nodesOnly (no Zone,
-//  Region and Host entries).
+//  location. Options: network, limit (default 50, at most 1000), offset
+//  (to page through the answer), nodesOnly (no Zone, Region and Host
+//  entries). Without a database the answer is empty.
 //
+const MaxLookupLimit = 1000;
+
+function pageOf(options) {
+    return {
+        limit: Math.min(Math.max(parseInt(options.limit, 10) || 50, 1), MaxLookupLimit),
+        offset: Math.max(parseInt(options.offset, 10) || 0, 0),
+    };
+}
+
 function searchNodes(text, options = {}) {
-    const limit = Math.min(Math.max(parseInt(options.limit, 10) || 50, 1), 500);
+    const { limit, offset } = pageOf(options);
     const where = [];
     const params = [];
     text = String(text || '').trim();
@@ -766,12 +961,16 @@ function searchNodes(text, options = {}) {
         where.push("kind NOT IN ('Zone', 'Region', 'Host')");
     }
 
-    return getDb()
+    const d = openDb();
+    if (!d) {
+        return [];
+    }
+    return d
         .prepare(
             `SELECT * FROM node WHERE ${where.join(' AND ')}
             ORDER BY CASE WHEN address = ? OR sysop = ? COLLATE NOCASE THEN 0 ELSE 1 END,
                 network, zone, net, node, point, rowid
-            LIMIT ${limit};`
+            LIMIT ${limit} OFFSET ${offset};`
         )
         .all(...params, text, text);
 }
@@ -781,7 +980,7 @@ function searchNodes(text, options = {}) {
 //  that starts from everything. Options as searchNodes().
 //
 function listNodes(options = {}) {
-    const limit = Math.min(Math.max(parseInt(options.limit, 10) || 50, 1), 500);
+    const { limit, offset } = pageOf(options);
     const where = [];
     const params = [];
     if (options.network) {
@@ -792,18 +991,23 @@ function listNodes(options = {}) {
         where.push("kind NOT IN ('Zone', 'Region', 'Host')");
     }
 
-    return getDb()
+    const d = openDb();
+    if (!d) {
+        return [];
+    }
+    return d
         .prepare(
             `SELECT * FROM node ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
             ORDER BY network, zone, net, node, point, rowid
-            LIMIT ${limit};`
+            LIMIT ${limit} OFFSET ${offset};`
         )
         .all(...params);
 }
 
 //  What was compiled: [{ network, list, area_tag, file_name, member, year, day, title, entries, compiled_at }]
 function getNodelistSources() {
-    return getDb().prepare('SELECT * FROM source ORDER BY network, list;').all();
+    const d = openDb();
+    return d ? d.prepare('SELECT * FROM source ORDER BY network, list;').all() : [];
 }
 
 //  host and port from the IBN/INA/ITN flags, for showing how to reach a node
@@ -834,7 +1038,10 @@ function getInternetInfo(entry) {
 }
 
 module.exports = {
-    KINDS,
+    MaxListBytes,
+    MaxTotalExtractedBytes,
+    MaxMemberCount,
+
     createSchema,
     compileNodelists,
     compileNodelistsScheduledEvent,
@@ -845,4 +1052,5 @@ module.exports = {
     getInternetInfo,
     parseList,
     parseHeader,
+    crc16,
 };

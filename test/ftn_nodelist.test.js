@@ -3,7 +3,7 @@
 //
 //  FTN nodelists compiled from the file areas (#221).
 //
-//  core/ftn_nodelist.js reads the newest nodelist and pointlist of each
+//  core/ftn_nodelist.js reads the newest nodelist of each
 //  network out of the file base and answers lookups. What is worth pinning:
 //
 //    * the parser, against FTS-5000 and FTS-5002;
@@ -18,6 +18,7 @@ const fs = require('fs');
 const os = require('os');
 const paths = require('path');
 const Database = require('better-sqlite3');
+const _ = require('lodash');
 
 const configModule = require('../core/config.js');
 const loggerModule = require('../core/logger.js');
@@ -25,10 +26,30 @@ const dbModule = require('../core/database.js');
 const ArchiveUtil = require('../core/archive_util.js');
 const nodelist = require('../core/ftn_nodelist.js');
 
-const FILE_BASE_AREA = require.resolve('../core/file_base_area.js');
+const zlib = require('zlib');
 
+//  both keep what they were loaded with (the configuration getter, the file
+//  database): they are loaded again under each test's own
+const RELOADED = ['../core/file_base_area.js', '../core/file_entry.js'].map(m =>
+    require.resolve(m)
+);
+
+//  a first line that states no CRC: the lists here are edited freely
 const header = (name, day, year = 2026) =>
-    `;A ${name} Nodelist for Friday, December 4, ${year} -- Day number ${day} : 12345\r\n`;
+    `;A ${name} Nodelist for Friday, December 4, ${year} -- Day number ${day}\r\n`;
+
+//  a list as a hub sends it: the first line states the CRC of the rest
+const withCrc = (name, day, body, crc) =>
+    `;A ${name} Nodelist for Friday, December 4, 2026 -- Day number ${day} : ${String(
+        undefined === crc
+            ? nodelist.crc16(Buffer.from(body.split('\x1a')[0], 'latin1'))
+            : crc
+    ).padStart(5, '0')}\r\n${body}`;
+
+const bodyOf = list => list.slice(list.indexOf('\r\n') + 2);
+
+//  when "now" is, for the check on a list's date
+const NOW = new Date(Date.UTC(2026, 11, 20));
 
 const FSX_338 =
     header('fsxNet', 338) +
@@ -64,11 +85,52 @@ describe('ftn_nodelist — the parser (FTS-5000, FTS-5002)', () => {
     const byAddress = (entries, address) => entries.filter(e => e.address === address);
 
     it('reads the day and year of a list from its first line', () => {
-        assert.deepEqual(nodelist.parseHeader(Buffer.from(header('fsxNet', 338))), {
+        assert.deepEqual(nodelist.parseHeader(Buffer.from(header('fsxNet', 338)), NOW), {
             year: 2026,
             day: 338,
-            title: 'fsxNet Nodelist for Friday, December 4, 2026 -- Day number 338 : 12345',
+            title: 'fsxNet Nodelist for Friday, December 4, 2026 -- Day number 338',
+            crc: null,
         });
+        assert.equal(
+            nodelist.parseHeader(Buffer.from(withCrc('fsxNet', 338, 'x', 808)), NOW).crc,
+            808
+        );
+    });
+
+    it('does not take a day that does not exist, or one in the future, for a list', () => {
+        const at = (day, year) =>
+            nodelist.parseHeader(Buffer.from(header('fsxNet', day, year)), NOW);
+        assert.equal(at(0), null);
+        assert.equal(at(367), null);
+        assert.equal(at(999, 2099), null);
+        assert.equal(at(366, 2025), null, '2025 is not a leap year');
+        assert.equal(at(366, 2024).day, 366);
+        assert.equal(at(100, 1970), null);
+        //  20 December 2026 is day 354: a hub east of here is a day ahead
+        assert.equal(at(356).day, 356);
+        assert.equal(at(357), null);
+        assert.equal(at(1, 2027), null);
+    });
+
+    it('does not take a NODEDIFF for a list', () => {
+        //  a diff begins with the first line of the list it changes
+        const diff = header('fsxNet', 331) + 'D2\r\nA1\r\n' + header('fsxNet', 338);
+        assert.equal(nodelist.parseHeader(Buffer.from(diff), NOW), null);
+        assert.equal(
+            nodelist.parseHeader(Buffer.from(header('fsxNet', 331) + 'C12\r\n'), NOW),
+            null
+        );
+        assert.equal(
+            nodelist.parseHeader(Buffer.from(header('fsxNet', 331) + ';S a\r\n'), NOW)
+                .day,
+            331
+        );
+    });
+
+    it('computes the CRC FTS-5000 asks for', () => {
+        //  CRC-16/XMODEM of "123456789"
+        assert.equal(nodelist.crc16(Buffer.from('123456789')), 0x31c3);
+        assert.equal(nodelist.crc16(Buffer.alloc(0)), 0);
     });
 
     it('does not take a file without that first line for a list', () => {
@@ -129,6 +191,67 @@ describe('ftn_nodelist — the parser (FTS-5000, FTS-5002)', () => {
         );
     });
 
+    it('takes only whole numbers that fit an address', () => {
+        const entries = nodelist.parseList(
+            'Zone,21,Z,Y,X,-,300\r\n' +
+                'Host,1,H,Y,X,-,300\r\n' +
+                ',12abc,Not_A_Number,Y,X,-,300\r\n' +
+                ',70000,Too_Large,Y,X,-,300\r\n' +
+                ',-5,Negative,Y,X,-,300\r\n' +
+                ', 7 ,Fine,Y,X,-,300\r\n' +
+                ',65535,Largest,Y,X,-,300\r\n'
+        );
+        assert.deepEqual(
+            entries.map(e => e.address),
+            ['21:21/0', '21:1/0', '21:1/7', '21:1/65535']
+        );
+    });
+
+    it('reads a list whose lines end with a carriage return alone', () => {
+        const entries = nodelist.parseList(
+            'Zone,21,Z,Y,X,-,300\rHost,1,H,Y,X,-,300\r,100,Agency_BBS,Y,X,-,300\r'
+        );
+        assert.deepEqual(
+            entries.map(e => e.address),
+            ['21:21/0', '21:1/0', '21:1/100']
+        );
+    });
+
+    it('does not take the points of a Boss it cannot read for nodes', () => {
+        const entries = nodelist.parseList(
+            'Zone,21,Z,Y,X,-,300\r\n' +
+                'Host,1,H,Y,X,-,300\r\n' +
+                'Boss,garbage\r\n' +
+                ',1,Lost_Point,Y,X,-,300\r\n' +
+                'Point,2,Lost_Too,Y,X,-,300\r\n' +
+                'Boss,21:1/100\r\n' +
+                ',3,Found_Point,Y,X,-,300\r\n' +
+                'Host,2,H2,Y,X,-,300\r\n' +
+                ',5,A_Node,Y,X,-,300\r\n'
+        );
+        assert.deepEqual(
+            entries.map(e => `${e.kind} ${e.address}`),
+            [
+                'Zone 21:21/0',
+                'Host 21:1/0',
+                'Point 21:1/100.3',
+                'Host 21:2/0',
+                'Node 21:2/5',
+            ]
+        );
+    });
+
+    it('cuts fields that are too long to be real', () => {
+        const [, , node] = nodelist.parseList(
+            'Zone,21,Z,Y,X,-,300\r\nHost,1,H,Y,X,-,300\r\n' +
+                `,9,${'N'.repeat(5000)},${'L'.repeat(5000)},${'S'.repeat(5000)},-,300,${'F'.repeat(5000)}\r\n`
+        );
+        assert.equal(node.name.length, 96);
+        assert.equal(node.location.length, 96);
+        assert.equal(node.sysop.length, 96);
+        assert.equal(node.flags.length, 512);
+    });
+
     it('ignores nodes that come before any Zone line', () => {
         assert.deepEqual(nodelist.parseList(',100,Orphan,Nowhere,No_One,-,300\r\n'), []);
     });
@@ -164,9 +287,12 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
     let prevDbs;
     let prevLog;
     let prevGetInstance;
+    let stubGetInstance;
     let config;
     let nextFileId;
     let opened;
+    let extracted;
+    let archiver;
 
     function makeConfig() {
         return {
@@ -181,7 +307,6 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
                         fsxnet: {
                             localAddress: '21:3/176',
                             nodelist: { areas: ['fsx_node'], fileNames: ['FSXNET.*'] },
-                            pointlist: { areas: 'fsx_pnt', fileNames: 'FSXPNT.*' },
                         },
                         //  a network without lists is none of our business
                         othernet: { localAddress: '99:1/1' },
@@ -206,10 +331,19 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
         return fileId;
     }
 
+    //  the file is replaced where it is: same ID and name, new content and hash
+    function replaceFile(fileId, fileName, content, { storageTag = 'lists' } = {}) {
+        fs.writeFileSync(paths.join(root, storageTag, fileName), content, 'latin1');
+        dbModule.dbs.file
+            .prepare('UPDATE file SET file_sha256 = ? WHERE file_id = ?;')
+            .run(`sha-${fileId}-${++nextFileId}`, fileId);
+    }
+
     const compile = (options = {}) =>
         new Promise((resolve, reject) =>
-            nodelist.compileNodelists(options, (err, lines) =>
-                err ? reject(err) : resolve(lines)
+            nodelist.compileNodelists(
+                Object.assign({ now: NOW }, options),
+                (err, lines) => (err ? reject(err) : resolve(lines))
             )
         );
 
@@ -233,26 +367,49 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
         });
 
         //
-        //  The archivers are stood in for: a ".zip" here is a directory of
-        //  members written as JSON, which is all the compiler needs to see of
-        //  an archive -- that it has to be unpacked, and what comes out.
+        //  The archivers are stood in for: a ".zip" here is a JSON object of
+        //  its members, which is all the compiler needs of an archive -- what
+        //  it lists, and what an extraction leaves on disk. |archiver| is
+        //  what a test makes of it: one that extracts by name, as asked, or
+        //  one that unpacks everything whatever it is asked for.
         //
         prevGetInstance = ArchiveUtil.getInstance;
-        ArchiveUtil.getInstance = () => ({
+        stubGetInstance = () => ({
             detectType: (path, cb) => {
                 opened.push(paths.basename(path));
                 return /\.(zip|z\d\d)$/i.test(path) ? cb(null, 'zip') : cb(null, null);
             },
-            extractTo: (archivePath, extractPath, archType, cb) => {
+            listEntries: (path, archType, cb) => {
+                if (archiver.listError) {
+                    return cb(new Error(archiver.listError));
+                }
+                const members = JSON.parse(fs.readFileSync(path, 'latin1'));
+                return cb(
+                    null,
+                    Object.entries(members).map(([fileName, content]) => ({
+                        fileName,
+                        byteSize: archiver.sizes[fileName] || content.length,
+                    }))
+                );
+            },
+            extractTo: (archivePath, extractPath, archType, fileList, cb) => {
+                extracted.push(fileList.slice());
                 const members = JSON.parse(fs.readFileSync(archivePath, 'latin1'));
                 Object.entries(members).forEach(([name, content]) => {
+                    if (!archiver.unpacksEverything && !fileList.includes(name)) {
+                        return;
+                    }
                     const target = paths.join(extractPath, name);
                     fs.mkdirSync(paths.dirname(target), { recursive: true });
                     fs.writeFileSync(target, content, 'latin1');
+                    if (archiver.landsAs[name]) {
+                        fs.truncateSync(target, archiver.landsAs[name]);
+                    }
                 });
                 return cb(null);
             },
         });
+        ArchiveUtil.getInstance = stubGetInstance;
     });
 
     after(() => {
@@ -267,15 +424,15 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
         }
         config = makeConfig();
         prevConfig = configModule._pushTestConfig(config);
-        //  file_base_area.js keeps the configuration getter it was loaded
-        //  with: load it again, under this test's configuration
-        delete require.cache[FILE_BASE_AREA];
         prevDbs = { file: dbModule.dbs.file, nodelist: dbModule.dbs.nodelist };
         dbModule.createFileDatabase();
+        RELOADED.forEach(m => delete require.cache[m]);
         dbModule.dbs.nodelist = new Database(':memory:');
         nodelist.createSchema(dbModule.dbs.nodelist);
         nextFileId = 0;
         opened = [];
+        extracted = [];
+        archiver = { sizes: {}, landsAs: {}, unpacksEverything: false, listError: null };
     });
 
     afterEach(() => {
@@ -283,7 +440,7 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
         dbModule.dbs.nodelist.close();
         Object.assign(dbModule.dbs, prevDbs);
         configModule._popTestConfig(prevConfig);
-        delete require.cache[FILE_BASE_AREA];
+        RELOADED.forEach(m => delete require.cache[m]);
     });
 
     it('compiles the list of a network from its file area', async () => {
@@ -312,13 +469,9 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
 
     it('a list of a later year is newer than a higher day of this one', async () => {
         addFile('fsx_node', 'FSXNET.338', FSX_338);
-        addFile(
-            'fsx_node',
-            'FSXNET.002',
-            header('fsxNet', 2, 2027) + FSX_340.split('\r\n').slice(1).join('\r\n')
-        );
+        addFile('fsx_node', 'FSXNET.002', header('fsxNet', 2, 2027) + bodyOf(FSX_340));
 
-        await compile();
+        await compile({ now: new Date(Date.UTC(2027, 0, 2)) });
 
         assert.deepEqual(sources(), ['fsxnet nodelist 2/2027 FSXNET.002 3']);
     });
@@ -338,9 +491,11 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
 
         assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXPACK.ZIP 10']);
         assert.match(lines.join('\n'), /FSXPACK\.ZIP \(pack\/FSXNET\.338\)/);
-        assert.equal(
-            nodelist.getNodelistSources()[0].member,
-            paths.join('pack', 'FSXNET.338')
+        assert.equal(nodelist.getNodelistSources()[0].member, 'pack/FSXNET.338');
+        assert.deepEqual(
+            _.uniqWith(extracted, _.isEqual),
+            [['pack/FSXNET.338']],
+            'only the member with a configured name is asked for'
         );
     });
 
@@ -379,35 +534,6 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
 
         assert.deepEqual(sources(), []);
         assert.match(lines.join('\n'), /fsxnet nodelist: no list in fsx_node/);
-    });
-
-    it('compiles the pointlist next to the nodelist', async () => {
-        addFile('fsx_node', 'FSXNET.338', FSX_338);
-        addFile('fsx_pnt', 'FSXPNT.331', POINTS_331);
-
-        await compile();
-
-        assert.deepEqual(sources(), [
-            'fsxnet nodelist 338/2026 FSXNET.338 10',
-            'fsxnet pointlist 331/2026 FSXPNT.331 3',
-        ]);
-        assert.equal(nodelist.findNode('21:3/176.2').name, 'Second Point');
-        assert.equal(nodelist.findNode('21:3/176.2').list, 'pointlist');
-        assert.equal(nodelist.findNode('21:3/176').list, 'nodelist');
-    });
-
-    it('prefers the nodelist entry of an address that both lists have', async () => {
-        addFile('fsx_node', 'FSXNET.338', FSX_338);
-        addFile(
-            'fsx_pnt',
-            'FSXPNT.331',
-            POINTS_331 + 'Boss,21:1/100\r\n' + ',0,Boss_Listed_As_Point,X,Y,-,300\r\n'
-        );
-
-        await compile();
-
-        assert.equal(nodelist.findNode('21:1/100').name, 'Agency BBS');
-        assert.equal(nodelist.findNode('21:1/100').list, 'nodelist');
     });
 
     it('opens no file on a second compile with nothing new', async () => {
@@ -502,7 +628,6 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
         addFile('fsx_node', 'FSXNET.338', FSX_338);
         await compile();
         delete config.messageNetworks.ftn.networks.fsxnet.nodelist;
-        delete config.messageNetworks.ftn.networks.fsxnet.pointlist;
 
         const lines = await compile();
 
@@ -526,15 +651,375 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
             )
         );
         assert.match(output, /fsxnet nodelist: day 338\/2026/);
-        assert.match(output, /fsxnet pointlist: no list in fsx_pnt/);
+    });
+
+    // ─── a list that changes where it is ─────────────────────────────────────
+
+    it('compiles a list that replaced another under the same file ID', async () => {
+        //  a TIC "Replaces", or a list hatched under a fixed name
+        const fileId = addFile(
+            'fsx_node',
+            'FSXNET.ZIP',
+            JSON.stringify({ 'FSXNET.338': FSX_338 })
+        );
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.ZIP 10']);
+
+        replaceFile(fileId, 'FSXNET.ZIP', JSON.stringify({ 'FSXNET.338': FSX_340 }));
+        const lines = await compile();
+
+        assert.deepEqual(sources(), ['fsxnet nodelist 340/2026 FSXNET.ZIP 3']);
+        assert.doesNotMatch(lines.join('\n'), /unchanged/);
+        assert.equal(nodelist.findNode('21:3/176'), null, 'the old entries are gone');
+    });
+
+    it('compiles a list again when its content changed and its day did not', async () => {
+        const fileId = addFile('fsx_node', 'FSXNET.338', FSX_338);
+        await compile();
+
+        replaceFile(fileId, 'FSXNET.338', FSX_340.replace('number 340', 'number 338'));
+        await compile();
+
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 3']);
+    });
+
+    // ─── what is taken out of an archive ─────────────────────────────────────
+
+    it('reads only the configured names out of an archive that unpacks everything', async () => {
+        //  an archiver with no way to extract by name decompresses it all
+        archiver.unpacksEverything = true;
+        addFile(
+            'fsx_node',
+            'FSXPACK.ZIP',
+            JSON.stringify({
+                'FSXNET.338': FSX_338,
+                'IMPOSTOR.340': FSX_340,
+            })
+        );
+
+        await compile();
+
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXPACK.ZIP 10']);
+    });
+
+    it('does not ask for a member the archive says is too large', async () => {
+        archiver.sizes['FSXNET.340'] = nodelist.MaxListBytes + 1;
+        addFile(
+            'fsx_node',
+            'FSXPACK.ZIP',
+            JSON.stringify({ 'FSXNET.338': FSX_338, 'FSXNET.340': FSX_340 })
+        );
+
+        await compile();
+
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXPACK.ZIP 10']);
+        assert.ok(extracted.every(names => !names.includes('FSXNET.340')));
+    });
+
+    it('does not read a member that lands larger than the archive said', async () => {
+        archiver.landsAs['FSXNET.340'] = nodelist.MaxListBytes + 1;
+        addFile(
+            'fsx_node',
+            'FSXPACK.ZIP',
+            JSON.stringify({ 'FSXNET.338': FSX_338, 'FSXNET.340': FSX_340 })
+        );
+
+        await compile();
+
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXPACK.ZIP 10']);
+    });
+
+    it('takes no more than a few members of one archive', async () => {
+        const members = {};
+        for (let day = 300; day < 300 + nodelist.MaxMemberCount + 4; day++) {
+            members[`FSXNET.${day}`] = FSX_340.replace('number 340', `number ${day}`);
+        }
+        addFile('fsx_node', 'FSXPACK.ZIP', JSON.stringify(members));
+
+        await compile();
+
+        assert.ok(extracted.length > 0);
+        assert.ok(extracted.every(names => names.length <= nodelist.MaxMemberCount));
+    });
+
+    it('does not ask an archiver for a member name it could misread', async () => {
+        addFile(
+            'fsx_node',
+            'FSXPACK.ZIP',
+            JSON.stringify({
+                '../FSXNET.340': FSX_340,
+                '-oFSXNET.341': FSX_340,
+                'FSXNET.338': FSX_338,
+            })
+        );
+
+        await compile();
+
+        assert.deepEqual(_.uniqWith(extracted, _.isEqual), [['FSXNET.338']]);
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXPACK.ZIP 10']);
+    });
+
+    it('does not read a plain file that is too large', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        addFile('fsx_node', 'FSXNET.340', FSX_340);
+        fs.truncateSync(
+            paths.join(root, 'lists', 'FSXNET.340'),
+            nodelist.MaxListBytes + 1
+        );
+
+        await compile();
+
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
+    });
+
+    it('does not open a file a scan marked infected', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        const infected = addFile('fsx_node', 'FSXNET.340', FSX_340);
+        dbModule.dbs.file
+            .prepare(
+                `INSERT INTO file_meta (file_id, meta_name, meta_value)
+                VALUES (?, 'scan_result', 'infected');`
+            )
+            .run(infected);
+
+        await compile();
+
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
+        assert.ok(!opened.includes('FSXNET.340'));
+    });
+
+    it('reads a list out of a real archive', async () => {
+        //  gzip is the one format ENiGMA unpacks itself, with no outside tool
+        ArchiveUtil.getInstance = prevGetInstance;
+        Object.assign(
+            config,
+            _.pick(require('../core/config_default.js')(), ['fileTypes'])
+        );
+        config.archives = require('../core/config_default.js')().archives;
+        ArchiveUtil.getInstance(false).reloadConfig();
+        await new Promise((resolve, reject) =>
+            require('../core/mime_util.js').startup(err =>
+                err ? reject(err) : resolve()
+            )
+        );
+        try {
+            const list = withCrc('fsxNet', 338, bodyOf(FSX_338));
+            const dir = paths.join(root, 'lists');
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(
+                paths.join(dir, 'FSXNET.338.gz'),
+                zlib.gzipSync(Buffer.from(list, 'latin1'))
+            );
+            dbModule.dbs.file
+                .prepare(
+                    `INSERT INTO file (file_id, area_tag, file_sha256, file_name, storage_tag, upload_timestamp)
+                    VALUES (1, 'fsx_node', 'sha-gz', 'FSXNET.338.gz', 'lists', '2026-12-01');`
+                )
+                .run();
+
+            const lines = await compile();
+
+            assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338.gz 10']);
+            assert.match(lines.join('\n'), /FSXNET\.338\.gz \(FSXNET\.338\), 10 entries/);
+        } finally {
+            ArchiveUtil.getInstance = stubGetInstance;
+        }
+    });
+
+    // ─── what is, and is not, a list ─────────────────────────────────────────
+
+    it('is not taken in by a first line dated in the future', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        addFile(
+            'fsx_node',
+            'FSXNET.999',
+            ';A lol 2099 Day number 999\r\n' + bodyOf(FSX_340)
+        );
+        addFile('fsx_node', 'FSXNET.200', header('fsxNet', 200, 2030) + bodyOf(FSX_340));
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
+
+        //  and the genuine next list is still compiled
+        addFile('fsx_node', 'FSXNET.340', FSX_340);
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 340/2026 FSXNET.340 3']);
+    });
+
+    it('does not compile a NODEDIFF, alone in the area or next to a list', async () => {
+        const diff =
+            header('fsxNet', 345) +
+            'D2\r\nA2\r\n' +
+            header('fsxNet', 352) +
+            ',100,Added_By_The_Diff,Y,X,-,300\r\n';
+        config.messageNetworks.ftn.networks.fsxnet.nodelist.fileNames = [
+            'FSXNET.*',
+            'FSXDIFF.*',
+        ];
+        addFile('fsx_node', 'FSXDIFF.352', diff);
+
+        let lines = await compile();
+        assert.deepEqual(sources(), []);
+        assert.match(lines.join('\n'), /fsxnet nodelist: no list in fsx_node/);
+
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        lines = await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
+    });
+
+    it('compiles a list that has the CRC its first line states', async () => {
+        addFile('fsx_node', 'FSXNET.338', withCrc('fsxNet', 338, bodyOf(FSX_338)));
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
+    });
+
+    it('leaves a list cut short alone, and keeps the one it has', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        await compile();
+        //  the first line states the CRC of the whole list; half of it arrived
+        const whole = withCrc('fsxNet', 340, bodyOf(FSX_338));
+        addFile('fsx_node', 'FSXNET.340', whole.slice(0, Math.floor(whole.length / 2)));
+
+        const lines = await compile();
+
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
+        assert.match(lines.join('\n'), /FSXNET\.340 not readable \(.*CRC/);
+    });
+
+    // ─── configuration ───────────────────────────────────────────────────────
+
+    it('compiles nothing, and opens nothing, for a network without fileNames', async () => {
+        delete config.messageNetworks.ftn.networks.fsxnet.nodelist.fileNames;
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+
+        const lines = await compile();
+
+        assert.deepEqual(sources(), []);
+        assert.deepEqual(opened, []);
+        assert.match(
+            lines.join('\n'),
+            /fsxnet nodelist: needs both "areas" and "fileNames", not compiled/
+        );
+    });
+
+    it('compiles nothing for a network without areas', async () => {
+        config.messageNetworks.ftn.networks.fsxnet.nodelist.areas = [];
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        assert.match((await compile()).join('\n'), /needs both "areas" and "fileNames"/);
+        assert.deepEqual(sources(), []);
+    });
+
+    // ─── an archive that cannot be read ──────────────────────────────────────
+
+    it('reports an archive it cannot read once, and tries it again when it changes', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        const fileId = addFile(
+            'fsx_node',
+            'FSXNET.Z40',
+            JSON.stringify({ 'FSXNET.340': FSX_340 })
+        );
+        archiver.listError = 'List failed with exit code: 2';
+
+        let lines = await compile();
+        assert.match(
+            lines.join('\n'),
+            /fsx_node\/FSXNET\.Z40: not readable \(List failed/
+        );
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
+
+        //  the next runs neither open it nor mention it
+        opened.length = 0;
+        lines = await compile();
+        assert.deepEqual(opened, []);
+        assert.doesNotMatch(lines.join('\n'), /not readable/);
+
+        //  a good copy arrives under the same ID
+        archiver.listError = null;
+        replaceFile(fileId, 'FSXNET.Z40', JSON.stringify({ 'FSXNET.340': FSX_340 }));
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 340/2026 FSXNET.Z40 3']);
+    });
+
+    // ─── storing ─────────────────────────────────────────────────────────────
+
+    it('keeps the old list whole when the new one cannot be stored', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        await compile();
+        addFile('fsx_node', 'FSXNET.340', FSX_340);
+
+        //  the last statement of the store fails: the delete and the inserts
+        //  before it must not stay
+        const db = dbModule.dbs.nodelist;
+        const realPrepare = db.prepare.bind(db);
+        db.prepare = sql => {
+            if (/REPLACE INTO source/.test(sql)) {
+                throw new Error('disk I/O error');
+            }
+            return realPrepare(sql);
+        };
+        try {
+            await assert.rejects(compile(), /disk I\/O error/);
+        } finally {
+            delete db.prepare;
+        }
+
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
+        assert.equal(nodelist.findNode('21:3/176').name, 'Sea Side BBS');
+        assert.equal(nodelist.searchNodes('21:', { limit: 100 }).length, 10);
+    });
+
+    it('runs one compile at a time', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        const first = compile();
+        await assert.rejects(compile(), /already running/);
+        await first;
+        //  and is free again afterwards
+        await compile();
+    });
+
+    it('does not turn what the callback throws into a rejected promise', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        const rejections = [];
+        const onRejection = err => rejections.push(err);
+        const listeners = process.listeners('uncaughtException');
+        process.removeAllListeners('uncaughtException');
+        const thrown = new Promise(resolve => process.once('uncaughtException', resolve));
+        process.on('unhandledRejection', onRejection);
+        try {
+            nodelist.compileNodelists({ now: NOW }, () => {
+                throw new Error('thrown by the caller');
+            });
+            assert.match((await thrown).message, /thrown by the caller/);
+            await new Promise(resolve => setImmediate(resolve));
+            assert.deepEqual(rejections, []);
+        } finally {
+            process.removeListener('unhandledRejection', onRejection);
+            listeners.forEach(l => process.on('uncaughtException', l));
+        }
+    });
+
+    it('answers lookups with nothing while the database is not open', () => {
+        const db = dbModule.dbs.nodelist;
+        dbModule.dbs.nodelist = undefined;
+        try {
+            assert.equal(nodelist.findNode('21:1/100'), null);
+            assert.deepEqual(nodelist.searchNodes('smith'), []);
+            assert.deepEqual(nodelist.listNodes(), []);
+            assert.deepEqual(nodelist.getNodelistSources(), []);
+        } finally {
+            dbModule.dbs.nodelist = db;
+        }
     });
 
     // ─── lookups ─────────────────────────────────────────────────────────────
 
     describe('lookups', () => {
         beforeEach(async () => {
-            addFile('fsx_node', 'FSXNET.338', FSX_338);
-            addFile('fsx_pnt', 'FSXPNT.331', POINTS_331);
+            //  a list with points in it: Boss blocks after the nodes
+            addFile(
+                'fsx_node',
+                'FSXNET.338',
+                FSX_338.replace('\x1a', '') + bodyOf(POINTS_331)
+            );
             await compile();
         });
 
@@ -589,6 +1074,19 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
             assert.equal(found('21:', { limit: 100000 }).length, 13);
             assert.deepEqual(found('rossi', { network: 'othernet' }), []);
             assert.equal(found('rossi', { network: 'fsxnet' }).length, 3);
+        });
+
+        it('pages through an answer', () => {
+            const all = found('21:', { limit: 100 });
+            assert.deepEqual(found('21:', { limit: 5, offset: 5 }), all.slice(5, 10));
+            assert.deepEqual(found('21:', { limit: 5, offset: 100 }), []);
+            assert.deepEqual(
+                nodelist.listNodes({ limit: 4, offset: 4 }).map(e => e.address),
+                nodelist
+                    .listNodes({ limit: 100 })
+                    .map(e => e.address)
+                    .slice(4, 8)
+            );
         });
 
         it('puts an exact address or sysop first', () => {

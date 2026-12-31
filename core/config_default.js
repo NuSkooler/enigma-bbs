@@ -1961,9 +1961,8 @@ module.exports = () => {
                 },
 
                 //
-                //  Reads the newest nodelist (and pointlist) of each FTN
-                //  network from the file areas named in that network's
-                //  |nodelist| and |pointlist| blocks:
+                //  Reads the newest nodelist of each FTN network from the
+                //  file areas named in that network's |nodelist| block:
                 //
                 //      messageNetworks.ftn.networks.<name>.nodelist: {
                 //          areas: [ "fsx_node" ]       //  file area tags
@@ -1971,12 +1970,11 @@ module.exports = () => {
                 //      }
                 //
                 //  With no network configuring one it does nothing, and with
-                //  nothing new in those areas it costs a few milliseconds.
-                //  A list is used the hour after its TIC arrives; for sooner,
-                //  give the event an "@watch:" schedule on the area's storage
-                //  directory. args: [ "--force" ] re-reads every list.
+                //  nothing new in those areas it opens no file.
+                //  A list is used within the hour of its TIC arriving.
+                //  args: [ "--force" ] re-reads every list.
                 //
-                compileNodelists: {
+                compileFtnNodelists: {
                     desc: 'Compile FTN nodelists from the file areas',
                     schedule: 'every 1 hours',
                     action: '@method:core/ftn_nodelist.js:compileNodelistsScheduledEvent',

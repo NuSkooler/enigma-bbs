@@ -512,39 +512,27 @@ module.exports = {
             closedKeys: false,
             children: {
                 //
-                //  Where the network's nodelist and pointlist are found in
-                //  the file base (core/ftn_nodelist.js). Both optional: a
-                //  network without them has no list compiled.
+                //  Where the network's nodelist is found in the file base
+                //  (core/ftn_nodelist.js). Optional: a network without it
+                //  has no list compiled.
                 //
                 nodelist: {
                     type: 'object',
                     closedKeys: true,
                     description:
-                        'Where the nodelist of this network is found in the file base. The newest list, by the date in its first line, is compiled by the compileNodelists event.',
+                        'Where the nodelist of this network is found in the file base. The newest list, by the date in its first line, is compiled by the compileFtnNodelists event. Both keys are needed.',
                     children: {
                         areas: {
+                            type: 'array',
+                            items: { type: 'string' },
                             description:
-                                'File area tags to look for the nodelist in, usually the areas its TIC files are imported to. One tag or an array.',
+                                'File area tags to look for the nodelist in, usually the areas its TIC files are imported to.',
                         },
                         fileNames: {
+                            type: 'array',
+                            items: { type: 'string' },
                             description:
-                                'Names of the nodelist files, with DOS wildcards ("NODELIST.*"), matched against the name inside an archive too. One name or an array; every file when unset.',
-                        },
-                    },
-                },
-                pointlist: {
-                    type: 'object',
-                    closedKeys: true,
-                    description:
-                        'Where the pointlist of this network is found in the file base, as for nodelist.',
-                    children: {
-                        areas: {
-                            description:
-                                'File area tags to look for the pointlist in. One tag or an array.',
-                        },
-                        fileNames: {
-                            description:
-                                'Names of the pointlist files, with DOS wildcards ("Z2PNT.*"). One name or an array; every file when unset.',
+                                'Names of the nodelist files, with wildcards ("NODELIST.*"), matched against the name inside an archive too. Only files and archive members with these names are opened.',
                         },
                     },
                 },

@@ -45,7 +45,7 @@
                     list: NODELIST
                     search: NODESRCH
                 }
-                //  how many nodes a list shows at most (up to 500)
+                //  how many nodes a page of the list holds (up to 500)
                 maxResults: 200
                 //  leave the Zone, Region and Host lines out
                 nodesOnly: true
@@ -65,6 +65,18 @@
                         {
                             keys: [ "a", "shift + a" ]
                             action: @method:showAll
+                        }
+                        {
+                            keys: [ "right arrow", "]" ]
+                            action: @method:nextPage
+                        }
+                        {
+                            keys: [ "left arrow", "[" ]
+                            action: @method:prevPage
+                        }
+                        {
+                            keys: [ "n", "shift + n" ]
+                            action: @method:nextNetwork
                         }
                         {
                             keys: [ "q", "shift + q", "escape" ]
