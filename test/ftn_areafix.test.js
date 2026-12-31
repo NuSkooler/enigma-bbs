@@ -164,12 +164,25 @@ describe('ftn_areafix — reading a request (#752)', () => {
 
     it('answers what it knows and does not do as not supported', () => {
         const commands = parse(
-            '%RESCAN FSX_GEN\r%FROM 21:1/1\r%PWD x\r%PKTPWD y\r%COMPRESS zip\r%PAUSE\r'
+            '%RESCAN FSX_GEN\r%FROM 21:1/1\r%PWD x\r%PKTPWD y\r%COMPRESS zip\r%PAUSE\r' +
+                '%RESUME\r%UNLINKED\r%AVAIL\r%INFO FSX_GEN\r%NOTE hi\r'
         );
         assert.ok(commands.every(c => 'unsupported' === c.type));
         assert.deepEqual(
             commands.map(c => c.command),
-            ['rescan', 'from', 'pwd', 'pktpwd', 'compress', 'pause']
+            [
+                'rescan',
+                'from',
+                'pwd',
+                'pktpwd',
+                'compress',
+                'pause',
+                'resume',
+                'unlinked',
+                'avail',
+                'info',
+                'note',
+            ]
         );
     });
 
@@ -242,6 +255,9 @@ describe('ftn_areafix — who is listened to, and what is offered (#752)', () =>
             true
         );
         assert.equal(areaFix.passwordMatches(entry, 'wrong'), false);
+        //  as long as the password, one letter off
+        assert.equal(areaFix.passwordMatches(entry, 'FiXpAsX'), false);
+        assert.equal(areaFix.passwordMatches(entry, 'XiXpAsS'), false);
         //  the whole word, not the start of it nor more than it
         assert.equal(areaFix.passwordMatches(entry, NODE_PASSWORD.slice(0, 3)), false);
         assert.equal(areaFix.passwordMatches(entry, `${NODE_PASSWORD}x`), false);
@@ -648,11 +664,9 @@ describe('ftn_bso — requests to the AreaFix robot (#752)', function () {
             fs.rmSync(paths.join(root, d), { recursive: true, force: true });
             fs.mkdirSync(paths.join(root, d), { recursive: true });
         }
-        //  the configuration as it was: a test may have changed it
-        Object.assign(
-            config.scannerTossers.ftn_bso,
-            makeConfig(root).scannerTossers.ftn_bso
-        );
+        //  the configuration as it was: a test may have changed it, or
+        //  added a key (areaFix, maxMessageLength) the fresh one has not
+        config.scannerTossers.ftn_bso = makeConfig(root).scannerTossers.ftn_bso;
         config.messageNetworks = makeConfig(root).messageNetworks;
         mod = new getModule();
         mod.moduleConfig = config.scannerTossers.ftn_bso;
@@ -842,6 +856,15 @@ describe('ftn_bso — requests to the AreaFix robot (#752)', function () {
         assert.equal(warnings(/AreaFix request refused: wrong password/).length, 1);
     });
 
+    it('refuses a wrong password as long as the right one', async () => {
+        await request({ subject: 'FiXpAsX' });
+        assert.deepEqual(subscribed(), []);
+        assert.equal(
+            replies()[0].message,
+            'Your request was refused: wrong password.\r\n'
+        );
+    });
+
     it('takes the password in any case', async () => {
         await request({ subject: NODE_PASSWORD.toUpperCase() });
         assert.deepEqual(subscribed(), ['FSX_GEN 21:1/200']);
@@ -957,6 +980,21 @@ describe('ftn_bso — requests to the AreaFix robot (#752)', function () {
         assert.deepEqual(subscribed(), []);
         assert.equal(warnings(/too long|maxMessageLength|skipped/i).length, 1);
         assert.ok(!JSON.stringify(logged.map(l => l.a)).includes(NODE_PASSWORD));
+    });
+
+    //  a custom name may also be a netMail.aliases alias of a user: the
+    //  same request arriving twice is then a duplicate NetMail, and its
+    //  subject the password
+    it('keeps the subject of a duplicate NetMail out of the log', async () => {
+        const m = netmail({ toName: 'SysOp', subject: 'Secret Subject', text: 'hi\r' });
+        await importPacket(writePacket(NODE, [m]));
+        const { err, stats } = await importPacket(writePacket(NODE, [m]));
+
+        assert.ok(!err, err && err.message);
+        assert.equal(stats.areaDuplicates.private_mail, 1);
+        const dupes = logged.filter(l => /Skipping duplicate message/.test(lastArg(l)));
+        assert.equal(dupes.length, 1);
+        assert.ok(!JSON.stringify(logged.map(l => l.a)).includes('Secret Subject'));
     });
 
     it('takes requests from the insecure inbound when secureInOnly is off', async () => {
