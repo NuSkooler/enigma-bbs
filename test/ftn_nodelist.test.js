@@ -1096,6 +1096,48 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
         assert.deepEqual(sources(), ['fsxnet nodelist 339/2026 FSXNET.339 3']);
     });
 
+    it('keeps the compiled list when force cannot even list a newer archive', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        addFile('fsx_node', 'FSXNET.Z40', JSON.stringify({ 'FSXNET.340': FSX_340 }));
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 340/2026 FSXNET.Z40 3']);
+
+        //  every extraction of it times out, the first, for its header, too
+        archiver.extractError = name =>
+            'FSXNET.Z40' === name ? 'Extract timed out' : null;
+        let lines = await compile({ force: true });
+
+        assert.deepEqual(sources(), ['fsxnet nodelist 340/2026 FSXNET.Z40 3']);
+        assert.match(lines.join('\n'), /FSXNET\.Z40: not readable \(Extract timed out/);
+        assert.match(lines.join('\n'), /keeping day 340\/2026 \(3 entries\)/);
+
+        //  what the file holds is still remembered: a plain run opens nothing
+        opened.length = 0;
+        lines = await compile();
+        assert.deepEqual(opened, []);
+        assert.deepEqual(lines, ['fsxnet nodelist: day 340/2026, unchanged (3 entries)']);
+        assert.deepEqual(sources(), ['fsxnet nodelist 340/2026 FSXNET.Z40 3']);
+    });
+
+    it('reads the compiled list again with force when a newer one cannot be read', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        addFile('fsx_node', 'FSXNET.339', header('fsxNet', 339) + bodyOf(FSX_340));
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 339/2026 FSXNET.339 3']);
+        addFile('fsx_node', 'FSXNET.Z40', JSON.stringify({ 'FSXNET.340': FSX_340 }));
+
+        failSecondExtraction('FSXNET.Z40');
+        const lines = await compile({ force: true });
+
+        assert.match(lines.join('\n'), /FSXNET\.Z40 not readable \(Extract timed out/);
+        assert.match(
+            lines.join('\n'),
+            /day 339\/2026 from fsx_node\/FSXNET\.339, 3 entries/,
+            'read and stored again, not stopped before'
+        );
+        assert.deepEqual(sources(), ['fsxnet nodelist 339/2026 FSXNET.339 3']);
+    });
+
     // ─── storing ─────────────────────────────────────────────────────────────
 
     it('keeps the old list whole when the new one cannot be stored', async () => {

@@ -351,7 +351,7 @@ How a list is picked:
 * **Diffs are not used.** A `NODEDIFF` is recognised and passed over, not applied: configure the areas and names of the full lists.
 * **Files marked infected** by a [file scan](../filebase/file-scanning.md) are not opened.
 
-The lists are compiled by the `compileFtnNodelists` [scheduled event](../configuration/event-scheduler.md), every hour by default. What each file holds is remembered until the file changes, a file that could not be read included, so a run with nothing new opens no file and takes a fraction of a second. `args: [ "--force" ]` forgets what is remembered: every file is opened again, one that could not be read before included, and the newest list is compiled again.
+The lists are compiled by the `compileFtnNodelists` [scheduled event](../configuration/event-scheduler.md), every hour by default. What each file holds is remembered until the file changes, a file that could not be read included, so a run with nothing new opens no file and takes a fraction of a second. `args: [ "--force" ]` forgets what is remembered: every file is opened again, one that could not be read before included, and the newest list is compiled again. If a newer list cannot be read on that run, the list compiled is kept.
 
 :::caution
 A first line that states no CRC is accepted, because some networks' lists have none. So in an area that takes uploads, a made-up file with one of the `fileNames` and a date within the two days is taken for the newest list until a later one arrives. Keep `areas` to file areas that only your TIC file echoes, or you, can write to.

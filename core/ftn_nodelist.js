@@ -500,14 +500,13 @@ async function areaFiles(areas) {
 //
 async function listsInFile(entry, patterns, namesKey, force, progress) {
     const d = getDb();
-    const cached = force
-        ? null
-        : d
-              .prepare(
-                  'SELECT signature, lists FROM file_seen WHERE file_id = ? AND names = ?;'
-              )
-              .get(entry.fileId, namesKey);
-    if (cached && cached.signature === entry.signature) {
+    const cached = d
+        .prepare(
+            'SELECT signature, lists, error FROM file_seen WHERE file_id = ? AND names = ?;'
+        )
+        .get(entry.fileId, namesKey);
+    const sameFile = cached && cached.signature === entry.signature;
+    if (!force && sameFile) {
         return JSON.parse(cached.lists);
     }
 
@@ -525,6 +524,15 @@ async function listsInFile(entry, patterns, namesKey, force, progress) {
     } catch (err) {
         error = err.message;
         progress(`  ${entry.areaTag}/${entry.fileName}: not readable (${error})`);
+        //
+        //  With force, a file read before, unchanged since, that cannot be
+        //  read this time (archiver error, timeout) keeps what it was
+        //  remembered to hold: the compile tries its lists, and an older
+        //  list does not take the place of the one compiled from it.
+        //
+        if (sameFile && !cached.error) {
+            return JSON.parse(cached.lists);
+        }
     }
     d.prepare(
         `REPLACE INTO file_seen (file_id, names, signature, lists, error)
@@ -786,14 +794,14 @@ function isCompiled(prev, best) {
     );
 }
 
-//  true when |cand| comes after the compiled list |prev| in byNewest() order
-function isNewerThanCompiled(cand, prev) {
+//  true when |cand| is older than the compiled list |prev|, in byNewest() order
+function isOlderThanCompiled(cand, prev) {
     return (
         byNewest(cand, {
             year: prev.year,
             day: prev.day,
             entry: { fileId: prev.file_id },
-        }) < 0
+        }) > 0
     );
 }
 
@@ -861,9 +869,10 @@ async function compile(options = {}) {
             //
             //  With force, a newer list that could not be read this time
             //  (archiver error, timeout) must not let an older one replace
-            //  what is compiled: we go no further back than that.
+            //  what is compiled: we go no further back than that list, which
+            //  is still read again.
             //
-            if (options.force && passedOver && prev && !isNewerThanCompiled(cand, prev)) {
+            if (options.force && passedOver && prev && isOlderThanCompiled(cand, prev)) {
                 progress(
                     `${label}: no newer list read, keeping day ${prev.day}/${prev.year} (${prev.entries} entries)`
                 );
