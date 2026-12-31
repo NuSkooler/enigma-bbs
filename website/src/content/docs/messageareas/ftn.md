@@ -252,7 +252,11 @@ A request that fails one of the first three is dropped with a warning in the log
 
 The answer is a NetMail from `AreaFix` sent straight to the node, not through [`netMail.routes`](netmail.md): a catch-all route there would hand the list of areas to your hub. A long `%LIST` is split over several messages. When a request subscribed or unsubscribed something, the sysop gets a short NetMail saying what; [`oputil mb subs list`](../admin/oputil.md#message-base-management) shows the result.
 
-The request itself is never stored: its subject is a password. It is taken off the packet before any user is looked up for the name `AreaFix`.
+The request itself is never put in the message base: its subject is a password. It is taken off the packet before any user is looked up for the name `AreaFix`, and the password is in no log line and no answer.
+
+:::caution
+The packet a request arrived in is another matter. If you keep imported packets (`paths.retain`), the copy kept there holds the request as it came, subject included, and so does the copy of a packet that failed to import in `paths.reject`. Treat those directories as you treat your configuration: they can hold passwords.
+:::
 
 :::note
 The robot is in use once any node has an `areaFixPassword`. Until then NetMail for `AreaFix` is treated as any other NetMail. If you map `areafix` to a user in `netMail.aliases`, that mail keeps going to that user and the robot does not see it.

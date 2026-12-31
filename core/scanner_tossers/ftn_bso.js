@@ -9070,7 +9070,9 @@ FTNMessageScanTossModule.prototype.isAreaFixRequest = function (message) {
 //
 //  Carries out a request and answers it. cb() takes no error: whatever goes
 //  wrong is about this message alone, is logged here, and the message is
-//  dropped either way. It is never stored.
+//  dropped either way. It is never put in the message base. (The packet it
+//  came in is archived like any other when paths.retain is set, request and
+//  password included: that is the operator's copy of what arrived.)
 //
 //  A request is listened to when
 //  - it came in the secure inbound (unless areaFix.secureInOnly is off),
