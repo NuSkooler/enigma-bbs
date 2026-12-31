@@ -86,6 +86,7 @@ function absoluteFlowRef(p) {
 const TicFileWriter = require('../tic_file_writer.js');
 const FtnPacketWriter = require('../ftn_packet_writer.js');
 const ticForward = require('../tic_forward.js');
+const ftnAreaLinks = require('../ftn_area_links.js');
 const ticPassthrough = require('../tic_passthrough.js');
 const ticStore = require('../tic_store.js');
 const autoAreaCreate = require('../auto_area_create.js');
@@ -736,8 +737,21 @@ function FTNMessageScanTossModule() {
             //  When exporting messages, we should create/update SEEN-BY
             //  with remote address(s) we are exporting to.
             //
+            //
+            //  The scans read the area's links before they get here, and
+            //  leave the area when the subscriptions cannot be read; should
+            //  that happen between there and here, SEEN-BY names the
+            //  configured links.
+            //
+            const areaConfig = config.messageNetworks.ftn.areas[message.areaTag];
+            let areaLinks;
+            try {
+                areaLinks = ftnAreaLinks.echoLinksOf(areaConfig);
+            } catch (err) {
+                areaLinks = ftnAreaLinks.configuredEchoLinks(areaConfig);
+            }
             const seenByAdditions = [`${localAddress.net}/${localAddress.node}`].concat(
-                config.messageNetworks.ftn.areas[message.areaTag].uplinks
+                areaLinks
             );
             message.meta.FtnProperty.ftn_seen_by = ftnUtil.getUpdatedSeenByEntries(
                 message.meta.FtnProperty.ftn_seen_by,
@@ -878,7 +892,42 @@ function FTNMessageScanTossModule() {
             areaConfig.uplinks = areaConfig.uplinks.split(' ');
         }
 
-        return Array.isArray(areaConfig.uplinks);
+        if (Array.isArray(areaConfig.uplinks)) {
+            return true;
+        }
+
+        //
+        //  No |uplinks| at all is no configured link, which is how
+        //  auto_area_create writes an area: it is still an area to export
+        //  when a node has subscribed to it (#752). With nobody subscribed
+        //  it stays what it was, an area that is not exported.
+        //
+        if (undefined !== areaConfig.uplinks) {
+            return false;
+        }
+        try {
+            return ftnAreaLinks.hasEchoSubscribers(areaConfig);
+        } catch (err) {
+            return false; //  could not look: echoLinksForScan() says so
+        }
+    };
+
+    //
+    //  The links of an area for a scan that is about to export to them, or
+    //  null when the subscriptions cannot be read. The caller then leaves
+    //  the area for its next pass: going on with the configured links alone
+    //  would move the area's watermark past mail its subscribers never got.
+    //
+    this.echoLinksForScan = function (areaTag, areaConfig) {
+        try {
+            return ftnAreaLinks.echoLinksOf(areaConfig);
+        } catch (err) {
+            Log.warn(
+                { areaTag, error: err.message },
+                'FTN area subscriptions could not be read; area left for the next scan'
+            );
+            return null;
+        }
     };
 
     this.hasValidConfiguration = function ({ shouldLog = false } = {}) {
@@ -6249,15 +6298,15 @@ function FTNMessageScanTossModule() {
                 return cb(null, msgRows);
             });
 
-        const createNewMailBatch = (areaTag, areaConfig, msgRows) => {
+        const createNewMailBatch = (areaTag, areaConfig, msgRows, links) => {
             return {
                 ...self.createEchoMailBatch(
                     msgRows.map(r => ({
                         uuid: r.message_uuid,
-                        uplinks: areaConfig.uplinks,
+                        uplinks: links,
                     })),
                     areaConfig,
-                    areaConfig.uplinks
+                    links
                 ),
                 finish: (err, next) => {
                     if (err) {
@@ -6310,6 +6359,10 @@ function FTNMessageScanTossModule() {
                             if (!self.isAreaConfigValid(areaConfig)) {
                                 return nextArea();
                             }
+                            const links = self.echoLinksForScan(areaTag, areaConfig);
+                            if (!links) {
+                                return nextArea();
+                            }
 
                             getNewMailRows(areaTag, (err, msgRows) => {
                                 if (err) {
@@ -6320,10 +6373,19 @@ function FTNMessageScanTossModule() {
                                 }
 
                                 const areaBatches = [
-                                    self.getPendingEchoMailBatch(areaTag, areaConfig),
+                                    self.getPendingEchoMailBatch(
+                                        areaTag,
+                                        areaConfig,
+                                        links
+                                    ),
                                     msgRows &&
                                         msgRows.length > 0 &&
-                                        createNewMailBatch(areaTag, areaConfig, msgRows),
+                                        createNewMailBatch(
+                                            areaTag,
+                                            areaConfig,
+                                            msgRows,
+                                            links
+                                        ),
                                 ].filter(Boolean);
                                 batches.push(...areaBatches);
 
@@ -6389,7 +6451,7 @@ function FTNMessageScanTossModule() {
     //  silently lose the mail if the edit were a mistake. It is warned about
     //  on every scan instead, since the rows wait for the config to change.
     //
-    this.getPendingEchoMailBatch = function (areaTag, areaConfig) {
+    this.getPendingEchoMailBatch = function (areaTag, areaConfig, links) {
         let rows;
         try {
             rows = msgDb
@@ -6413,7 +6475,7 @@ function FTNMessageScanTossModule() {
             return undefined;
         }
 
-        const configured = areaConfig.uplinks;
+        const configured = links;
         const entries = [];
         const stranded = { uplinks: new Set(), messages: new Set() };
         rows.forEach(row => {
@@ -6634,9 +6696,13 @@ function FTNMessageScanTossModule() {
                 //  this pass, exactly as a new area is -- which is also what
                 //  makes adding an uplink to a live area safe.
                 //
+                const links = self.echoLinksForScan(areaTag, areaConfig);
+                if (!links) {
+                    return nextArea();
+                }
                 const marks = new Map();
                 return async.eachSeries(
-                    areaConfig.uplinks,
+                    links,
                     (uplink, nextUplink) => {
                         const scanToss = relayScanToss(uplink);
                         try {
@@ -6692,7 +6758,7 @@ function FTNMessageScanTossModule() {
                         rows.forEach(row => {
                             const meta = metaByMessageId.get(row.message_id) || {};
                             const targets = self.relayTargetsForMessage(
-                                areaConfig.uplinks,
+                                links,
                                 meta.seenBy || [],
                                 meta.origin,
                                 localAddress
@@ -7875,6 +7941,58 @@ FTNMessageScanTossModule.prototype.logTicForwardingDiagnostics = function () {
     }
 };
 
+//
+//  Links that are not in the configuration (#752) are a second source of
+//  truth, so say at startup that it is there: how many subscriptions the
+//  database adds to the configured links, and which of them are for an area
+//  that is no longer configured. Those are kept, and read by nothing.
+//
+FTNMessageScanTossModule.prototype.logAreaSubscriptionDiagnostics = function () {
+    let subscriptions;
+    let orphans;
+    try {
+        //  message areas only: it is what "oputil mb subs" shows
+        subscriptions = ftnAreaLinks.listSubscriptions({ kind: ftnAreaLinks.Kinds.Echo });
+        if (0 === subscriptions.length) {
+            return;
+        }
+        const config = Config();
+        orphans = subscriptions.filter(s => !ftnAreaLinks.isAreaConfigured(s, config));
+    } catch (err) {
+        Log.warn(
+            { error: err.message },
+            'FTN area subscriptions could not be read; only the configured links are used'
+        );
+        return;
+    }
+
+    const areas = new Set(
+        subscriptions.map(s => `${s.network} ${s.areaTag}`.toLowerCase())
+    );
+    Log.info(
+        {
+            subscriptions: subscriptions.length,
+            areas: areas.size,
+            nodes: new Set(subscriptions.map(s => s.address)).size,
+        },
+        'Message area subscriptions in the database are added to the configured links; see "oputil mb subs list"'
+    );
+
+    if (orphans.length > 0) {
+        const SHOWN = 20;
+        Log.warn(
+            {
+                subscriptions: orphans.length,
+                areas: _.uniq(orphans.map(s => `${s.network}:${s.areaTag}`)).slice(
+                    0,
+                    SHOWN
+                ),
+            },
+            'Message area subscriptions for areas that are not configured are kept but not used; "oputil mb subs prune" removes them'
+        );
+    }
+};
+
 FTNMessageScanTossModule.prototype.logOutboundSpoolDiagnostics = function () {
     const networks = this.getNetworks();
     const defaultNetwork = this.getConfiguredDefaultNetwork();
@@ -7969,6 +8087,7 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
     this.hasValidConfiguration({ shouldLog: true }); //  just check and log
     this.logOutboundSpoolDiagnostics();
     this.logTicForwardingDiagnostics();
+    this.logAreaSubscriptionDiagnostics();
 
     //  Refresh cached top-level module config when config.hjson is hot-reloaded
     this._onConfigChanged = () => {
@@ -7997,6 +8116,7 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
         //  network and leave mail behind in the previous directory.
         this.logOutboundSpoolDiagnostics();
         this.logTicForwardingDiagnostics();
+        this.logAreaSubscriptionDiagnostics();
     };
     Events.on(Events.getSystemEvents().ConfigChanged, this._onConfigChanged);
 
@@ -8407,21 +8527,12 @@ const IMPORT_WATCHDOG_MS = 5 * 60 * 1000;
 //
 const ScanToss = {
     Export: 'ftn_bso',
-    Relay: 'ftn_bso_relay',
+    Relay: ftnAreaLinks.RELAY_SCAN_TOSS,
 };
 
-//
-//  The relay watermark is per (area, destination), not per area.
-//
-//  A single watermark for the whole area means one unreachable uplink holds it
-//  back for all of them: every pass then re-selects a set that only grows, and
-//  re-sends all of it to the uplinks that are working. A dead point would
-//  quietly turn into an ever-larger duplicate feed for everyone else. Each
-//  destination tracks its own progress instead.
-//
-function relayScanToss(uplink) {
-    return `${ScanToss.Relay}:${uplink}`;
-}
+//  The relay watermark is per (area, destination): see ftn_area_links.js,
+//  which also clears it when a subscribed link goes.
+const relayScanToss = ftnAreaLinks.relayScanToss;
 
 const EXPORT_WATCHDOG_MS = 10 * 60 * 1000;
 
@@ -9163,12 +9274,17 @@ FTNMessageScanTossModule.prototype.record = function (message) {
         if (!this.isAreaConfigValid(areaConfig)) {
             return;
         }
+        //  left to the export scan, which finds the message unexported
+        const links = this.echoLinksForScan(message.areaTag, areaConfig);
+        if (!links) {
+            return;
+        }
 
         if (this.exportingStart()) {
             this.exportEchoMailMessagesToUplinks(
                 [message.messageUuid],
                 areaConfig,
-                areaConfig.uplinks,
+                links,
                 err => {
                     this.exportingEnd(() => exportLog(err));
                 }

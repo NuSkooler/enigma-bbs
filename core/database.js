@@ -848,6 +848,9 @@ const DB_INIT_TABLE = {
                 UNIQUE(timestamp, user_id, session_id, log_name)
             );
         `);
+
+        //  links of FTN areas that are not in the configuration (#752)
+        require('./ftn_area_links.js').createTable(dbs.system);
     },
 
     user: () => {

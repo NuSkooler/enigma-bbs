@@ -10,6 +10,7 @@ const {
     initConfigAndDatabases,
     getAnswers,
     writeConfig,
+    argvOptions,
 } = require('./oputil_common.js');
 
 const getHelpFor = require('./oputil_help.js').getHelpFor;
@@ -942,6 +943,195 @@ const postMessage = () => {
     );
 };
 
+//
+//  oputil mb subs list [--network NAME] [--area TAG] [--address ADDR]
+//  oputil mb subs rm NETWORK AREA_TAG ADDRESS [--yes]
+//  oputil mb subs prune [--yes]
+//
+//  The links of message areas that are in the database, not in config.hjson
+//  (core/ftn_area_links.js): nodes that subscribed themselves. Showing them
+//  here is what keeps that second source of truth in view; removing one also
+//  clears what the tosser kept for the link.
+//
+function subscriptions() {
+    const sub = argv._[2];
+    if (!['list', 'rm', 'remove', 'prune'].includes(sub)) {
+        return printUsageAndSetExitCode(getHelpFor('MessageBase'), ExitCodes.BAD_ARGS);
+    }
+    if (['rm', 'remove'].includes(sub) && argv._.length < 6) {
+        return printUsageAndSetExitCode(getHelpFor('MessageBase'), ExitCodes.BAD_ARGS);
+    }
+
+    initConfigAndDatabases(err => {
+        if (err) {
+            console.error(err.message);
+            process.exitCode = ExitCodes.ERROR;
+            return;
+        }
+
+        const ftnAreaLinks = require('../ftn_area_links.js');
+        const sysConfig = require('../../core/config.js').get();
+        const kind = ftnAreaLinks.Kinds.Echo;
+        const describe = s => `${s.address} in ${s.areaTag} (${s.network})`;
+        const cleared = r => {
+            if (r.stillConfigured) {
+                return 'the address is also in the configured uplinks, so the link stays';
+            }
+            if (0 === r.areas) {
+                return 'the area is not configured, so there was no relay watermark or owed mail to find: what is left is cleared if the node subscribes again';
+            }
+            return `relay watermarks cleared: ${r.watermarks}, messages no longer owed: ${r.pending}`;
+        };
+
+        try {
+            if ('list' === sub) {
+                const filter = { kind };
+                if (undefined !== argv.network) {
+                    filter.network = String(argv.network);
+                }
+                if (undefined !== argv.area) {
+                    filter.areaTag = String(argv.area);
+                }
+                if (undefined !== argv.address) {
+                    filter.address = String(argv.address);
+                }
+
+                const rows = ftnAreaLinks.listSubscriptions(filter);
+                if (0 === rows.length) {
+                    console.info('No message area subscriptions.');
+                    return;
+                }
+
+                const width = (name, min) =>
+                    Math.max(min, ...rows.map(r => String(r[name]).length)) + 2;
+                const w = {
+                    network: width('network', 7),
+                    areaTag: width('areaTag', 4),
+                    address: width('address', 7),
+                };
+                console.info(
+                    `${'Network'.padEnd(w.network)}${'Area'.padEnd(
+                        w.areaTag
+                    )}${'Address'.padEnd(w.address)}${'Added'.padEnd(18)}By`
+                );
+                let orphans = 0;
+                rows.forEach(r => {
+                    const configured = ftnAreaLinks.isAreaConfigured(r, sysConfig);
+                    if (!configured) {
+                        orphans++;
+                    }
+                    const added = moment(r.addedTimestamp);
+                    console.info(
+                        `${r.network.padEnd(w.network)}${r.areaTag.padEnd(
+                            w.areaTag
+                        )}${r.address.padEnd(w.address)}${(added.isValid()
+                            ? added.format('YYYY-MM-DD HH:mm')
+                            : '-'
+                        ).padEnd(18)}${r.addedBy}${
+                            configured ? '' : '  [area not configured]'
+                        }`
+                    );
+                });
+                console.info('');
+                console.info(
+                    `${rows.length} ${
+                        1 === rows.length ? 'subscription' : 'subscriptions'
+                    }, added to the uplinks configured for each area.`
+                );
+                if (orphans > 0) {
+                    console.info(
+                        `${orphans} ${
+                            1 === orphans ? 'is' : 'are'
+                        } for an area that is not configured: kept, but not used.`
+                    );
+                    console.info('"oputil mb subs prune --yes" removes those.');
+                }
+                return;
+            }
+
+            if ('prune' === sub) {
+                const orphans = ftnAreaLinks.orphanSubscriptions(
+                    { kind },
+                    { config: sysConfig }
+                );
+                if (0 === orphans.length) {
+                    console.info('Every subscription is for a configured area.');
+                    return;
+                }
+                orphans.forEach(s => {
+                    if (!argv.yes) {
+                        console.info(`Would remove ${describe(s)}`);
+                        return;
+                    }
+                    const result = ftnAreaLinks.removeSubscription(s, {
+                        config: sysConfig,
+                    });
+                    console.info(`Removed ${describe(s)}`);
+                    console.info(`  ${cleared(result)}`);
+                });
+                if (!argv.yes) {
+                    console.info('');
+                    console.info('Nothing was removed. Run again with --yes to remove.');
+                }
+                return;
+            }
+
+            //
+            //  rm NETWORK AREA_TAG ADDRESS, as typed: minimist makes a
+            //  number of a positional that looks like one, and an area tag
+            //  such as 0420 would arrive as 420.
+            //
+            const typed = require('minimist')(
+                process.argv.slice(2),
+                Object.assign({}, argvOptions, {
+                    string: (argvOptions.string || []).concat('_'),
+                })
+            )._;
+            const target = {
+                kind,
+                network: String(typed[3]),
+                areaTag: String(typed[4]),
+                address: String(typed[5]),
+            };
+            const found = ftnAreaLinks.listSubscriptions(target);
+            if (0 === found.length) {
+                console.error(
+                    `No subscription of ${target.address} to ${target.areaTag} (${target.network}).`
+                );
+                if (
+                    ftnAreaLinks
+                        .localEchoAreasFor(target.network, target.areaTag, sysConfig)
+                        .some(([, areaConfig]) =>
+                            ftnAreaLinks.isConfiguredEchoLink(areaConfig, target.address)
+                        )
+                ) {
+                    console.error(
+                        'The address is among the uplinks configured for the area: edit the configuration to remove it.'
+                    );
+                }
+                process.exitCode = ExitCodes.ERROR;
+                return;
+            }
+
+            if (!argv.yes) {
+                console.info(`Would remove ${describe(found[0])}`);
+                console.info('');
+                console.info('Nothing was removed. Run again with --yes to remove.');
+                return;
+            }
+
+            const result = ftnAreaLinks.removeSubscription(found[0], {
+                config: sysConfig,
+            });
+            console.info(`Removed ${describe(found[0])}`);
+            console.info(`  ${cleared(result)}`);
+        } catch (e) {
+            console.error(e.message);
+            process.exitCode = ExitCodes.ERROR;
+        }
+    });
+}
+
 function handleMessageBaseCommand() {
     function errUsage() {
         return printUsageAndSetExitCode(getHelpFor('MessageBase'), ExitCodes.ERROR);
@@ -956,6 +1146,8 @@ function handleMessageBaseCommand() {
     return (
         {
             areafix: areaFix,
+            subs: subscriptions,
+            subscriptions,
             'import-areas': importAreas,
             'auto-areas': autoAreas,
             'qwk-dump': dumpQWKPacket,
