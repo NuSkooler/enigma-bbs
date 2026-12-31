@@ -3078,6 +3078,14 @@ function FTNMessageScanTossModule() {
                                             return callback(null);
                                         }
                                     );
+                                } else if (ErrorCodes.DoesNotExist !== err.code) {
+                                    //
+                                    //  The lookup itself failed (a locked or
+                                    //  damaged user database): the user may
+                                    //  well exist, so the packet fails and is
+                                    //  kept, as it always did.
+                                    //
+                                    return callback(err);
                                 } else {
                                     //
                                     //  Nobody here has that name. It is

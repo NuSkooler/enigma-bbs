@@ -24,6 +24,7 @@ const moment = require('moment');
 
 const configModule = require('../core/config.js');
 const loggerModule = require('../core/logger.js');
+const { Errors } = require('../core/enig_error.js');
 
 const LOCAL = { zone: 21, net: 1, node: 121, point: 0 };
 const HUB = { zone: 21, net: 1, node: 100, point: 0 };
@@ -152,7 +153,10 @@ describe('ftn_bso — importMailToArea', function () {
         };
         User.getUserIdAndNameByLookup = (lookup, cb) => {
             const u = users[String(lookup).toLowerCase()];
-            return u ? cb(null, u.id, u.name) : cb(new Error(`No user "${lookup}"`));
+            //  as the real lookups answer for a name they do not find
+            return u
+                ? cb(null, u.id, u.name)
+                : cb(Errors.DoesNotExist(`No user "${lookup}"`));
         };
         User.getUserName = (userId, cb) => {
             const u = Object.values(users).find(x => x.id === userId);

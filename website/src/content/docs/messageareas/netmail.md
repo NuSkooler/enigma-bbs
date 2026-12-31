@@ -102,6 +102,7 @@ nodes: {
 ````
 
 If no configured network claims the destination's zone, the message is refused rather than sent from an unrelated address.
+
 ## NetMail For A User That Does Not Exist
 
 NetMail for the board is delivered to the local user it names. A name that is not a user's can be given to one with `aliases`:

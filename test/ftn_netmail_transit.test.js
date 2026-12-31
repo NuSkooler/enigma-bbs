@@ -24,6 +24,7 @@ const Database = require('better-sqlite3');
 
 const configModule = require('../core/config.js');
 const loggerModule = require('../core/logger.js');
+const { Errors } = require('../core/enig_error.js');
 
 const LOCAL = { zone: 21, net: 1, node: 121, point: 0 };
 const HUB = { zone: 21, net: 1, node: 100, point: 0 };
@@ -150,10 +151,22 @@ describe('ftn_bso — NetMail in transit (#1463)', function () {
             getUserIdAndNameByLookup: User.getUserIdAndNameByLookup,
             getUserName: User.getUserName,
         };
-        User.getUserIdAndNameByLookup = (lookup, cb) =>
-            'sysop' === String(lookup).toLowerCase()
-                ? cb(null, User.RootUserID, 'SysOp')
-                : cb(new Error(`No user "${lookup}"`));
+        //  as the real lookups do: Errors.DoesNotExist for a name they do
+        //  not find, the database's own error when the lookup fails
+        User.getUserIdAndNameByLookup = (lookup, cb) => {
+            const name = String(lookup).toLowerCase();
+            if ('sysop' === name) {
+                return cb(null, User.RootUserID, 'SysOp');
+            }
+            if ('locked out' === name) {
+                return cb(
+                    Object.assign(new Error('database is locked'), {
+                        code: 'SQLITE_BUSY',
+                    })
+                );
+            }
+            return cb(Errors.DoesNotExist(`No user "${lookup}"`));
+        };
         User.getUserName = (userId, cb) => cb(null, 'SysOp');
     });
 
@@ -1143,6 +1156,23 @@ describe('ftn_bso — NetMail in transit (#1463)', function () {
             assert.ok(!err, err && err.message);
             assert.equal(stats.noAddresseeCount, 0);
             assert.deepEqual(subjects(), [m.subject]);
+        });
+
+        it('fails the packet when the lookup itself fails', async () => {
+            //  a locked user database says nothing about who exists
+            const first = forUs('first good', 'SysOp');
+            const busy = forUs('lookup fails', 'Locked Out');
+
+            const { err, stats } = await importPacket(
+                writePacket(HUB, [first, busy], HUB_PASSWORD)
+            );
+
+            assert.ok(err, 'the packet fails');
+            assert.equal(err.code, 'SQLITE_BUSY');
+            assert.equal(stats.noAddresseeCount, 0);
+            assert.equal(stats.areaFail.private_mail, 1);
+            assert.deepEqual(noAddressee(), []);
+            assert.ok(warned(/import reported 1 error/));
         });
 
         it('keeps a copy of the packet, under its own name, and imports the others', async () => {
