@@ -56,7 +56,7 @@
         "follow-redirects": "^1.16.2",
         "fs-extra": "^11.3.5",
         "glkote-term": "^0.4.4",
-        "glob": "^14.0.7",
+        "glob": "^15.0.14",
         "graceful-fs": "^4.2.11",
         "hashids": "^2.3.0",
         "hjson": "3.2.2",

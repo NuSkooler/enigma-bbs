@@ -185,6 +185,34 @@ describe('user name and real name lookups', function () {
             await assertFinds('getUserIdAndNameByLookup', 'BOB', 'Bob');
             await assertFinds('getUserIdAndNameByLookup', 'real sysop', 'SysOp');
         });
+
+        //  #1485: "not found" from the real name must not hide a database
+        //  error from the user name lookup
+        it('passes on a user name lookup error other than "not found"', async () => {
+            const prev = User.getUserIdAndName;
+            let realNameAsked = false;
+            const prevReal = User.getUserIdAndNameByRealName;
+            User.getUserIdAndName = (name, cb) => {
+                const err = new Error('database is locked');
+                err.code = 'SQLITE_BUSY';
+                return cb(err);
+            };
+            User.getUserIdAndNameByRealName = (name, cb) => {
+                realNameAsked = true;
+                return prevReal(name, cb);
+            };
+            try {
+                const err = await new Promise(done =>
+                    User.getUserIdAndNameByLookup('nobody here', err => done(err))
+                );
+                assert.ok(err);
+                assert.equal(err.code, 'SQLITE_BUSY');
+                assert.equal(realNameAsked, false);
+            } finally {
+                User.getUserIdAndName = prev;
+                User.getUserIdAndNameByRealName = prevReal;
+            }
+        });
     });
     describe('email recipients (resolveEmailLocalPart())', () => {
         const resolve = localPart =>
