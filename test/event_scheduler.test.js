@@ -16,6 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const later = require('@breejs/later');
+const pty = require('node-pty');
 
 const configModule = require('../core/config.js');
 const loggerModule = require('../core/logger.js');
@@ -570,6 +571,49 @@ describe('event scheduler', function () {
             } finally {
                 seen.stop();
             }
+        });
+
+        it('leaves a clean exit alone when the stop comes just after it (#1473)', async function () {
+            if ('win32' === process.platform) {
+                this.skip();
+            }
+            await start({
+                t: { action: `@execute:${process.execPath}`, args: ['-e', ''] },
+            });
+
+            //  stop the run right after the scheduler sees the exit, in the
+            //  turn before its finish runs: node-pty calls exit listeners in
+            //  the order they were added, and the scheduler's comes first
+            const originalSpawn = pty.spawn;
+            let proc;
+            pty.spawn = (...args) => {
+                proc = originalSpawn.apply(pty, args);
+                return proc;
+            };
+            try {
+                scheduler.runNow('t');
+            } finally {
+                pty.spawn = originalSpawn;
+            }
+
+            let stopped = null;
+            proc.onExit(() => {
+                try {
+                    stopped = scheduler.stop('t', { byUser: 'sysop' });
+                } catch (e) {
+                    stopped = e;
+                }
+            });
+
+            await until(() => scheduler.listTasks()[0].lastRun);
+
+            //  still running then, so stop() did reach the run
+            assert.equal(stopped, 'killed');
+            const { lastRun } = scheduler.listTasks()[0];
+            assert.equal(lastRun.ok, true, `the run failed: ${lastRun.error}`);
+            assert.equal(lastRun.error, null);
+            assert.equal(lastRun.exitCode, 0);
+            assert.equal(lastRun.stoppedBy, null);
         });
 
         it('abandons a running @method, frees the task, and ignores its late callback', async () => {

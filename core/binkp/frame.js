@@ -9,7 +9,7 @@ const MAX_FRAME_PAYLOAD = 0x7fff; // 32,767 bytes
 //
 //  Push raw TCP chunks via push(); emits 'frame' events:
 //    { type: 'command', cmd: <number>, arg: <string> }
-//    { type: 'data',    data: <Buffer> }          (data.length === 0 → EOF)
+//    { type: 'data',    data: <Buffer> }          (may be empty; see EOF_FRAME)
 //
 class FrameParser extends EventEmitter {
     constructor() {
@@ -39,7 +39,7 @@ class FrameParser extends EventEmitter {
                     size > 1 ? payload.slice(1).toString('utf8').replace(/\0+$/, '') : '';
                 this.emit('frame', { type: 'command', cmd, arg });
             } else {
-                // data frame; size === 0 means EOF
+                // data frame; may be empty (see EOF_FRAME)
                 this.emit('frame', { type: 'data', data: payload });
             }
         }
@@ -68,7 +68,12 @@ function buildDataFrame(data) {
     return Buffer.concat([header, data]);
 }
 
-// Zero-length data frame signals end of file stream
+//  The empty data frame (SIZE 0). FTS-1026 sec. 2.2 calls it obsolete: it
+//  SHOULD NOT be sent, and a receiver drops it. Old mailers, 0.7.0 and
+//  earlier ENiGMA among them, send one after every file, so it is still
+//  received. We send one only as the sole frame of a transfer that carries
+//  no data -- a 0-byte file -- as binkd does, never after a file's data
+//  (#1479).
 const EOF_FRAME = Buffer.from([0x00, 0x00]);
 
 module.exports = {

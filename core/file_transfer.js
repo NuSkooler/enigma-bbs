@@ -815,21 +815,27 @@ exports.getModule = class TransferFileModule extends MenuModule {
 
             const exitInfo = { cmd, exitCode, signal };
 
-            //
-            //  A failure the caller is still connected for: their side may
-            //  still be sending, so the menu does not get its input back --
-            //  and nothing that follows gets to take it over -- until that
-            //  has stopped. See drainCallerAfterFailedTransfer().
-            //
-            const callerConnected = !hangupWatch.hungUp && !this.client.clientEnded;
-            if (err && callerConnected && !this.pipeRestored) {
-                return this.drainCallerAfterFailedTransfer(cmd, reason, () =>
-                    cb(err, exitInfo)
-                );
-            }
+            //  node-pty often reports the exit from inside its native callback,
+            //  where Node drops an exception (DEP0168) rather than raising it:
+            //  one thrown by |cb| or what it calls would vanish, and the caller
+            //  would never hear back. Report the exit from a fresh turn instead.
+            setImmediate(() => {
+                //
+                //  A failure the caller is still connected for: their side may
+                //  still be sending, so the menu does not get its input back --
+                //  and nothing that follows gets to take it over -- until that
+                //  has stopped. See drainCallerAfterFailedTransfer().
+                //
+                const callerConnected = !hangupWatch.hungUp && !this.client.clientEnded;
+                if (err && callerConnected && !this.pipeRestored) {
+                    return this.drainCallerAfterFailedTransfer(cmd, reason, () =>
+                        cb(err, exitInfo)
+                    );
+                }
 
-            this.restorePipeAfterExternalProc();
-            return cb(err, exitInfo);
+                this.restorePipeAfterExternalProc();
+                return cb(err, exitInfo);
+            });
         });
     }
 
