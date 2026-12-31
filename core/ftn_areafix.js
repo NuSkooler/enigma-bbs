@@ -194,8 +194,6 @@ function passwordOf(entry) {
     return _.isString(password) && password.trim().length > 0 ? password.trim() : null;
 }
 
-const digestOf = text => crypto.createHash('sha256').update(text, 'utf8').digest();
-
 //  true when some node may send requests: the robot is in use
 function isInUse(nodes) {
     return (
@@ -224,12 +222,13 @@ function passwordMatches(entry, given) {
     const first = String(given || '')
         .trim()
         .split(/\s+/)[0];
+    //  the same length first: timingSafeEqual() takes nothing else
+    const offered = Buffer.from(first.toLowerCase(), 'utf8');
+    const wanted = Buffer.from(expected.toLowerCase(), 'utf8');
     return (
-        first.length > 0 &&
-        crypto.timingSafeEqual(
-            digestOf(first.toLowerCase()),
-            digestOf(expected.toLowerCase())
-        )
+        offered.length > 0 &&
+        offered.length === wanted.length &&
+        crypto.timingSafeEqual(offered, wanted)
     );
 }
 
