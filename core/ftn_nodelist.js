@@ -26,17 +26,18 @@
 //    archive the configured archivers can extract (NODELIST.Z38, an infopack
 //    ZIP with the list among other files). Only files and members with the
 //    configured names are opened, within fixed limits.
-//  - A file is a list when its first line says so with a day that exists
-//    and is not in the future, and the CRC that line states is the list's.
-//    A NODEDIFF is not a list, and is not applied.
+//  - A file is a list when its first line says so with a day that exists,
+//    and the CRC that line states is the list's. A NODEDIFF is not a list,
+//    and is not applied. A list dated ahead of the clock waits for its day.
 //  - What each file holds is remembered until the file changes, so after
-//    the first run only new files are opened.
+//    the first run only new files are opened. A list that turns out damaged
+//    is remembered too, and the next newest is taken.
 //  - A network whose areas have no list left (emptied at New Year, say)
 //    keeps the entries of its last compiled list.
 //
 //  Compiled by a scheduled event (compileNodelistsScheduledEvent, in the
-//  default eventScheduler.events), which costs a few milliseconds when
-//  nothing changed. It is informational only: nothing here takes part in
+//  default eventScheduler.events), which opens no file when nothing
+//  changed. It is informational only: nothing here takes part in
 //  routing.
 //
 //  * FTS-5000.005, The Distribution Nodelist @ http://ftsc.org/docs/fts-5000.005
@@ -135,6 +136,9 @@ const SCHEMA = `
 `;
 
 let compiling = null;
+//  the lines of the last scheduled run, so that what stays the same from
+//  run to run ("no list in ...") is logged once and not every hour
+let lastEventLines = new Set();
 let tempSession = null;
 
 function createSchema(db) {
@@ -217,12 +221,19 @@ function nameMatches(name, patterns) {
     return patterns.some(re => re.test(base));
 }
 
-//  true for a |day| of |year| no later than |now| plus the tolerance
-function isPlausibleDate(year, day, now) {
+//  true for a |day| that |year| has
+function isRealDay(year, day) {
     const leap = (0 === year % 4 && 0 !== year % 100) || 0 === year % 400;
-    if (year < 1984 || day < 1 || day > (leap ? 366 : 365)) {
-        return false;
-    }
+    return year >= 1984 && day >= 1 && day <= (leap ? 366 : 365);
+}
+
+//
+//  true for a list dated no later than |now| plus the tolerance. Asked when
+//  the newest list is picked, at every run, and not when a file is read:
+//  what a file holds is remembered, and a list refused for its date today
+//  is a good list once its day has come.
+//
+function isDue(year, day, now) {
     const listDay = Date.UTC(year, 0, day);
     const limit = now.getTime() + FUTURE_TOLERANCE_DAYS * 24 * 60 * 60 * 1000;
     return listDay <= limit;
@@ -230,11 +241,11 @@ function isPlausibleDate(year, day, now) {
 
 //
 //  { year, day, title, crc } from the first lines of a list, or null. It is
-//  a list when the first line is the one FTS-5000 gives it, the day exists
-//  and is not in the future, and what follows is not an edit command: a
-//  NODEDIFF begins with the first line of the list it changes.
+//  a list when the first line is the one FTS-5000 gives it, the day exists,
+//  and what follows is not an edit command: a NODEDIFF begins with the first
+//  line of the list it changes. Whether the day has come is isDue()'s.
 //
-function parseHeader(buf, now = new Date()) {
+function parseHeader(buf) {
     const lines = iconv.decode(buf, 'cp437').split(/\r\n|\n|\r/);
     const first = lines[0] || '';
     if (!first.startsWith(';')) {
@@ -247,7 +258,7 @@ function parseHeader(buf, now = new Date()) {
     }
     const year = parseInt(yearMatch[1], 10);
     const day = parseInt(dayMatch[1], 10);
-    if (!isPlausibleDate(year, day, now)) {
+    if (!isRealDay(year, day)) {
         return null;
     }
     const second = lines.slice(1).find(l => l.trim().length > 0);
@@ -484,15 +495,18 @@ async function areaFiles(areas) {
 //
 //  [{ member, year, day, title, crc }] for one file of the file base. What a
 //  file holds is remembered until the file changes, and so is a failure to
-//  read it: it is reported once, not at every run.
+//  read it: it is reported once, not at every run. |force| reads the file
+//  again whatever is remembered of it.
 //
-async function listsInFile(entry, patterns, namesKey, now, progress) {
+async function listsInFile(entry, patterns, namesKey, force, progress) {
     const d = getDb();
-    const cached = d
-        .prepare(
-            'SELECT signature, lists FROM file_seen WHERE file_id = ? AND names = ?;'
-        )
-        .get(entry.fileId, namesKey);
+    const cached = force
+        ? null
+        : d
+              .prepare(
+                  'SELECT signature, lists FROM file_seen WHERE file_id = ? AND names = ?;'
+              )
+              .get(entry.fileId, namesKey);
     if (cached && cached.signature === entry.signature) {
         return JSON.parse(cached.lists);
     }
@@ -503,7 +517,7 @@ async function listsInFile(entry, patterns, namesKey, now, progress) {
         lists = await withListFiles(entry, patterns, null, files =>
             files
                 .map(({ member, path }) => {
-                    const header = parseHeader(readHead(path), now);
+                    const header = parseHeader(readHead(path));
                     return header ? Object.assign({ member }, header) : null;
                 })
                 .filter(Boolean)
@@ -517,6 +531,31 @@ async function listsInFile(entry, patterns, namesKey, now, progress) {
         VALUES (?, ?, ?, ?, ?);`
     ).run(entry.fileId, namesKey, entry.signature, JSON.stringify(lists), error);
     return lists;
+}
+
+//
+//  Remembers that |member| of a file is no list after all (its CRC is wrong,
+//  it holds no entries), so that it is neither picked nor reported again
+//  until the file changes.
+//
+function forgetList(cand, reason) {
+    const d = getDb();
+    const row = d
+        .prepare('SELECT lists FROM file_seen WHERE file_id = ? AND names = ?;')
+        .get(cand.entry.fileId, cand.namesKey);
+    const lists = (row ? JSON.parse(row.lists) : []).filter(
+        l => l.member !== cand.member
+    );
+    d.prepare(
+        `REPLACE INTO file_seen (file_id, names, signature, lists, error)
+        VALUES (?, ?, ?, ?, ?);`
+    ).run(
+        cand.entry.fileId,
+        cand.namesKey,
+        cand.entry.signature,
+        JSON.stringify(lists),
+        reason
+    );
 }
 
 function displayText(s) {
@@ -649,48 +688,56 @@ function parseList(text) {
     return entries;
 }
 
-function newer(a, b) {
-    if (!b) {
-        return true;
-    }
+//  newest first: by the list's date, then by the file's ID
+function byNewest(a, b) {
     const ka = a.year * 1000 + a.day;
     const kb = b.year * 1000 + b.day;
-    return ka !== kb ? ka > kb : a.entry.fileId > b.entry.fileId;
+    return ka !== kb ? kb - ka : b.entry.fileId - a.entry.fileId;
 }
 
-//  The newest list for |spec| ({ areas, fileNames }) in the file base
-async function findNewest(spec, now, progress) {
+//
+//  The lists for |spec| ({ areas, fileNames }) in the file base whose day
+//  has come, newest first.
+//
+async function findLists(spec, now, force, progress) {
     const { globToRegExp } = require('./area_info_pack.js');
     const patterns = spec.fileNames.map(globToRegExp);
     const namesKey = JSON.stringify(spec.fileNames.map(n => n.toLowerCase()).sort());
 
-    let best = null;
+    const found = [];
     for (const entry of await areaFiles(spec.areas)) {
-        for (const l of await listsInFile(entry, patterns, namesKey, now, progress)) {
-            const cand = Object.assign({ entry, patterns }, l);
-            if (newer(cand, best)) {
-                best = cand;
+        for (const l of await listsInFile(entry, patterns, namesKey, force, progress)) {
+            if (isDue(l.year, l.day, now)) {
+                found.push(Object.assign({ entry, patterns, namesKey }, l));
             }
         }
     }
-    return best;
+    return found.sort(byNewest);
 }
 
-//  The text of the list |best| points at, read again from its file
-function readList(best) {
-    return withListFiles(best.entry, best.patterns, best.member, files => {
-        const file = files.find(f => f.member === best.member);
+//  what makes a file no list for as long as it does not change
+class NotAList extends Error {}
+
+//  The entries of the list |cand| points at, read again from its file
+async function readList(cand) {
+    const text = await withListFiles(cand.entry, cand.patterns, cand.member, files => {
+        const file = files.find(f => f.member === cand.member);
         if (!file) {
-            throw new Error(`${best.member} is gone from ${best.entry.fileName}`);
+            throw new Error(`${cand.member} is gone from ${cand.entry.fileName}`);
         }
         const buf = fs.readFileSync(file.path);
-        if (!hasValidCrc(buf, best.crc)) {
-            throw new Error(
-                `${best.member} does not have the CRC its first line states: damaged or cut short`
+        if (!hasValidCrc(buf, cand.crc)) {
+            throw new NotAList(
+                `${cand.member} does not have the CRC its first line states: damaged or cut short`
             );
         }
         return iconv.decode(buf, 'cp437');
     });
+    const entries = parseList(text);
+    if (0 === entries.length) {
+        throw new NotAList(`${cand.member} holds no entries`);
+    }
+    return entries;
 }
 
 function storeList(network, best, entries) {
@@ -740,9 +787,10 @@ function isCompiled(prev, best) {
 }
 
 //
-//  Compiles every configured network. Options: force (re-read the lists even
-//  if the newest is the one already compiled), progress (fn(line)), now (a
-//  Date, for the check on a list's date). Resolves to the summary lines.
+//  Compiles every configured network. Options: force (open every file and
+//  read the newest list again, whatever is remembered and whichever is
+//  compiled), progress (fn(line)), now (a Date, for the check on a list's
+//  date). Resolves to the summary lines.
 //
 async function compile(options = {}) {
     const lines = [];
@@ -778,43 +826,56 @@ async function compile(options = {}) {
 
     for (const [network, spec] of Object.entries(configured)) {
         const label = `${network} ${LIST}`;
-        const best = await findNewest(spec, now, progress);
+        const lists = await findLists(spec, now, !!options.force, progress);
         const prev = d
             .prepare('SELECT * FROM source WHERE network = ? AND list = ?;')
             .get(network, LIST);
 
-        if (!best) {
+        //
+        //  The newest list that can be read. One that cannot is passed over
+        //  for the next newest: a list cut short in transit must not hold
+        //  back the good one before it.
+        //
+        let settled = false;
+        for (const cand of lists) {
+            if (!options.force && isCompiled(prev, cand)) {
+                progress(
+                    `${label}: day ${cand.day}/${cand.year}, unchanged (${prev.entries} entries)`
+                );
+                settled = true;
+                break;
+            }
+
+            let entries;
+            try {
+                entries = await readList(cand);
+            } catch (err) {
+                progress(
+                    `${label}: ${cand.entry.fileName} not readable (${err.message})`
+                );
+                if (err instanceof NotAList) {
+                    //  it stays that way until the file changes: said once
+                    forgetList(cand, err.message);
+                }
+                continue;
+            }
+            storeList(network, cand, entries);
+            progress(
+                `${label}: day ${cand.day}/${cand.year} from ${cand.entry.areaTag}/${cand.entry.fileName}` +
+                    (cand.member !== cand.entry.fileName ? ` (${cand.member})` : '') +
+                    `, ${entries.length} entries`
+            );
+            settled = true;
+            break;
+        }
+
+        if (!settled) {
             progress(
                 prev
                     ? `${label}: no list in ${spec.areas.join(', ')}, keeping day ${prev.day}/${prev.year} (${prev.entries} entries)`
                     : `${label}: no list in ${spec.areas.join(', ')}`
             );
-            continue;
         }
-        if (!options.force && isCompiled(prev, best)) {
-            progress(
-                `${label}: day ${best.day}/${best.year}, unchanged (${prev.entries} entries)`
-            );
-            continue;
-        }
-
-        let entries;
-        try {
-            entries = parseList(await readList(best));
-        } catch (err) {
-            progress(`${label}: ${best.entry.fileName} not readable (${err.message})`);
-            continue;
-        }
-        if (0 === entries.length) {
-            progress(`${label}: ${best.entry.fileName} holds no entries, ignored`);
-            continue;
-        }
-        storeList(network, best, entries);
-        progress(
-            `${label}: day ${best.day}/${best.year} from ${best.entry.areaTag}/${best.entry.fileName}` +
-                (best.member !== best.entry.fileName ? ` (${best.member})` : '') +
-                `, ${entries.length} entries`
-        );
     }
 
     forgetFilesThatLeft(d);
@@ -868,7 +929,8 @@ function compileNodelistsScheduledEvent(args, cb) {
             log().warn({ error: err.message }, 'Nodelist compile failed');
             return cb(err);
         }
-        const changed = lines.filter(l => !/unchanged/.test(l));
+        const changed = lines.filter(l => !/unchanged/.test(l) && !lastEventLines.has(l));
+        lastEventLines = new Set(lines);
         if (changed.length > 0) {
             log().info({ lines: changed }, 'Nodelists compiled');
         }
@@ -1052,5 +1114,6 @@ module.exports = {
     getInternetInfo,
     parseList,
     parseHeader,
+    isDue,
     crc16,
 };

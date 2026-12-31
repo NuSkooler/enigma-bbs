@@ -97,19 +97,26 @@ describe('ftn_nodelist — the parser (FTS-5000, FTS-5002)', () => {
         );
     });
 
-    it('does not take a day that does not exist, or one in the future, for a list', () => {
+    it('does not take a day that does not exist for a list', () => {
         const at = (day, year) =>
-            nodelist.parseHeader(Buffer.from(header('fsxNet', day, year)), NOW);
+            nodelist.parseHeader(Buffer.from(header('fsxNet', day, year)));
         assert.equal(at(0), null);
         assert.equal(at(367), null);
         assert.equal(at(999, 2099), null);
         assert.equal(at(366, 2025), null, '2025 is not a leap year');
         assert.equal(at(366, 2024).day, 366);
         assert.equal(at(100, 1970), null);
+        //  a day still to come is a list all the same: see isDue()
+        assert.equal(at(357).day, 357);
+    });
+
+    it('says whether the day of a list has come', () => {
         //  20 December 2026 is day 354: a hub east of here is a day ahead
-        assert.equal(at(356).day, 356);
-        assert.equal(at(357), null);
-        assert.equal(at(1, 2027), null);
+        assert.equal(nodelist.isDue(2026, 354, NOW), true);
+        assert.equal(nodelist.isDue(2026, 356, NOW), true);
+        assert.equal(nodelist.isDue(2026, 357, NOW), false);
+        assert.equal(nodelist.isDue(2027, 1, NOW), false);
+        assert.equal(nodelist.isDue(2025, 365, NOW), true);
     });
 
     it('does not take a NODEDIFF for a list', () => {
@@ -608,10 +615,16 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
             header('fsxNet', 341) + ';S nothing but comments\r\n'
         );
 
-        const lines = await compile();
+        let lines = await compile();
 
         assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
-        assert.match(lines.join('\n'), /FSXNET\.341 holds no entries, ignored/);
+        assert.match(lines.join('\n'), /FSXNET\.341 not readable \(.*holds no entries/);
+
+        //  said once
+        lines = await compile();
+        assert.deepEqual(lines, [
+            'fsxnet nodelist: day 338/2026, unchanged (10 entries)',
+        ]);
     });
 
     it('is not stopped by a file that is gone from the disk', async () => {
@@ -643,14 +656,42 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
         assert.deepEqual(await compile(), []);
     });
 
-    it('runs as a scheduled event, and says what it compiled', async () => {
-        addFile('fsx_node', 'FSXNET.338', FSX_338);
-        const output = await new Promise((resolve, reject) =>
-            nodelist.compileNodelistsScheduledEvent([], (err, out) =>
+    const runEvent = (args = []) =>
+        new Promise((resolve, reject) =>
+            nodelist.compileNodelistsScheduledEvent(args, (err, out) =>
                 err ? reject(err) : resolve(out)
             )
         );
+
+    it('runs as a scheduled event, and says what it compiled', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        const output = await runEvent();
         assert.match(output, /fsxnet nodelist: day 338\/2026/);
+    });
+
+    it('logs what stays the same from run to run once, not every hour', async () => {
+        const infos = [];
+        const realLog = loggerModule.log;
+        loggerModule.log = Object.assign({}, realLog, {
+            info: (...a) => infos.push(a),
+        });
+        try {
+            //  an area without a list
+            await runEvent();
+            await runEvent();
+            await runEvent();
+            assert.equal(infos.length, 1);
+            assert.match(infos[0][0].lines.join('\n'), /no list in fsx_node/);
+
+            //  a list arrives: said; then unchanged: not said
+            addFile('fsx_node', 'FSXNET.338', FSX_338);
+            await runEvent();
+            await runEvent();
+            assert.equal(infos.length, 2);
+            assert.match(infos[1][0].lines.join('\n'), /day 338\/2026 from/);
+        } finally {
+            loggerModule.log = realLog;
+        }
     });
 
     // ─── a list that changes where it is ─────────────────────────────────────
@@ -885,6 +926,43 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
         assert.match(lines.join('\n'), /FSXNET\.340 not readable \(.*CRC/);
     });
 
+    it('passes over a newest list cut short for the good one before it, and says so once', async () => {
+        const cut = withCrc('fsxNet', 340, bodyOf(FSX_338));
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        await compile();
+        addFile('fsx_node', 'FSXNET.339', header('fsxNet', 339) + bodyOf(FSX_340));
+        addFile('fsx_node', 'FSXNET.340', cut.slice(0, Math.floor(cut.length / 2)));
+
+        let lines = await compile();
+        assert.match(lines.join('\n'), /FSXNET\.340 not readable \(.*CRC/);
+        assert.deepEqual(sources(), ['fsxnet nodelist 339/2026 FSXNET.339 3']);
+
+        //  the next runs neither open the bad one nor mention it
+        opened.length = 0;
+        lines = await compile();
+        assert.deepEqual(opened, []);
+        assert.deepEqual(lines, ['fsxnet nodelist: day 339/2026, unchanged (3 entries)']);
+
+        //  force reads it again, finds it as bad, and still lands on 339
+        lines = await compile({ force: true });
+        assert.match(lines.join('\n'), /FSXNET\.340 not readable \(.*CRC/);
+        assert.deepEqual(sources(), ['fsxnet nodelist 339/2026 FSXNET.339 3']);
+    });
+
+    it('uses a list dated ahead of the clock once its day has come', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        //  day 358, seen on day 354: more than two days ahead
+        addFile('fsx_node', 'FSXNET.358', header('fsxNet', 358) + bodyOf(FSX_340));
+
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
+
+        //  six days on, the file unchanged and remembered
+        opened.length = 0;
+        await compile({ now: new Date(Date.UTC(2026, 11, 26)) });
+        assert.deepEqual(sources(), ['fsxnet nodelist 358/2026 FSXNET.358 3']);
+    });
+
     // ─── configuration ───────────────────────────────────────────────────────
 
     it('compiles nothing, and opens nothing, for a network without fileNames', async () => {
@@ -936,6 +1014,23 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
         archiver.listError = null;
         replaceFile(fileId, 'FSXNET.Z40', JSON.stringify({ 'FSXNET.340': FSX_340 }));
         await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 340/2026 FSXNET.Z40 3']);
+    });
+
+    it('tries a file it could not read again with force', async () => {
+        addFile('fsx_node', 'FSXNET.338', FSX_338);
+        addFile('fsx_node', 'FSXNET.Z40', JSON.stringify({ 'FSXNET.340': FSX_340 }));
+        //  the archiver is not installed
+        archiver.listError = 'spawn lha ENOENT';
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
+
+        //  it is now: the file is the same, and a plain run does not look
+        archiver.listError = null;
+        await compile();
+        assert.deepEqual(sources(), ['fsxnet nodelist 338/2026 FSXNET.338 10']);
+
+        await compile({ force: true });
         assert.deepEqual(sources(), ['fsxnet nodelist 340/2026 FSXNET.Z40 3']);
     });
 

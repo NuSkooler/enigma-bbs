@@ -217,7 +217,7 @@ Say where a network's list is found with `nodelist` in that network's entry:
 | Item | Required | Description |
 |------|----------|-------------|
 | `nodelist` | No | Where the network's nodelist is found. A network without it has no list compiled. |
-| `areas` | Yes | An array of file area tags: the areas the list arrives in. |
+| `areas` | Yes | An array of file area tags: the areas the list arrives in. Name areas that only the file echo, or you, write to: see the caution below. |
 | `fileNames` | Yes | An array of names, with wildcards (`*`, `?`), matched without regard to case. Only files with these names, and members of archives with these names, are opened. |
 
 How a list is picked:
@@ -225,11 +225,16 @@ How a list is picked:
 * **The newest by its own date.** The first line of a nodelist says which day it is for (`;A fsxNet Nodelist for Friday, December 4, 2026 -- Day number 338`). That date decides, not the upload time: an archive that was imported or hatched again can carry a list from months ago.
 * **Plain files and archives.** A list can sit in the area as itself (`Z2DAILY.338`) or inside an archive (`NODELIST.Z38`, or an infopack ZIP with the list among other files). `fileNames` is matched against the name inside the archive. Archives are opened with the configured [archivers](../configuration/archivers.md), so anything ENiGMA½ can extract works. Only the members named by `fileNames` are taken out of an archive.
 * **Nothing to read, nothing lost.** A network whose areas no longer hold a list keeps the entries of the last one compiled. Taking `nodelist` out of a network's entry removes its entries.
-* **Only what is a list, and whole.** A file is taken for a list when its first line is a nodelist's, with a day of the year that exists and is not more than two days ahead. When that line states a CRC, the list must have it: one damaged or cut short on the way is left alone. A list or an archive member over 16 MB is not read.
+* **Only what is a list, and whole.** A file is taken for a list when its first line is a nodelist's, with a day of the year that exists. When that line states a CRC, the list must have it: one damaged or cut short on the way is passed over, said once in the log, and the next newest is used. A list or an archive member over 16 MB is not read.
+* **Not ahead of its day.** A list dated more than two days ahead of the board's clock waits: it is used once its day has come.
 * **Diffs are not used.** A `NODEDIFF` is recognised and passed over, not applied: configure the areas and names of the full lists.
 * **Files marked infected** by a [file scan](../filebase/file-scanning.md) are not opened.
 
-The lists are compiled by the `compileFtnNodelists` [scheduled event](../configuration/event-scheduler.md), every hour by default. What each file holds is remembered until the file changes, a file that could not be read included, so a run with nothing new opens no file and takes a fraction of a second. `args: [ "--force" ]` reads every list again.
+The lists are compiled by the `compileFtnNodelists` [scheduled event](../configuration/event-scheduler.md), every hour by default. What each file holds is remembered until the file changes, a file that could not be read included, so a run with nothing new opens no file and takes a fraction of a second. `args: [ "--force" ]` forgets what is remembered: every file is opened again, one that could not be read before included, and the newest list is compiled again.
+
+:::caution
+A first line that states no CRC is accepted, because some networks' lists have none. So in an area that takes uploads, a made-up file with one of the `fileNames` and a date within the two days is taken for the newest list until a later one arrives. Keep `areas` to file areas that only your TIC file echoes, or you, can write to.
+:::
 
 The entries are kept in a database of their own, `db/nodelist.sqlite3`. It is a cache: it can be deleted, and the next compile builds it again.
 
