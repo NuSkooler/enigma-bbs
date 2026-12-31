@@ -153,18 +153,112 @@ What a subscriber gets is what any link of the area gets: the messages users wri
 
 A subscription is recorded by network and by the area's FTN `tag`, not by the local area tag, so renaming an area locally keeps its subscribers.
 
-:::note
-Nothing subscribes a node yet: the AreaFix server that will let downlinks and points subscribe themselves ([#752](https://github.com/NuSkooler/enigma-bbs/issues/752)) is to follow. What is described here is where its subscriptions will live.
-:::
+A node subscribes itself with a request to the [AreaFix robot](#the-areafix-robot), below.
 
 Because these links are in no configuration file, they are shown in two places:
 
 * At startup the log says how many subscriptions the database adds to the configured links.
 * [`oputil mb subs list`](../admin/oputil.md#message-base-management) lists them: network, area, address, when each was added and by what.
 
-`oputil mb subs rm NETWORK AREA_TAG ADDRESS --yes` removes one. What was kept for the link goes with it: its relay watermark, so that a node that subscribes again starts from current mail and is not sent everything since it left, and the record of mail it was still owed. The same is cleared again when a node subscribes, so a subscription always starts from current mail, whatever a running board wrote in between. A link that is in the area's `uplinks` is not a subscription and is removed by editing the configuration.
+`oputil mb subs rm NETWORK AREA_TAG ADDRESS --yes` removes one. What was kept for the link goes with it: its relay watermark, so that a node that subscribes again starts from current mail and is not sent everything since it left, and the record of mail it was still owed. The same is cleared again when a node subscribes, so a subscription always starts from current mail, whatever a running board wrote in between. An area with no `uplinks` is not scanned for export while nobody is subscribed to it, so its first subscriber starts from current mail as well, not from everything users posted there before. A link that is in the area's `uplinks` is not a subscription and is removed by editing the configuration.
 
 When an area is taken out of the configuration its subscriptions are kept, so that putting the area back brings its subscribers back. Meanwhile they are not used, the startup log names them, and `oputil mb subs prune --yes` removes them.
+
+### The AreaFix Robot
+
+A linked node, a downlink or a point, can subscribe to the board's message areas and leave them again by itself, with a NetMail to `AreaFix`. What it changes is its own subscription, [held in the database](#links-held-in-the-database). Nothing in the configuration is ever rewritten, and the links you wrote in `uplinks` are not the robot's to change.
+
+**The robot is closed until you open it**, in two places.
+
+A node may send requests when it has a password for them, in an entry of `scannerTossers.ftn_bso.nodes` written for exactly its address:
+
+```hjson
+{
+  scannerTossers: {
+    ftn_bso: {
+      nodes: {
+        "21:1/200": {
+          areaFixPassword: "a-password-for-requests"
+        }
+      }
+    }
+  }
+}
+```
+
+An area is offered when it says so, or when its network says so for all its areas, and it has `relay: true`:
+
+```hjson
+{
+  messageNetworks: {
+    ftn: {
+      networks: {
+        fsxnet: {
+          localAddress: "21:1/121"
+          areaFix: true          //  the default for this network's areas
+        }
+      }
+      areas: {
+        fsx_general: {
+          network: fsxnet
+          tag: FSX_GEN
+          uplinks: "21:1/100"
+          relay: true            //  needed: see below
+        }
+        fsx_sysop: {
+          network: fsxnet
+          tag: FSX_SYSOP
+          uplinks: "21:1/100"
+          relay: true
+          areaFix: false         //  not this one
+        }
+      }
+    }
+  }
+}
+```
+
+| Item | Where | Description |
+|------|-------|-------------|
+| `areaFixPassword` | a `nodes` entry | The password this node puts in the subject of a request. Separate from `packetPassword` and from the TIC password. Compared without regard to case. Only an entry for the node's exact address counts: a pattern such as `21:1/*` with a password lets nobody in. |
+| `areaFix` | an area | `true` offers the area, `false` does not, whatever its network says. |
+| `areaFix` | a network | The default for that network's areas. Off when unset. |
+| `areaFix.secureInOnly` | `scannerTossers.ftn_bso` | Take requests from the secure inbound only: a password-protected session. Defaults to `true`. |
+| `areaFix.maxRequestLines` | `scannerTossers.ftn_bso` | How many commands are read from one request. Defaults to `100`. |
+| `areaFix.names` | `scannerTossers.ftn_bso` | The names a request is addressed to. Defaults to `AreaFix` and `AreaMgr`. |
+
+An area without `relay: true` is never offered, because its subscriber would get what users write on the board and nothing from the rest of the network. A node is only offered the areas of the network it wrote to.
+
+A request is a NetMail to `AreaFix` at the board's address, with the password as its subject and one command a line:
+
+| Command | What it does |
+|---------|--------------|
+| `+AREA`, `%+AREA` or `AREA` | Subscribe to an area |
+| `-AREA` or `%-AREA` | Unsubscribe from an area |
+| `%LIST` | The areas the node can subscribe to, with the ones it is linked to marked |
+| `%QUERY` | The areas the node is linked to |
+| `%HELP` | The commands |
+
+A line of `---` ends the commands. Wildcards are not supported, and neither are `%RESCAN`, `%FROM`, `%PWD`, `%PKTPWD`, `%COMPRESS`, `%PAUSE` and `%RESUME`: each is answered as not supported. A request for an area the board does not carry is never passed on to an uplink.
+
+A request is listened to only when all of this holds:
+
+* it arrived in the secure inbound (unless `secureInOnly` is off);
+* the packet it came in is from the node the request says it is from: a request handed on by another node is not that node's word;
+* that node has an `areaFixPassword` in an entry of its own;
+* the subject carries that password.
+
+A request that fails one of the first three is dropped with a warning in the log and gets no answer. A wrong password is answered, without the password, and the sysop is told.
+
+The answer is a NetMail from `AreaFix` sent straight to the node, not through [`netMail.routes`](netmail.md): a catch-all route there would hand the list of areas to your hub. A long `%LIST` is split over several messages. When a request subscribed or unsubscribed something, the sysop gets a short NetMail saying what; [`oputil mb subs list`](../admin/oputil.md#message-base-management) shows the result.
+
+The request itself is never stored: its subject is a password. It is taken off the packet before any user is looked up for the name `AreaFix`.
+
+:::note
+The robot is in use once any node has an `areaFixPassword`. Until then NetMail for `AreaFix` is treated as any other NetMail. If you map `areafix` to a user in `netMail.aliases`, that mail keeps going to that user and the robot does not see it.
+:::
+
+The robot covers message areas. File areas (FileFix) are to follow on the same table.
 
 ### A More Complete Example
 Below is a more complete *example* illustrating some of the concepts above:

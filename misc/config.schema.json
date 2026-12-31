@@ -2033,6 +2033,33 @@
                             "type": "string",
                             "default": "cp437"
                         },
+                        "areaFix": {
+                            "type": "object",
+                            "properties": {
+                                "secureInOnly": {
+                                    "type": "boolean",
+                                    "default": true
+                                },
+                                "maxRequestLines": {
+                                    "type": "number",
+                                    "default": 100
+                                },
+                                "names": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    },
+                                    "default": [
+                                        "AreaFix",
+                                        "AreaMgr"
+                                    ]
+                                }
+                            },
+                            "patternProperties": {
+                                "^_": true
+                            },
+                            "additionalProperties": false
+                        },
                         "tic": {
                             "type": "object",
                             "properties": {

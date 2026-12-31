@@ -92,6 +92,7 @@ const ticStore = require('../tic_store.js');
 const autoAreaCreate = require('../auto_area_create.js');
 const areaInfoPack = require('../area_info_pack.js');
 const { AreaFixStatus, parseAreaFixReply } = require('../areafix_reply.js');
+const areaFix = require('../ftn_areafix.js');
 
 //  deps
 const moment = require('moment');
@@ -908,7 +909,13 @@ function FTNMessageScanTossModule() {
         try {
             return ftnAreaLinks.hasEchoSubscribers(areaConfig);
         } catch (err) {
-            return false; //  could not look: echoLinksForScan() says so
+            //  no caller reaches echoLinksForScan() for an area that is
+            //  not valid, so this is where it is said
+            Log.warn(
+                { areaTag: areaConfig.tag, error: err.message },
+                'FTN area subscriptions could not be read; area left for the next scan'
+            );
+            return false;
         }
     };
 
@@ -2650,8 +2657,20 @@ function FTNMessageScanTossModule() {
                                 message.meta.System[Message.SystemMetaNames.RemoteToUser]
                             );
 
+                            //  an answer of ours to a node we are linked
+                            //  with goes to that node, not where a
+                            //  catch-all route would take it
+                            const direct =
+                                '1' ===
+                                String(
+                                    message.meta.System[
+                                        Message.SystemMetaNames.FtnNetMailDirect
+                                    ]
+                                );
+
                             self.getNetMailExportOptions(
                                 dstAddr,
+                                { direct },
                                 (err, opts, routeInfo) => {
                                     if (err) {
                                         return callback(err);
@@ -3289,6 +3308,7 @@ function FTNMessageScanTossModule() {
             tooLongCount: 0, //  messages passed over for their length (maxMessageLength)
             transitCount: 0, //  NetMail for another system, passed on (routeNetMail)
             notPassedOnCount: 0, //  NetMail for another system, neither passed on nor stored
+            areaFixCount: 0, //  requests to the AreaFix robot, answered or refused, never stored
         };
 
         async.eachSeries(
@@ -3435,6 +3455,24 @@ function FTNMessageScanTossModule() {
                                 }
                             );
                         }
+
+                        //
+                        //  A request to our AreaFix robot is carried out and
+                        //  answered here, before any user is looked up for
+                        //  its name, and is never stored: its subject is a
+                        //  password (#752).
+                        //
+                        if (self.isAreaFixRequest(message)) {
+                            return self.handleAreaFixRequest(
+                                packetHeader,
+                                message,
+                                options.inboundType,
+                                () => {
+                                    importStats.areaFixCount += 1;
+                                    return next(null);
+                                }
+                            );
+                        }
                     }
 
                     //
@@ -3543,6 +3581,9 @@ function FTNMessageScanTossModule() {
                                 : '') +
                             (importStats.notPassedOnCount > 0
                                 ? `, ${importStats.notPassedOnCount} NetMail for another system not passed on`
+                                : '') +
+                            (importStats.areaFixCount > 0
+                                ? `, ${importStats.areaFixCount} AreaFix request(s) handled`
                                 : '')
                     );
                 }
@@ -7850,7 +7891,7 @@ FTNMessageScanTossModule.prototype.logAreaSubscriptionDiagnostics = function () 
     } catch (err) {
         Log.warn(
             { error: err.message },
-            'FTN area subscriptions could not be read; only the configured links are used'
+            'FTN area subscriptions could not be read; the scans leave an area alone until its links can be read'
         );
         return;
     }
@@ -8415,7 +8456,7 @@ const IMPORT_WATCHDOG_MS = 5 * 60 * 1000;
 //  need separate watermarks.
 //
 const ScanToss = {
-    Export: 'ftn_bso',
+    Export: ftnAreaLinks.EXPORT_SCAN_TOSS,
     Relay: ftnAreaLinks.RELAY_SCAN_TOSS,
 };
 
@@ -8983,6 +9024,257 @@ FTNMessageScanTossModule.prototype.notifyOpOfAreaFixReply = function (
             );
         }
         return cb(null);
+    });
+};
+
+//  ── The AreaFix robot (requests from linked nodes, #752) ────────────────────
+//
+//  core/ftn_areafix.js reads a request and carries it out; what is here is
+//  what needs the tosser: finding the request in a packet, deciding whether
+//  its sender is listened to, and sending the answer.
+//
+
+FTNMessageScanTossModule.prototype.getAreaFixConfig = function () {
+    const config = _.get(this, 'moduleConfig.areaFix', {});
+    const maxLines = parseInt(config.maxRequestLines, 10);
+    return {
+        secureInOnly: false !== config.secureInOnly,
+        maxRequestLines: maxLines > 0 ? maxLines : areaFix.DefaultMaxRequestLines,
+        names:
+            Array.isArray(config.names) && config.names.length > 0
+                ? config.names
+                : areaFix.RobotNames,
+    };
+};
+
+//
+//  Is |message|, a NetMail for this system, a request to the robot?
+//
+//  Only when the robot is in use: some node has an areaFixPassword. And not
+//  when netMail.aliases gives the name to a user: a board that reads its
+//  AreaFix mail by hand, or with something else, keeps doing so.
+//
+FTNMessageScanTossModule.prototype.isAreaFixRequest = function (message) {
+    if (!areaFix.isInUse(_.get(this, 'moduleConfig.nodes'))) {
+        return false;
+    }
+    if (!areaFix.isRobotName(message.toUserName, this.getAreaFixConfig().names)) {
+        return false;
+    }
+    //  getLocalUserNameFromAlias() gives the name back, lower case, when no
+    //  alias has it
+    const name = String(message.toUserName);
+    return this.getLocalUserNameFromAlias(name) === name.toLowerCase();
+};
+
+//
+//  Carries out a request and answers it. cb() takes no error: whatever goes
+//  wrong is about this message alone, is logged here, and the message is
+//  dropped either way. It is never stored.
+//
+//  A request is listened to when
+//  - it came in the secure inbound (unless areaFix.secureInOnly is off),
+//  - the packet it came in is from the node the request says it is from:
+//    a request passed on by somebody else is not that node's word,
+//  - that node has an entry of its own in nodes{} with an areaFixPassword,
+//  - and the subject carries that password.
+//
+//  A node that fails the first three gets no answer: there is nobody known
+//  to answer. A wrong password is answered, without the password.
+//
+FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
+    packetHeader,
+    message,
+    inboundType,
+    cb
+) {
+    const self = this;
+    const config = self.getAreaFixConfig();
+    const { from, to } = self.getAddressesFromNetMailMessage(message);
+    const sender = new Address(_.get(packetHeader, 'origAddress') || {});
+
+    const logInfo = {
+        from: from ? from.toString() : undefined,
+        sender: sender.toString(),
+        fromName: truncateForLog(message.fromUserName),
+        MSGID: truncateForLog(_.get(message, 'meta.FtnKludge.MSGID')),
+    };
+    const ignore = reason => {
+        Log.warn(
+            Object.assign({ reason }, logInfo),
+            `AreaFix request ignored: ${reason}`
+        );
+        return cb();
+    };
+
+    if (!from || !from.isValid()) {
+        return ignore('it does not say where it is from');
+    }
+    if (config.secureInOnly && 'secInbound' !== inboundType) {
+        return ignore('it did not arrive in a password-protected session');
+    }
+    if (!areaFix.sameAddress(sender, from)) {
+        return ignore('it was not sent by the node it says it is from');
+    }
+    const nodeEntry = areaFix.exactNodeEntry(self.moduleConfig.nodes, from);
+    if (!nodeEntry || !areaFix.isInUse({ [from.toString()]: nodeEntry })) {
+        return ignore('that node has no areaFixPassword in an entry of its own');
+    }
+
+    //
+    //  The network is the one of the address of ours the request was sent
+    //  to: a node is offered the areas of that network and no other.
+    //
+    const networkName = self.getNetworkNameByAddress(
+        to && to.isValid() ? to : new Address(_.get(packetHeader, 'destAddress') || {})
+    );
+    if (!networkName) {
+        return ignore('it is not addressed to one of our networks');
+    }
+
+    const finish = (lines, summary) => {
+        self.queueAreaFixReply(from, message.fromUserName, lines, () => {
+            if (!summary) {
+                return cb();
+            }
+            return self.notifyOpOfAreaFixRequest(from, summary, cb);
+        });
+    };
+
+    if (!areaFix.passwordMatches(nodeEntry, message.subject)) {
+        Log.warn(logInfo, 'AreaFix request refused: wrong password');
+        return finish(
+            ['Your request was refused: wrong password.'],
+            ['A request was refused: wrong password.']
+        );
+    }
+
+    let result;
+    try {
+        const { commands, tooMany } = areaFix.parseRequest(message.message, {
+            maxLines: config.maxRequestLines,
+        });
+        result = areaFix.processRequest({
+            config: Config(),
+            networkName,
+            address: from.toString(),
+            commands,
+            tooMany,
+            addedBy: `areafix ${from.toString()}`,
+        });
+    } catch (err) {
+        Log.warn(
+            Object.assign({ error: err.message }, logInfo),
+            'AreaFix request failed'
+        );
+        return finish(
+            ['Your request could not be carried out. The sysop has been told.'],
+            [`A request could not be carried out: ${err.message}`]
+        );
+    }
+
+    Log.info(
+        Object.assign(
+            {
+                network: networkName,
+                added: result.added,
+                removed: result.removed,
+                refused: result.refused,
+            },
+            logInfo
+        ),
+        'AreaFix request handled'
+    );
+
+    //  the sysop hears of what changed, not of every %LIST
+    const changed = result.added.length + result.removed.length > 0;
+    return finish(
+        result.lines,
+        changed
+            ? []
+                  .concat(result.added.map(tag => `  subscribed to ${tag}`))
+                  .concat(result.removed.map(tag => `  unsubscribed from ${tag}`))
+            : null
+    );
+};
+
+//
+//  The answer to a request: a NetMail from the robot to the requester, sent
+//  straight to its node and not through netMail.routes, where a catch-all
+//  route would hand the area list to the hub. It leaves with the normal
+//  NetMail export, from the address of ours in the requester's network.
+//
+FTNMessageScanTossModule.prototype.queueAreaFixReply = function (
+    address,
+    toUserName,
+    lines,
+    cb
+) {
+    const { persistMessage } = require('../message_area.js');
+    const parts = areaFix.splitReply(lines);
+
+    async.eachSeries(
+        parts,
+        (text, nextPart) => {
+            const message = new Message({
+                toUserName: String(toUserName || 'SysOp').slice(0, 35),
+                fromUserName: 'AreaFix',
+                subject: 'Your AreaFix request',
+                message: `${text}\r\n`,
+                areaTag: Message.WellKnownAreaTags.Private,
+                meta: {
+                    System: {
+                        [Message.SystemMetaNames.RemoteToUser]: address.toString(),
+                        [Message.SystemMetaNames.ExternalFlavor]:
+                            Message.AddressFlavor.FTN,
+                        [Message.SystemMetaNames.FtnNetMailDirect]: '1',
+                    },
+                },
+            });
+            message.setLocalFromUserId(User.RootUserID);
+
+            //  persistMessage(), which tells the message networks: an
+            //  "@immediate" export sends it now
+            persistMessage(message, err => {
+                if (err) {
+                    Log.warn(
+                        { to: address.toString(), error: err.message },
+                        'Failed to queue an AreaFix reply'
+                    );
+                }
+                return nextPart(null);
+            });
+        },
+        () => cb()
+    );
+};
+
+//  What a request changed, or that one was refused, for the sysop to read
+FTNMessageScanTossModule.prototype.notifyOpOfAreaFixRequest = function (
+    address,
+    summary,
+    cb
+) {
+    const message = new Message({
+        toUserName: StatLog.getSystemStat(SysProps.SysOpUsername) || 'SysOp',
+        fromUserName: 'ENiGMA½',
+        subject: `AreaFix request from ${address.toString()}`,
+        message: [`The node at ${address.toString()} sent an AreaFix request:`, '']
+            .concat(summary)
+            .concat(['', 'See "oputil mb subs list" for the subscriptions.'])
+            .join('\r\n'),
+        areaTag: Message.WellKnownAreaTags.Private,
+    });
+    message.setLocalToUserId(User.RootUserID);
+
+    message.persist(err => {
+        if (err) {
+            Log.warn(
+                { error: err.message },
+                'Failed to notify the operator of an AreaFix request'
+            );
+        }
+        return cb();
     });
 };
 
