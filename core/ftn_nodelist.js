@@ -502,7 +502,7 @@ async function listsInFile(entry, patterns, namesKey, force, progress) {
     const d = getDb();
     const cached = d
         .prepare(
-            'SELECT signature, lists, error FROM file_seen WHERE file_id = ? AND names = ?;'
+            'SELECT signature, lists FROM file_seen WHERE file_id = ? AND names = ?;'
         )
         .get(entry.fileId, namesKey);
     const sameFile = cached && cached.signature === entry.signature;
@@ -527,10 +527,11 @@ async function listsInFile(entry, patterns, namesKey, force, progress) {
         //
         //  With force, a file read before, unchanged since, that cannot be
         //  read this time (archiver error, timeout) keeps what it was
-        //  remembered to hold: the compile tries its lists, and an older
-        //  list does not take the place of the one compiled from it.
+        //  remembered to hold, a member forgotten as no list left out: the
+        //  compile tries its lists, and an older list does not take the
+        //  place of the one compiled from it.
         //
-        if (sameFile && !cached.error) {
+        if (sameFile) {
             return JSON.parse(cached.lists);
         }
     }

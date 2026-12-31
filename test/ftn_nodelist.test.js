@@ -1119,6 +1119,35 @@ describe('ftn_nodelist — compiling from the file areas (#221)', function () {
         assert.deepEqual(sources(), ['fsxnet nodelist 340/2026 FSXNET.Z40 3']);
     });
 
+    it('keeps the good members of an archive with a forgotten one when force cannot list it', async () => {
+        const cut = withCrc('fsxNet', 340, bodyOf(FSX_338));
+        addFile('fsx_node', 'FSXNET.337', header('fsxNet', 337) + bodyOf(FSX_338));
+        addFile(
+            'fsx_node',
+            'FSXNET.Z40',
+            JSON.stringify({
+                'FSXNET.340': cut.slice(0, Math.floor(cut.length / 2)),
+                'FSXNET.339': header('fsxNet', 339) + bodyOf(FSX_340),
+            })
+        );
+        //  340 is cut short, and forgotten as no list; 339 is compiled
+        let lines = await compile();
+        assert.match(lines.join('\n'), /FSXNET\.Z40 not readable \(.*CRC/);
+        assert.deepEqual(sources(), ['fsxnet nodelist 339/2026 FSXNET.Z40 3']);
+
+        archiver.extractError = name =>
+            'FSXNET.Z40' === name ? 'Extract timed out' : null;
+        lines = await compile({ force: true });
+
+        assert.deepEqual(sources(), ['fsxnet nodelist 339/2026 FSXNET.Z40 3']);
+        assert.match(lines.join('\n'), /keeping day 339\/2026 \(3 entries\)/);
+
+        opened.length = 0;
+        lines = await compile();
+        assert.deepEqual(opened, []);
+        assert.deepEqual(lines, ['fsxnet nodelist: day 339/2026, unchanged (3 entries)']);
+    });
+
     it('reads the compiled list again with force when a newer one cannot be read', async () => {
         addFile('fsx_node', 'FSXNET.338', FSX_338);
         addFile('fsx_node', 'FSXNET.339', header('fsxNet', 339) + bodyOf(FSX_340));
