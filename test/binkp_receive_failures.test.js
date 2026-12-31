@@ -390,16 +390,25 @@ describe('FREQ — M_EOB holds for a .req that does not complete (#1090)', funct
     }
 
     it('releases the hold of a .req that ended short, then serves it on re-announce', async () => {
-        const { session, peer, sent } = await answerFreq([
-            //  Announced longer than what is sent, then sent again whole.
-            {
-                name: '00010001.req',
-                size: REQ.length + 10,
-                timestamp: 1700000000,
-                data: REQ,
-            },
-            { name: '00010001.req', size: REQ.length, timestamp: 1700000001, data: REQ },
-        ]);
+        const { session, peer, sent } = await answerFreq(
+            [
+                //  Announced longer than what is sent, then sent again whole.
+                {
+                    name: '00010001.req',
+                    size: REQ.length + 10,
+                    timestamp: 1700000000,
+                    data: REQ,
+                },
+                {
+                    name: '00010001.req',
+                    size: REQ.length,
+                    timestamp: 1700000001,
+                    data: REQ,
+                },
+            ],
+            //  What ends the short file is an older ENiGMA's empty frame.
+            { eofFrame: true }
+        );
 
         assert.deepEqual(namesFor(sent, Commands.M_SKIP), ['00010001.req']);
         assert.deepEqual(namesFor(sent, Commands.M_GOT), ['00010001.req']);
@@ -413,14 +422,18 @@ describe('FREQ — M_EOB holds for a .req that does not complete (#1090)', funct
     });
 
     it('releases the hold of a .req that ended short and never came back', async () => {
-        const { session, sent } = await answerFreq([
-            {
-                name: '00010001.req',
-                size: REQ.length + 10,
-                timestamp: 1700000000,
-                data: REQ,
-            },
-        ]);
+        const { session, sent } = await answerFreq(
+            [
+                {
+                    name: '00010001.req',
+                    size: REQ.length + 10,
+                    timestamp: 1700000000,
+                    data: REQ,
+                },
+            ],
+            //  What ends the short file is an older ENiGMA's empty frame.
+            { eofFrame: true }
+        );
 
         assert.deepEqual(namesFor(sent, Commands.M_SKIP), ['00010001.req']);
         assert.ok(namesFor(sent, Commands.M_EOB).length >= 1, 'M_EOB was sent');
@@ -532,7 +545,6 @@ describe('FREQ — M_EOB holds for a .req that does not complete (#1090)', funct
                 socket.once('connect', () => {
                     const peer = new ScriptedPeer(socket, {
                         role: 'originating',
-                        noEofFrame: true,
                         filesToSend: [
                             {
                                 name: '00010001.req',

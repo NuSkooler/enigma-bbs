@@ -351,12 +351,12 @@ class ScheduledEvent {
     //
     //  Starts the action; |cb(err)| is called when it completes. |run|
     //  collects what the action reports beyond success or failure (exitCode,
-    //  output). Returns { killable, abort() }: for a running @execute,
+    //  output). Returns { killable, exited, abort() }: for a running @execute,
     //  abort() hangs up on the process (SIGKILL after a grace period), which
     //  then exits and calls |cb|. A @method cannot be stopped.
     //
     executeAction(run, cb) {
-        const handle = { killable: false, abort: () => {} };
+        const handle = { killable: false, exited: false, abort: () => {} };
 
         if ('method' === this.action.type) {
             const modulePath = path.join(__dirname, '../', this.action.location); //  enigma-bbs base + supplied location (path/file.js')
@@ -410,21 +410,28 @@ class ScheduledEvent {
 
         proc.onExit(exitEvent => {
             exited = true;
+            handle.exited = true;
             //
             //  node-pty reports a process ended by a signal as exitCode 0
             //  plus the signal's number. It did not exit with 0, so record
             //  no exit code (as Node's child_process does) and the signal.
             //
+            let err = null;
             if (exitEvent.signal) {
                 run.exitCode = null;
                 run.signal = signalName(exitEvent.signal);
-                return cb(Errors.ExternalProcess(`Killed by signal ${run.signal}`));
+                err = Errors.ExternalProcess(`Killed by signal ${run.signal}`);
+            } else {
+                run.exitCode = exitEvent.exitCode;
+                if (exitEvent.exitCode) {
+                    err = Errors.ExternalProcess(`Exit code ${exitEvent.exitCode}`);
+                }
             }
-            run.exitCode = exitEvent.exitCode;
-            if (exitEvent.exitCode) {
-                return cb(Errors.ExternalProcess(`Exit code ${exitEvent.exitCode}`));
-            }
-            return cb(null);
+            //  node-pty often reports the exit from inside its native callback,
+            //  where Node drops an exception (DEP0168) rather than raising it:
+            //  one thrown by |cb| or what it calls would vanish, and the run
+            //  would never finish. Report the exit from a fresh turn instead.
+            setImmediate(() => cb(err));
         });
 
         handle.killable = true;
@@ -1144,7 +1151,8 @@ EventSchedulerModule.prototype._runEvent = function (schedEvent, options) {
 
     //  Hang up on an @execute; the run finishes with |error| once it exits
     current.kill = (error, stoppedBy) => {
-        if (done) {
+        //  once the program has exited, the run finishes with its own result
+        if (done || (current.handle && current.handle.exited)) {
             return;
         }
         if (!current.forcedError) {

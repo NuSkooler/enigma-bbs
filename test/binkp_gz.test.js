@@ -342,13 +342,14 @@ describe('BinkpSession — GZ opt-out', function () {
 // ── Finishing without a terminator frame — issue #745 ─────────────────
 
 //
-//  ENiGMA ends every file it sends with a zero-length data frame, and until
-//  #745 the GZ receive path treated that frame as the only thing that could
-//  finish a file. It is not part of the protocol: FTS-1026 gives the size in
-//  M_FILE and binkd's receive loop finishes on that count alone
-//  (`ftello(state->in.f) == state->in.size`), never sending a terminator of
-//  its own. Both halves of this describe run against |noEofFrame|, so a
-//  regression here is the five-minute hang the issue reported.
+//  ENiGMA used to end every file it sent with a zero-length data frame (it
+//  stopped in #1479), and until #745 the GZ receive path treated that frame
+//  as the only thing that could finish a file. It is not part of the
+//  protocol: FTS-1026 gives the size in M_FILE and binkd's receive loop
+//  finishes on that count alone (`ftello(state->in.f) == state->in.size`),
+//  never sending a terminator of its own. The scripted peer sends none
+//  unless asked to (|eofFrame|), so a regression here is the five-minute
+//  hang the issue reported.
 //
 describe('BinkpSession — inbound with no terminator frame', function () {
     this.timeout(10000);
@@ -360,7 +361,6 @@ describe('BinkpSession — inbound with no terminator frame', function () {
         const { session, peer } = await makeScriptedPair(
             {
                 opts: ['EXTCMD', 'GZ'],
-                noEofFrame: true,
                 filesToSend,
                 ...peerOpts,
             },
@@ -515,7 +515,6 @@ describe('BinkpSession — inbound with no terminator frame', function () {
         const { session, peer } = await makeScriptedPair(
             {
                 opts: ['EXTCMD', 'GZ'],
-                noEofFrame: true,
                 pipeline: true,
                 filesToSend,
             },
@@ -599,7 +598,6 @@ describe('BinkpSession — inbound with no terminator frame', function () {
         const paths = [];
         const { session, peer } = await makeScriptedPair({
             opts: ['EXTCMD', 'GZ'],
-            noEofFrame: true,
             pipeline: true,
             filesToSend,
         });
