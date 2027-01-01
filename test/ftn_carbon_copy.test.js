@@ -349,14 +349,99 @@ describe('ftn_carbon_copy — the rules and the re-addressing', () => {
             );
         });
 
-        it('touches only the kludges the text begins with', () => {
-            const quoted =
-                '\x01INTL 21:1/121 21:4/106\rHe wrote:\r\x01INTL 1:2/3 4:5/6\r\x01TOPT 9\rBye\r';
-            const { result } = readdress(quoted, '21:4/107');
+        it('rewrites every INTL and takes out every TOPT, wherever they are', () => {
+            //  a reader that takes the last TOPT must not find the old point
+            const later =
+                '\x01INTL 21:1/121 21:4/106\r\x01TOPT 3\rFirst line\r\x01TOPT 3\r\x01INTL 21:1/121 21:4/106\rBye\r';
+            const { result } = readdress(later, '21:1/121.1');
             assert.equal(
                 textOf(result.buffer),
-                '\x01INTL 21:4/107 21:4/106\rHe wrote:\r\x01INTL 1:2/3 4:5/6\r\x01TOPT 9\rBye\r'
+                '\x01INTL 21:1/121 21:4/106\r\x01TOPT 1\rFirst line\r\x01INTL 21:1/121 21:4/106\rBye\r'
             );
+            assert.equal(
+                textOf(readdress(later, '21:4/107').result.buffer),
+                '\x01INTL 21:4/107 21:4/106\rFirst line\r\x01INTL 21:4/107 21:4/106\rBye\r'
+            );
+        });
+
+        it('leaves alone what only looks like a kludge inside a line', () => {
+            const quoted =
+                '\x01INTL 21:1/121 21:4/106\rHe wrote: \x01TOPT 9 and INTL 1:2/3\r';
+            assert.equal(
+                textOf(readdress(quoted, '21:4/107').result.buffer),
+                '\x01INTL 21:4/107 21:4/106\rHe wrote: \x01TOPT 9 and INTL 1:2/3\r'
+            );
+        });
+
+        it('reads INTL and TOPT as the packet reader does: whatever space follows', () => {
+            for (const [text, expected] of [
+                [
+                    '\x01INTL\t21:1/121 21:4/106\r\x01TOPT\t3\rHi\r',
+                    '\x01INTL 21:4/107 21:4/106\rHi\r',
+                ],
+                [
+                    '\x01INTL  21:1/121\t21:4/106 \r\x01TOPT3\rHi\r',
+                    '\x01INTL 21:4/107 21:4/106\rHi\r',
+                ],
+                ['\x01intl 21:1/121 21:4/106\rHi', '\x01INTL 21:4/107 21:4/106\rHi'],
+            ]) {
+                const { result } = readdress(text, '21:4/107');
+                assert.ok(!result.error, `${JSON.stringify(text)}: ${result.error}`);
+                assert.equal(textOf(result.buffer), expected);
+            }
+        });
+
+        it('takes the requests for a receipt out of the copy', () => {
+            const packed = packedWith(
+                '\x01INTL 21:1/121 21:4/106\r\x01FLAGS RRQ CFM\r\x01MSGID: x 1\rHi\r'
+            );
+            //  Private, Crash, return receipt request, audit request
+            packed.writeUInt16LE(0x0001 | 0x0002 | 0x1000 | 0x4000, 10);
+            const { buffer } = carbonCopy.readdressPackedMessage(packed, A('21:4/107'));
+            assert.equal(buffer.readUInt16LE(10), 0x0001 | 0x0002, 'the rest stays');
+            assert.equal(
+                textOf(buffer),
+                '\x01INTL 21:4/107 21:4/106\r\x01MSGID: x 1\rHi\r',
+                'a FLAGS line with nothing left is gone'
+            );
+
+            const flagsOf = flags =>
+                textOf(
+                    readdress(
+                        `\x01INTL 21:1/121 21:4/106\r\x01${flags}\rHi\r`,
+                        '21:4/107'
+                    ).result.buffer
+                );
+            assert.equal(
+                flagsOf('FLAGS DIR RRQ IMM'),
+                '\x01INTL 21:4/107 21:4/106\r\x01FLAGS DIR IMM\rHi\r'
+            );
+            assert.equal(
+                flagsOf('FLAGS: rrq arq KFS cfm'),
+                '\x01INTL 21:4/107 21:4/106\r\x01FLAGS KFS\rHi\r'
+            );
+            assert.equal(
+                flagsOf('FLAGS DIR'),
+                '\x01INTL 21:4/107 21:4/106\r\x01FLAGS DIR\rHi\r',
+                'one that asks for no receipt is as it was'
+            );
+            //  a receipt itself (0x2000) is not a request for one
+            const receipt = packedWith('\x01INTL 21:1/121 21:4/106\rHi\r');
+            receipt.writeUInt16LE(0x0001 | 0x2000, 10);
+            assert.equal(
+                carbonCopy
+                    .readdressPackedMessage(receipt, A('21:4/107'))
+                    .buffer.readUInt16LE(10),
+                0x0001 | 0x2000
+            );
+        });
+
+        it('knows one address however it is written', () => {
+            const key = a => carbonCopy.addressKey(A(a));
+            assert.equal(key('21:1/121.1'), key('21:1/121.1@fsxnet'));
+            assert.equal(key('21:1/121'), key('21:1/121.0'));
+            assert.notEqual(key('21:1/121.1'), key('21:1/121.2'));
+            assert.notEqual(key('21:1/121'), key('22:1/121'));
         });
 
         it('leaves every byte of the text as it is, whatever the character set', () => {
@@ -459,6 +544,7 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
         User = require('../core/user.js');
         savedUser = {
             getUserIdAndNameByLookup: User.getUserIdAndNameByLookup,
+            getUserIdAndName: User.getUserIdAndName,
             getUserName: User.getUserName,
         };
         User.getUserIdAndNameByLookup = (lookup, cb) => {
@@ -470,6 +556,17 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
                 return cb(null, 2, 'Other');
             }
             return cb(Errors.DoesNotExist(`No user "${lookup}"`));
+        };
+        //  by user name only: what a rule's |to| is checked against at load
+        User.getUserIdAndName = (userName, cb) => {
+            const name = String(userName).toLowerCase();
+            if ('locked' === name) {
+                return cb(new Error('database is locked'));
+            }
+            const id = Object.keys(USERS).find(k => USERS[k].toLowerCase() === name);
+            return id
+                ? cb(null, Number(id), USERS[id])
+                : cb(Errors.DoesNotExist('No matching username'));
         };
         User.getUserName = (userId, cb) =>
             USERS[userId]
@@ -540,6 +637,7 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
             tail: after = '',
             date,
             noMsgId = false,
+            intlSep = ' ',
         } = {}
     ) {
         const subject = `${label} ${++seq}`;
@@ -548,7 +646,7 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
         const textFor = dest =>
             Buffer.concat([
                 Buffer.from(
-                    `\x01INTL ${addr3D(dest)} ${addr3D(from)}\r` +
+                    `\x01INTL${intlSep}${addr3D(dest)} ${addr3D(from)}\r` +
                         (dest.point ? `\x01TOPT ${dest.point}\r` : '') +
                         (from.point ? `\x01FMPT ${from.point}\r` : '') +
                         (noMsgId ? '' : `\x01MSGID: ${msgId}\r`) +
@@ -833,6 +931,70 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
         assertPassedOnUnchanged(out[0].packed, copyOf(m, DOWNLINK_POINT), IN_TRANSIT);
     });
 
+    it('hands the copy for a point to its boss node, with or without routeNetMail there', async () => {
+        //  a node the board has an entry for, and no route: the copy goes
+        //  to the node, not to a point directory nobody collects
+        config.scannerTossers.ftn_bso.nodes['21:7/7'] = { packetType: '2+' };
+        config.scannerTossers.ftn_bso.netMail.routes = {};
+        const FAR_POINT = { zone: 21, net: 7, node: 7, point: 2 };
+        setRules([{ to: 'SysOp', copyTo: addr4D(FAR_POINT) }]);
+        const m = netmail('to a plain node point', { from: ELSEWHERE });
+        const { stats } = await fromHub([m]);
+        assert.equal(stats.carbonCopyCount, 1);
+
+        const out = await readOutbound();
+        assert.equal(out.length, 1);
+        assert.equal(out[0].header.destAddress.net, 7);
+        assert.equal(out[0].header.destAddress.node, 7);
+        assert.ok(!out[0].header.destAddress.point, 'the packet is for the boss');
+        assert.ok(
+            !outboundFiles().some(f => /\.pnt/i.test(f)),
+            `nothing under a point directory: ${outboundFiles().join(', ')}`
+        );
+        assertPassedOnUnchanged(out[0].packed, copyOf(m, FAR_POINT), IN_TRANSIT);
+    });
+
+    it('takes a request for a receipt out of the copy, not out of the message', async () => {
+        setRules([TO_POINT]);
+        const RRQ = 0x1000;
+        const ARQ = 0x4000;
+        const m = netmail('receipt please', {
+            from: ELSEWHERE,
+            attr: Attr.Private | RRQ | ARQ,
+            kludges: '\x01FLAGS RRQ CFM\r',
+        });
+        const { stats } = await fromHub([m]);
+        assert.equal(stats.carbonCopyCount, 1);
+
+        const [{ messages, packed }] = await readOutbound();
+        assert.equal(packed.readUInt16LE(10), IN_TRANSIT, 'no receipt bits on the copy');
+        assert.equal(messages[0].meta.FtnKludge.FLAGS, undefined);
+        assert.ok(!packed.toString('latin1').includes('RRQ'));
+
+        //  the user's own copy still says what the author asked for
+        const flags = testDb
+            .prepare(
+                `SELECT meta_value FROM message_meta
+                 WHERE meta_category = 'FtnProperty' AND meta_name = 'ftn_attr_flags';`
+            )
+            .get();
+        assert.ok(Number(flags.meta_value) & RRQ, 'stored as it arrived');
+    });
+
+    it('copies a message whose INTL is followed by a tab, as the import reads it', async () => {
+        setRules([TO_POINT]);
+        const m = netmail('tab', { from: ELSEWHERE, intlSep: '\t' });
+        const { stats } = await fromHub([m]);
+        assert.equal(messageCount(), 1);
+        assert.equal(stats.carbonCopyCount, 1);
+        const [{ messages }] = await readOutbound();
+        assert.equal(
+            messages[0].meta.FtnKludge.INTL,
+            `${addr3D(POINT)} ${addr3D(ELSEWHERE)}`
+        );
+        assert.equal(String(messages[0].meta.FtnKludge.TOPT), '1');
+    });
+
     it('copies what was written to a point of the board and delivered here', async () => {
         setRules([TO_POINT]);
         //  for the point .3, which has no routeNetMail: a local user gets it
@@ -916,6 +1078,13 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
         assert.equal(stats.carbonCopyCount, 2);
         assert.equal((await packetsFor(POINT)).length, 1);
         assert.equal((await packetsFor(HUB)).length, 1);
+    });
+
+    it('sends one copy to an address written in two ways', async () => {
+        setRules([TO_POINT, { to: 'SysOp', copyTo: `${addr4D(POINT)}@fsxnet` }]);
+        const { stats } = await fromHub([netmail('two spellings', { from: ELSEWHERE })]);
+        assert.equal(stats.carbonCopyCount, 1);
+        assert.equal(outboundPackets().length, 1);
     });
 
     it('makes no copy of NetMail in transit or for a name nobody here has', async () => {
@@ -1020,6 +1189,87 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
                 assert.ok(warned(/not sent|not copied/), `${broken}: said in the log`);
             }
             assert.deepEqual(outboundFiles(), []);
+        });
+
+        it('calls back once, and leaves what comes next to throw for itself', () => {
+            const Message = require('../core/message.js');
+            const delivered = (fromAddr, toUserId) => ({
+                fromUserName: 'Writer',
+                meta: {
+                    System: { [Message.SystemMetaNames.LocalToUserID]: toUserId },
+                    FtnKludge: { INTL: `21:1/121 ${fromAddr}` },
+                },
+            });
+            const packetHeader = { origAddress: HUB, destAddress: LOCAL };
+
+            for (const [what, rules, message] of [
+                [
+                    'no rule can be used',
+                    [{ to: 'SysOp', copyTo: '77:1/1' }],
+                    delivered('21:4/106', 1),
+                ],
+                ['no rule is for the user', [TO_POINT], delivered('21:4/106', 2)],
+                ['the mail is skipped', [TO_POINT], delivered('21:1/121.1', 1)],
+                ['the copy cannot be made', [TO_POINT], delivered('21:4/106', 1)],
+            ]) {
+                setRules(rules);
+                mod._carbonCopyWarned = new Set([
+                    '0|NetMail cannot be sent to "copyTo": x',
+                ]);
+                logged.length = 0;
+                let calls = 0;
+                assert.throws(
+                    () =>
+                        mod.sendNetMailCarbonCopies(packetHeader, message, () => {
+                            calls += 1;
+                            throw new Error('what the import does next');
+                        }),
+                    /what the import does next/,
+                    what
+                );
+                assert.equal(calls, 1, `${what}: called once`);
+                assert.equal(
+                    warnings(/NetMail carbon copy not sent/).length,
+                    0,
+                    `${what}: not taken for a failed copy`
+                );
+            }
+        });
+
+        it('one copy: says it was not made once, outside its own try', () => {
+            setRules([TO_POINT]);
+            let rule;
+            mod.getCarbonCopyRules(rules => {
+                rule = rules[0];
+            });
+            assert.ok(rule);
+
+            const skipped = {
+                fromUserName: 'AreaFix',
+                localAddresses: [],
+                viaAddresses: [],
+            };
+            const unreadable = {
+                fromUserName: 'Writer',
+                localAddresses: [],
+                viaAddresses: [],
+            };
+            for (const [what, info] of [
+                ['skipped', skipped],
+                ['no packed message', unreadable],
+            ]) {
+                let calls = 0;
+                assert.throws(
+                    () =>
+                        mod.sendNetMailCarbonCopy({ meta: {} }, rule, info, () => {
+                            calls += 1;
+                            throw new Error('what comes next');
+                        }),
+                    /what comes next/,
+                    what
+                );
+                assert.equal(calls, 1, what);
+            }
         });
 
         it('delivers the message when the user cannot be looked up for the rule', async () => {
@@ -1202,6 +1452,17 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
             );
         });
 
+        it('a point of the board that only a wildcard entry covers', async () => {
+            config.scannerTossers.ftn_bso.nodes['21:1/*'] = {
+                packetType: '2+',
+                packetPassword: 'WILDCARD',
+            };
+            await refusedRule(
+                { to: 'SysOp', copyTo: addr4D(POINT_UNKNOWN) },
+                /needs a "nodes" entry that names it/
+            );
+        });
+
         it('an address of the board itself', async () => {
             await refusedRule(
                 { to: 'SysOp', copyTo: addr4D(LOCAL) },
@@ -1254,6 +1515,30 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
             assert.equal(stats.carbonCopyCount, 1);
             assert.equal((await packetsFor(POINT_PLAIN)).length, 1);
             assert.equal((await packetsFor(HUB)).length, 0);
+        });
+
+        it('warns at load about a "to" that is not the user name of anybody', () => {
+            for (const [to, expectWarning] of [
+                ['SysOp', false],
+                ['sysop', false],
+                ['Other', false],
+                ['Sam SysOp', true], //  a real name
+                ['Postmaster', true], //  an alias
+                ['Nobody', true],
+                ['locked', false], //  the lookup failed: says nothing of the rule
+            ]) {
+                logged.length = 0;
+                mod._carbonCopyWarned = undefined;
+                setRules([{ to, copyTo: addr4D(POINT) }]);
+                mod.logCarbonCopyDiagnostics();
+                assert.equal(
+                    warnings(/rule 1: "to" is not the user name of anybody/).length,
+                    expectWarning ? 1 : 0,
+                    to
+                );
+                //  kept either way: it copies once there is such a user
+                assert.equal(infos(/1 rule\(s\) in use/).length, 1, to);
+            }
         });
 
         it('says nothing at load when there is no carbonCopy', () => {

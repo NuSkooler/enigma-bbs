@@ -242,6 +242,7 @@ Only an answer that was sent counts. What was answered is remembered until the b
 :::note
 If you map `ping` to a user in `messageNetworks.ftn.netMail.aliases`, that mail keeps going to that user and the robot does not see it. Without such an entry the robot takes every NetMail for `PING` in the networks it is on for, **even when the board has a user called `Ping`**: that user no longer gets NetMail there, and it is not stored. An alias of the name to itself, `ping: "Ping"`, gives it back to the user. Once the robot is on you can ask your network coordinator for the `PING` flag in your nodelist entry.
 :::
+
 ## Carbon Copy
 
 NetMail for the board is delivered to a local user and stays in the board. A user who also reads mail on a point sees there the NetMail written to the point, but not what is written to them at the board's own address. A `carbonCopy` rule sends a copy of that on:
@@ -263,22 +264,28 @@ NetMail for the board is delivered to a local user and stays in the board. A use
 
 | Key | Required | |
 |-----|----------|---|
-| `to` | yes | The user the NetMail was delivered to, by user name. NetMail that reached the user through `aliases` or by real name counts too. |
+| `to` | yes | The user the NetMail was delivered to, by user name: not a real name, and not an alias. NetMail that reached that user through `aliases` or by real name counts too. |
 | `copyTo` | yes | The full address the copy is sent to. |
 | `network` | no | The network the NetMail came in on, by its name in `messageNetworks.ftn.networks`. The copy leaves in the same network, so it must be the one `copyTo` is reached in, which is also what is used when the key is left out. |
 | `skipFrom` | no | Names of authors whose NetMail is not copied. Left out, it is `AreaFix`, `AreaMgr`, `FileFix` and `AllFix`: what those robots answer is mostly noise on a point, and some of it carries a password. `skipFrom: []` copies everything. |
 
 There are no rules by default, and nothing is copied.
 
-The message is delivered to the user exactly as without the rule, and the copy is made once it has been. The copy is the message as it arrived, the way NetMail in transit is passed on: the author's name and address, date, `MSGID`, text and character set are untouched, so a reply written on the point goes to the author, not to the board. Only the destination is changed (the header, the `INTL` line and `TOPT`), the board's `Via` line is added, and the attribute word is changed as for NetMail in transit. The copy is not stored in the message base. It is made when the NetMail is imported: NetMail that was in the board before the rule was written is not sent, and neither is a message imported a second time.
+:::caution
+A rule follows the user name, not the person. When the user is renamed the rule stops, and if somebody else later takes the old name, their NetMail is copied to the address in the rule. Change or remove the rule when you rename or remove the user. A rule whose `to` is not the user name of anybody is kept, with a warning at startup, and copies nothing until there is such a user.
+:::
+
+The message is delivered to the user exactly as without the rule, and the copy is made once it has been. The copy is the message as it arrived, the way NetMail in transit is passed on: the author's name and address, date, `MSGID`, text and character set are untouched, so a reply written on the point goes to the author, not to the board. Only the destination is changed (the header, every `INTL` line and `TOPT`), the board's `Via` line is added, and the attribute word is changed as for NetMail in transit. A request for a receipt is taken out of the copy (the *return receipt* and *audit* attributes, and `RRQ`, `CFM` and `ARQ` in a `FLAGS` kludge): the author asked the addressee, and would otherwise get a second receipt from the point. The copy is not stored in the message base. It is made when the NetMail is imported: NetMail that was in the board before the rule was written is not sent, and neither is a message imported a second time.
 
 Where the copy is handed over:
 
-* a point of the board at its own `nodes` entry, which it must have;
-* a node whose entry has `routeNetMail` at that entry, and a point of such a node at its boss node;
-* any other address where `netMail::routes` says, or at its own `nodes` entry when no route covers it.
+* a point of the board at its own `nodes` entry, which it must have: an entry that names the point, not a wildcard that covers it;
+* the point of another node at its boss node, since only the board's own points collect their mail from the board;
+* a node, a boss node included, at its own entry when that has `routeNetMail`, and otherwise where `netMail::routes` says, or at its `nodes` entry when no route covers it.
 
-A rule is not used, with a warning in the log at startup and when the configuration is loaded again, when it has no `to` or no full `copyTo`, when `copyTo` is an address of the board, when there is nowhere to send NetMail for `copyTo`, or when `network` is not the network the copy would leave in.
+The network a copy leaves in is the one of the node it is handed to. With a catch-all route (`"*"`) a `copyTo` in a zone the board has no network for is handed to that route's node, in that node's network: the route is yours, and so is what it reaches.
+
+A rule is not used, with a warning in the log at startup and when the configuration is loaded again, when it has no `to` or no full `copyTo`, when `copyTo` is an address of the board or a point of the board without a `nodes` entry that names it, when there is nowhere to send NetMail for `copyTo`, or when `network` is not the network the copy would leave in.
 
 A NetMail gets no copy when:
 

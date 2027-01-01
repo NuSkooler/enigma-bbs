@@ -10238,10 +10238,19 @@ FTNMessageScanTossModule.prototype.record = function (message) {
 //
 
 //
-//  Where a NetMail for |address| is handed over: a point of ours at its own
-//  nodes{} entry, and so, as for NetMail in transit, a downlink with
-//  routeNetMail (a downlink's point at its boss node); anything else where
-//  netMail.routes says. Returns { handTo, direct }.
+//  Where a copy for |address| is handed over, so that somebody collects it:
+//
+//  * a point of ours at the nodes{} entry that names it, which it must
+//    have: a wildcard entry does not say the point exists, and a route that
+//    covers its address would take the copy to the uplink, and back
+//  * the point of another node at its boss node: nobody polls us for a
+//    point's flow file but our own points. The boss is reached at its own
+//    entry when that has routeNetMail, as for NetMail in transit, and where
+//    netMail.routes says otherwise
+//  * any other node at its own entry when that has routeNetMail, and where
+//    netMail.routes says otherwise
+//
+//  Returns { handTo, direct } or { error }.
 //
 FTNMessageScanTossModule.prototype.getCarbonCopyDelivery = function (address) {
     const isPoint = (Number(address.point) || 0) > 0;
@@ -10249,21 +10258,31 @@ FTNMessageScanTossModule.prototype.getCarbonCopyDelivery = function (address) {
         la =>
             la.zone === address.zone && la.net === address.net && la.node === address.node
     );
-    //  a point of ours is only ever reached at its own entry: a route that
-    //  covers its address would take the copy to the uplink, and back
-    const direct =
-        (ourNode && isPoint) ||
-        !!this.getRouteNetMailMode(this.getNodeConfigByAddress(address));
-    const handTo =
-        direct && isPoint && !ourNode
-            ? new Address({
-                  zone: address.zone,
-                  net: address.net,
-                  node: address.node,
-                  domain: address.domain,
-              })
-            : address;
-    return { handTo, direct };
+
+    if (ourNode && isPoint) {
+        const named = Object.keys(_.get(this, 'moduleConfig.nodes') || {}).some(key => {
+            const entry = /[*?]/.test(key) ? undefined : Address.fromString(key);
+            return entry && carbonCopy.sameAddress(entry, address);
+        });
+        return named
+            ? { handTo: address, direct: true }
+            : {
+                  error: 'a point of this system needs a "nodes" entry that names it',
+              };
+    }
+
+    const handTo = isPoint
+        ? new Address({
+              zone: address.zone,
+              net: address.net,
+              node: address.node,
+              domain: address.domain,
+          })
+        : address;
+    return {
+        handTo,
+        direct: !!this.getRouteNetMailMode(this.getNodeConfigByAddress(handTo)),
+    };
 };
 
 //
@@ -10272,8 +10291,9 @@ FTNMessageScanTossModule.prototype.getCarbonCopyDelivery = function (address) {
 //  the one the copy leaves in.
 //
 //  A rule is refused, with a warning said once, when it cannot be read, when
-//  |copyTo| is an address of this system or one NetMail cannot be sent to,
-//  or when the copy would leave in another network than the rule names.
+//  |copyTo| is an address of this system or one NetMail cannot be sent to
+//  so that somebody collects it (getCarbonCopyDelivery()), or when the copy
+//  would leave in another network than the rule names.
 //
 FTNMessageScanTossModule.prototype.getCarbonCopyRules = function (cb) {
     const self = this;
@@ -10321,7 +10341,15 @@ FTNMessageScanTossModule.prototype.getCarbonCopyRules = function (cb) {
                 }
             }
 
-            const { handTo, direct } = self.getCarbonCopyDelivery(rule.copyTo);
+            const { handTo, direct, error } = self.getCarbonCopyDelivery(rule.copyTo);
+            if (error) {
+                refused(
+                    rule.index,
+                    `NetMail cannot be sent to "copyTo": ${error}`,
+                    rule.copyTo
+                );
+                return nextRule(null);
+            }
             self.getNetMailExportOptions(handTo, { direct }, (err, exportOpts) => {
                 if (err) {
                     refused(
@@ -10357,8 +10385,12 @@ FTNMessageScanTossModule.prototype.getCarbonCopyRules = function (cb) {
     );
 };
 
+//
 //  Said at startup and when the configuration changes: the rules in use,
-//  and (from getCarbonCopyRules()) what is wrong with the others
+//  what is wrong with the others (from getCarbonCopyRules()), and the rules
+//  whose |to| is not the user name of anybody: such a rule is kept, and
+//  copies nothing until there is a user of that name.
+//
 FTNMessageScanTossModule.prototype.logCarbonCopyDiagnostics = function () {
     if (_.isNil(_.get(Config(), 'messageNetworks.ftn.netMail.carbonCopy'))) {
         return;
@@ -10366,17 +10398,32 @@ FTNMessageScanTossModule.prototype.logCarbonCopyDiagnostics = function () {
 
     try {
         this.getCarbonCopyRules(rules => {
-            if (rules.length > 0) {
-                Log.info(
-                    {
-                        rules: rules.map(
-                            rule =>
-                                `${rule.to} (${rule.network}) -> ${rule.copyTo.toString()}`
-                        ),
-                    },
-                    `NetMail carbon copy: ${rules.length} rule(s) in use`
-                );
+            if (0 === rules.length) {
+                return;
             }
+
+            Log.info(
+                {
+                    rules: rules.map(
+                        rule =>
+                            `${rule.to} (${rule.network}) -> ${rule.copyTo.toString()}`
+                    ),
+                },
+                `NetMail carbon copy: ${rules.length} rule(s) in use`
+            );
+
+            _.uniqBy(rules, rule => rule.to).forEach(rule => {
+                User.getUserIdAndName(rule.to, err => {
+                    //  only when told nobody has the name: a lookup that
+                    //  failed says nothing about the rule
+                    if (err && ErrorCodes.DoesNotExist === err.code) {
+                        Log.warn(
+                            { rule: rule.index + 1, to: rule.to },
+                            `netMail.carbonCopy rule ${rule.index + 1}: "to" is not the user name of anybody, so nothing is copied for it`
+                        );
+                    }
+                });
+            });
         });
     } catch (err) {
         Log.warn({ error: err.message }, 'NetMail carbon copy rules could not be read');
@@ -10421,31 +10468,54 @@ FTNMessageScanTossModule.prototype.sendNetMailCarbonCopies = function (
     cb
 ) {
     const self = this;
-    let sent = 0;
-    let called = false;
-    const done = () => {
-        if (!called) {
-            called = true;
-            return cb(sent);
-        }
-    };
-    const failed = err => {
-        Log.warn(
-            {
-                error: err.message,
-                MSGID: truncateForLog(_.get(message, 'meta.FtnKludge.MSGID')),
-            },
-            'NetMail carbon copy not sent'
-        );
-        return done();
-    };
-
     const config = _.get(Config(), 'messageNetworks.ftn.netMail.carbonCopy');
     if (_.isNil(config) || (Array.isArray(config) && 0 === config.length)) {
-        return done();
+        return cb(0);
     }
 
-    try {
+    let sent = 0;
+
+    //
+    //  cb() is called once, and never from inside a try: what the import
+    //  does next is not ours to catch. A step that ends before its try does
+    //  leaves the call to the code after it.
+    //
+    let called = false;
+    let tries = 0;
+    let wanted = false;
+    const done = () => {
+        if (called) {
+            return;
+        }
+        if (tries > 0) {
+            wanted = true;
+            return;
+        }
+        called = true;
+        return cb(sent);
+    };
+    const guarded = fn => {
+        tries += 1;
+        try {
+            fn();
+        } catch (err) {
+            Log.warn(
+                {
+                    error: err.message,
+                    MSGID: truncateForLog(_.get(message, 'meta.FtnKludge.MSGID')),
+                },
+                'NetMail carbon copy not sent'
+            );
+            wanted = true;
+        }
+        tries -= 1;
+        if (0 === tries && wanted) {
+            wanted = false;
+            return done();
+        }
+    };
+
+    guarded(() => {
         self.getCarbonCopyRules(rules => {
             if (0 === rules.length) {
                 return done();
@@ -10457,12 +10527,12 @@ FTNMessageScanTossModule.prototype.sendNetMailCarbonCopies = function (
                 Message.SystemMetaNames.LocalToUserID,
             ]);
 
-            User.getUserName(localToUserId, (err, toUserName) => {
-                if (err) {
-                    return failed(err);
-                }
+            User.getUserName(localToUserId, (err, toUserName) =>
+                guarded(() => {
+                    if (err) {
+                        throw err;
+                    }
 
-                try {
                     const networkName = self.getNetworkNameOfDeliveredNetMail(
                         packetHeader,
                         message
@@ -10470,12 +10540,13 @@ FTNMessageScanTossModule.prototype.sendNetMailCarbonCopies = function (
 
                     //  each rule has the network its copy leaves in by now,
                     //  and is for the mail that came in on it. One copy for
-                    //  each address, whatever number of rules lead to it
+                    //  each address, however it is written and whatever
+                    //  number of rules lead to it
                     const matching = _.uniqBy(
                         rules.filter(rule =>
                             carbonCopy.ruleMatches(rule, { toUserName, networkName })
                         ),
-                        rule => rule.copyTo.toString()
+                        rule => carbonCopy.addressKey(rule.copyTo)
                     );
 
                     const { from } = self.getAddressesFromNetMailMessage(message);
@@ -10501,14 +10572,10 @@ FTNMessageScanTossModule.prototype.sendNetMailCarbonCopies = function (
                         },
                         () => done()
                     );
-                } catch (err) {
-                    return failed(err);
-                }
-            });
+                })
+            );
         });
-    } catch (err) {
-        return failed(err);
-    }
+    });
 };
 
 //  One copy of |message| for |rule|. cb(wasSent)
@@ -10537,27 +10604,32 @@ FTNMessageScanTossModule.prototype.sendNetMailCarbonCopy = function (
         return cb(false);
     };
 
+    //  decided inside the try, said outside it: cb() is not ours to catch
     let buffer;
+    let refusal;
     try {
         const skip = carbonCopy.skipReason(rule, info);
         if (skip) {
-            return notSent(skip, 'debug');
+            refusal = { reason: skip, level: 'debug' };
+        } else {
+            const readdressed = carbonCopy.readdressPackedMessage(
+                message.ftnPackedMessage,
+                rule.copyTo
+            );
+            if (readdressed.error) {
+                refusal = { reason: readdressed.error, level: 'warn' };
+            } else {
+                buffer = self.buildTransitPackedMessage(
+                    readdressed.buffer,
+                    new Address(exportOpts.network.localAddress)
+                ).buffer;
+            }
         }
-
-        const readdressed = carbonCopy.readdressPackedMessage(
-            message.ftnPackedMessage,
-            rule.copyTo
-        );
-        if (readdressed.error) {
-            return notSent(readdressed.error, 'warn');
-        }
-
-        buffer = self.buildTransitPackedMessage(
-            readdressed.buffer,
-            new Address(exportOpts.network.localAddress)
-        ).buffer;
     } catch (err) {
-        return notSent(err.message, 'warn');
+        refusal = { reason: err.message, level: 'warn' };
+    }
+    if (refusal) {
+        return notSent(refusal.reason, refusal.level);
     }
 
     async.series(

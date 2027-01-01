@@ -28,6 +28,7 @@ const DefaultSkipFrom = ['AreaFix', 'AreaMgr', 'FileFix', 'AllFix'];
 //  NUL-terminated strings toUserName, fromUserName and subject, then the text
 const DEST_NODE_OFFSET = 4;
 const DEST_NET_OFFSET = 8;
+const ATTRIBUTE_OFFSET = 10;
 const FIXED_HEADER_SIZE = 34;
 
 const isNonEmptyString = v => 'string' === typeof v && v.trim().length > 0;
@@ -190,16 +191,31 @@ function viaAddressesOf(via) {
         .filter(Boolean);
 }
 
+//  An address as one key, for telling two of them apart: zone, net, node
+//  and point, as sameAddress() compares them
+const addressKey = addr => `${addr.zone}:${addr.net}/${addr.node}.${point(addr)}`;
+
+//  What asks the system that gets a message for a receipt: the attribute
+//  bits, and their names in a FLAGS kludge (FSC-0053)
+const RECEIPT_ATTRIBUTES = 0x1000 | 0x4000; //  ReturnReceiptRequest, AuditRequest
+const RECEIPT_FLAGS = ['RRQ', 'CFM', 'ARQ'];
+
 //
 //  |packedMessage|, a NetMail as it arrived (FTS-0001 packed message without
 //  the NUL that ends it), addressed to |copyTo| instead: a copy in which
 //  only this is changed:
 //
 //  * destNode and destNet of the header
-//  * the destination of the INTL line; where it is from stays as it is
-//  * the TOPT line: the point of |copyTo|, or none
+//  * the destination of every INTL line; where it is from stays as it is
+//  * the TOPT lines: one for the point of |copyTo| after the first INTL, or
+//    none; every other one is taken out, wherever it is in the text, so that
+//    no reader finds the point the message was for first
+//  * the requests for a receipt, in the attribute word and in a FLAGS
+//    kludge: the author asked the addressee, and would otherwise get one
+//    from wherever a copy went as well
 //
-//  Only the kludge lines the text begins with are looked at, and nothing is
+//  Kludge lines are found as the packet reader finds them: a line that
+//  begins with ^A and the four letters, whatever follows. Nothing is
 //  decoded: the rest is the author's, byte for byte.
 //
 //  Returns { buffer } or { error }: a message without an INTL line does not
@@ -225,62 +241,81 @@ function readdressPackedMessage(packedMessage, copyTo) {
 
     const kept = [];
     let intlSeen = false;
-    let offset = 0;
+    let error;
 
-    while (offset < body.length && '\x01' === body[offset]) {
-        let end = body.indexOf('\r', offset);
-        end = -1 === end ? body.length : end + 1;
-        if ('\n' === body[end]) {
-            end += 1;
-        }
-        const line = body.slice(offset, end);
-        const ending = line.slice(line.replace(/[\r\n]+$/, '').length) || '\r';
-        offset = end;
-
-        if (/^\x01INTL /i.test(line)) {
-            if (intlSeen) {
-                kept.push(line);
-                continue;
-            }
-            const parts = line.replace(/[\r\n]+$/, '').split(/ +/);
-            if (parts.length < 3) {
-                return { error: 'its INTL line cannot be read' };
-            }
-            intlSeen = true;
-            kept.push(
-                `\x01INTL ${copyTo.zone}:${copyTo.net}/${copyTo.node} ${parts
-                    .slice(2)
-                    .join(' ')}${ending}`
-            );
-            if (point(copyTo) > 0) {
-                kept.push(`\x01TOPT ${point(copyTo)}\r`);
-            }
+    //  each line with its own ending: CR, CR LF, a lone LF, or none at the end
+    for (const line of body.match(/[^\r\n]*(?:\r\n?|\n)|[^\r\n]+$/g) || []) {
+        if ('\x01' !== line[0]) {
+            kept.push(line);
             continue;
         }
 
-        if (/^\x01TOPT( |\r|\n|$)/i.test(line)) {
+        const text = line.replace(/[\r\n]+$/, '');
+        const ending = line.slice(text.length) || '\r';
+        const name = text.slice(1, 5).toUpperCase();
+
+        if ('INTL' === name) {
+            const parts = text
+                .slice(5)
+                .trim()
+                .split(/[ \t]+/);
+            if (parts.length < 2 || 0 === parts[0].length) {
+                error = error || 'its INTL line cannot be read';
+                kept.push(line);
+                continue;
+            }
+            kept.push(
+                `\x01INTL ${copyTo.zone}:${copyTo.net}/${copyTo.node} ${parts
+                    .slice(1)
+                    .join(' ')}${ending}`
+            );
+            if (!intlSeen && point(copyTo) > 0) {
+                kept.push(`\x01TOPT ${point(copyTo)}\r`);
+            }
+            intlSeen = true;
+            continue;
+        }
+
+        if ('TOPT' === name) {
             continue; //  the point it was for, not the one the copy is for
+        }
+
+        const flags = /^\x01FLAGS:?[ \t]+(.*)$/i.exec(text);
+        if (flags) {
+            const left = flags[1]
+                .trim()
+                .split(/[ \t]+/)
+                .filter(flag => flag && !RECEIPT_FLAGS.includes(flag.toUpperCase()));
+            if (left.length > 0) {
+                kept.push(`\x01FLAGS ${left.join(' ')}${ending}`);
+            }
+            continue;
         }
 
         kept.push(line);
     }
 
     if (!intlSeen) {
-        return { error: 'it has no INTL line' };
+        return { error: error || 'it has no INTL line' };
     }
 
     const buffer = Buffer.concat([
         packedMessage.subarray(0, bodyOffset),
-        Buffer.from(kept.join('') + body.slice(offset), 'latin1'),
+        Buffer.from(kept.join(''), 'latin1'),
     ]);
     buffer.writeUInt16LE(copyTo.node & 0xffff, DEST_NODE_OFFSET);
     buffer.writeUInt16LE(copyTo.net & 0xffff, DEST_NET_OFFSET);
+    buffer.writeUInt16LE(
+        buffer.readUInt16LE(ATTRIBUTE_OFFSET) & ~RECEIPT_ATTRIBUTES & 0xffff,
+        ATTRIBUTE_OFFSET
+    );
 
     return { buffer };
 }
 
 exports.DefaultSkipFrom = DefaultSkipFrom;
 exports.sameAddress = sameAddress;
+exports.addressKey = addressKey;
 exports.readRules = readRules;
 exports.ruleMatches = ruleMatches;
 exports.skipReason = skipReason;
