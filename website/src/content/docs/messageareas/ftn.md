@@ -220,7 +220,7 @@ An area is offered when it says so, or when its network says so for all its area
 
 | Item | Where | Description |
 |------|-------|-------------|
-| `areaFixPassword` | a `nodes` entry | The password this node puts in the subject of a request. Separate from `packetPassword` and from the TIC password. One word, without spaces: only the first word of the subject is read. Compared without regard to case. Only an entry for the node's exact address counts: a pattern such as `21:1/*` with a password lets nobody in. |
+| `areaFixPassword` | a `nodes` entry | The password this node puts in the subject of a request. Separate from `packetPassword` and from the TIC password. One word, without spaces: only the first word of the subject is read. Compared without regard to case. Quote a password that looks like a number: HJSON reads an unquoted `12.50` as `12.5` and `1e5` as `100000`, and a long run of digits loses some of them. Only an entry for the node's exact address counts: a pattern such as `21:1/*` with a password lets nobody in. |
 | `areaFix` | an area | `true` offers the area, `false` does not, whatever its network says. |
 | `areaFix` | a network | The default for that network's areas. Off when unset. |
 | `areaFix.secureInOnly` | `scannerTossers.ftn_bso` | Take requests from the secure inbound only: a password-protected session. Defaults to `true`. |
@@ -239,7 +239,7 @@ A request is a NetMail to `AreaFix` at the board's address, with the password as
 | `%QUERY` | The areas the node is linked to |
 | `%HELP` | The commands |
 
-A line of `---` ends the commands. `%LIST`, `%QUERY` and `%HELP` are answered once, however often a request repeats them. Wildcards are not supported, and neither are `%RESCAN`, `%FROM`, `%PWD`, `%PKTPWD`, `%COMPRESS`, `%PAUSE` and `%RESUME`: each is answered as not supported. A request for an area the board does not carry is never passed on to an uplink.
+A line of `---` ends the commands. `%LIST`, `%QUERY` and `%HELP` are answered once, however often a request repeats them. Wildcards are not supported, and neither are `%RESCAN`, `%FROM`, `%PWD`, `%PKTPWD`, `%COMPRESS`, `%PAUSE`, `%RESUME`, `%UNLINKED`, `%AVAIL`, `%INFO` and `%NOTE`: each is answered as not supported. A request for an area the board does not carry is never passed on to an uplink.
 
 A request is listened to only when all of this holds:
 
@@ -351,7 +351,7 @@ How a list is picked:
 * **Diffs are not used.** A `NODEDIFF` is recognised and passed over, not applied: configure the areas and names of the full lists.
 * **Files marked infected** by a [file scan](../filebase/file-scanning.md) are not opened.
 
-The lists are compiled by the `compileFtnNodelists` [scheduled event](../configuration/event-scheduler.md), every hour by default. What each file holds is remembered until the file changes, a file that could not be read included, so a run with nothing new opens no file and takes a fraction of a second. `args: [ "--force" ]` forgets what is remembered: every file is opened again, one that could not be read before included, and the newest list is compiled again.
+The lists are compiled by the `compileFtnNodelists` [scheduled event](../configuration/event-scheduler.md), every hour by default. What each file holds is remembered until the file changes, a file that could not be read included, so a run with nothing new opens no file and takes a fraction of a second. `args: [ "--force" ]` forgets what is remembered: every file is opened again, one that could not be read before included, and the newest list is compiled again. If a newer list cannot be read on that run, the list compiled is kept.
 
 :::caution
 A first line that states no CRC is accepted, because some networks' lists have none. So in an area that takes uploads, a made-up file with one of the `fileNames` and a date within the two days is taken for the newest list until a later one arrives. Keep `areas` to file areas that only your TIC file echoes, or you, can write to.

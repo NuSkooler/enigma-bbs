@@ -3561,13 +3561,17 @@ function FTNMessageScanTossModule() {
                                     {
                                         area: localAreaTag,
                                         //  no NetMail subject: it may be
-                                        //  a request's password
-                                        subject: self.isNetMailMessage(message)
-                                            ? undefined
-                                            : ftnUtil.subjectForLog(
-                                                  message.toUserName,
-                                                  message.subject
-                                              ),
+                                        //  a request's password. Not
+                                        //  isNetMailMessage(): that one
+                                        //  knows outgoing NetMail only
+                                        subject:
+                                            Message.WellKnownAreaTags.Private ===
+                                            localAreaTag
+                                                ? undefined
+                                                : ftnUtil.subjectForLog(
+                                                      message.toUserName,
+                                                      message.subject
+                                                  ),
                                         uuid: message.messageUuid,
                                         MSGID: msgId,
                                     },

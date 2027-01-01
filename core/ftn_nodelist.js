@@ -500,14 +500,13 @@ async function areaFiles(areas) {
 //
 async function listsInFile(entry, patterns, namesKey, force, progress) {
     const d = getDb();
-    const cached = force
-        ? null
-        : d
-              .prepare(
-                  'SELECT signature, lists FROM file_seen WHERE file_id = ? AND names = ?;'
-              )
-              .get(entry.fileId, namesKey);
-    if (cached && cached.signature === entry.signature) {
+    const cached = d
+        .prepare(
+            'SELECT signature, lists FROM file_seen WHERE file_id = ? AND names = ?;'
+        )
+        .get(entry.fileId, namesKey);
+    const sameFile = cached && cached.signature === entry.signature;
+    if (!force && sameFile) {
         return JSON.parse(cached.lists);
     }
 
@@ -525,6 +524,16 @@ async function listsInFile(entry, patterns, namesKey, force, progress) {
     } catch (err) {
         error = err.message;
         progress(`  ${entry.areaTag}/${entry.fileName}: not readable (${error})`);
+        //
+        //  With force, a file read before, unchanged since, that cannot be
+        //  read this time (archiver error, timeout) keeps what it was
+        //  remembered to hold, a member forgotten as no list left out: the
+        //  compile tries its lists, and an older list does not take the
+        //  place of the one compiled from it.
+        //
+        if (sameFile) {
+            return JSON.parse(cached.lists);
+        }
     }
     d.prepare(
         `REPLACE INTO file_seen (file_id, names, signature, lists, error)
@@ -786,6 +795,17 @@ function isCompiled(prev, best) {
     );
 }
 
+//  true when |cand| is older than the compiled list |prev|, in byNewest() order
+function isOlderThanCompiled(cand, prev) {
+    return (
+        byNewest(cand, {
+            year: prev.year,
+            day: prev.day,
+            entry: { fileId: prev.file_id },
+        }) > 0
+    );
+}
+
 //
 //  Compiles every configured network. Options: force (open every file and
 //  read the newest list again, whatever is remembered and whichever is
@@ -837,10 +857,25 @@ async function compile(options = {}) {
         //  back the good one before it.
         //
         let settled = false;
+        let passedOver = false;
         for (const cand of lists) {
             if (!options.force && isCompiled(prev, cand)) {
                 progress(
                     `${label}: day ${cand.day}/${cand.year}, unchanged (${prev.entries} entries)`
+                );
+                settled = true;
+                break;
+            }
+
+            //
+            //  With force, a newer list that could not be read this time
+            //  (archiver error, timeout) must not let an older one replace
+            //  what is compiled: we go no further back than that list, which
+            //  is still read again.
+            //
+            if (options.force && passedOver && prev && isOlderThanCompiled(cand, prev)) {
+                progress(
+                    `${label}: no newer list read, keeping day ${prev.day}/${prev.year} (${prev.entries} entries)`
                 );
                 settled = true;
                 break;
@@ -856,6 +891,9 @@ async function compile(options = {}) {
                 if (err instanceof NotAList) {
                     //  it stays that way until the file changes: said once
                     forgetList(cand, err.message);
+                } else {
+                    //  it may read next time: not forgotten
+                    passedOver = true;
                 }
                 continue;
             }
