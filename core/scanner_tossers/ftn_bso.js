@@ -93,6 +93,7 @@ const autoAreaCreate = require('../auto_area_create.js');
 const areaInfoPack = require('../area_info_pack.js');
 const { AreaFixStatus, parseAreaFixReply } = require('../areafix_reply.js');
 const areaFix = require('../ftn_areafix.js');
+const ftnPing = require('../ftn_ping.js');
 
 //  deps
 const moment = require('moment');
@@ -2615,7 +2616,10 @@ function FTNMessageScanTossModule() {
                             );
                         }
                         Log.info(logInfo, 'NetMail in transit passed on');
-                        return cb(null, { routeAddress: exportOpts.routeAddress });
+                        return cb(null, {
+                            routeAddress: exportOpts.routeAddress,
+                            networkName: exportOpts.networkName,
+                        });
                     }
                 );
             }
@@ -3327,6 +3331,8 @@ function FTNMessageScanTossModule() {
             notPassedOnCount: 0, //  NetMail for another system, neither passed on nor stored
             noAddresseeCount: 0, //  NetMail for this system, for a name nobody here has
             areaFixCount: 0, //  requests to the AreaFix robot, answered or refused, never stored
+            pingCount: 0, //  NetMail for PING taken by the robot, answered or not, never stored
+            traceCount: 0, //  PING in transit whose author was told it passed
         };
 
         async.eachSeries(
@@ -3469,12 +3475,31 @@ function FTNMessageScanTossModule() {
                                 packetHeader,
                                 message,
                                 verdict,
-                                err => {
+                                (err, passedOn) => {
                                     if (err) {
                                         return notPassedOn(err.message);
                                     }
                                     importStats.transitCount += 1;
-                                    return next(null);
+
+                                    //
+                                    //  A PING that is only passing through
+                                    //  has gone on like any other NetMail;
+                                    //  its author is told it passed (TRACE)
+                                    //
+                                    if (!self.isPingInTransit(message, passedOn)) {
+                                        return next(null);
+                                    }
+                                    return self.sendTraceNotice(
+                                        message,
+                                        verdict.dest,
+                                        passedOn,
+                                        told => {
+                                            if (told) {
+                                                importStats.traceCount += 1;
+                                            }
+                                            return next(null);
+                                        }
+                                    );
                                 }
                             );
                         }
@@ -3495,6 +3520,19 @@ function FTNMessageScanTossModule() {
                                     return next(null);
                                 }
                             );
+                        }
+
+                        //
+                        //  So is a PING for this system, where the robot is
+                        //  on for the network it was written to (#1469).
+                        //  Where it is off the message goes the way of any
+                        //  NetMail for a name nobody here has.
+                        //
+                        if (self.isPingRequest(packetHeader, message)) {
+                            return self.handlePingRequest(packetHeader, message, () => {
+                                importStats.pingCount += 1;
+                                return next(null);
+                            });
                         }
                     }
 
@@ -3648,6 +3686,12 @@ function FTNMessageScanTossModule() {
                                 : '') +
                             (importStats.areaFixCount > 0
                                 ? `, ${importStats.areaFixCount} AreaFix request(s) handled`
+                                : '') +
+                            (importStats.pingCount > 0
+                                ? `, ${importStats.pingCount} PING(s) handled`
+                                : '') +
+                            (importStats.traceCount > 0
+                                ? `, ${importStats.traceCount} PING(s) in transit reported`
                                 : '')
                     );
                 }
@@ -9442,6 +9486,334 @@ FTNMessageScanTossModule.prototype.notifyOpOfAreaFixRequest = function (
             );
         }
         return cb();
+    });
+};
+
+//  ── The PING robot (FTS-5001 5.10, #1469) ──────────────────────────────────
+//
+//  core/ftn_ping.js has what a PING is and what the answers say; what is
+//  here is what needs the tosser: finding one in a packet, deciding whether
+//  its author is answered, and sending the answer.
+//
+//  Off unless scannerTossers.ftn_bso.ping.networks names the network.
+//
+//  Nothing is stored: not the PING, and not the answer, which is written to
+//  the outbound as a packet of its own and has no row in the message base.
+//
+
+FTNMessageScanTossModule.prototype.getPingConfig = function () {
+    return ftnPing.readConfig(_.get(this, 'moduleConfig.ping'));
+};
+
+//  One limiter for PING and TRACE answers together, for as long as the
+//  process runs: a restart forgets who was answered
+FTNMessageScanTossModule.prototype.getPingLimiter = function () {
+    if (!this._pingLimiter) {
+        this._pingLimiter = new ftnPing.AnswerLimiter();
+    }
+    return this._pingLimiter;
+};
+
+//
+//  Is |message|, a NetMail for this system, one for the robot?
+//
+//  Where the robot is on for the network of the address of ours it was
+//  written to. And, as for AreaFix, not when netMail.aliases gives the name
+//  to a user.
+//
+FTNMessageScanTossModule.prototype.isPingRequest = function (packetHeader, message) {
+    if (!ftnPing.isPingName(message.toUserName)) {
+        return false;
+    }
+    const { to } = this.getAddressesFromNetMailMessage(message);
+    const networkName = this.getNetworkNameByAddress(
+        to && to.isValid() ? to : new Address(_.get(packetHeader, 'destAddress') || {})
+    );
+    if (!ftnPing.isEnabledFor(_.get(this, 'moduleConfig.ping'), networkName)) {
+        return false;
+    }
+    const name = String(message.toUserName).trim();
+    return this.getLocalUserNameFromAlias(name) === name.toLowerCase();
+};
+
+//
+//  Is |message|, a NetMail just passed on (|passedOn| is what
+//  routeTransitNetMail() gave), a PING whose author is to be told? Where the
+//  robot is on for the network it left in.
+//
+FTNMessageScanTossModule.prototype.isPingInTransit = function (message, passedOn) {
+    return (
+        ftnPing.isPingName(message.toUserName) &&
+        ftnPing.isEnabledFor(
+            _.get(this, 'moduleConfig.ping'),
+            _.get(passedOn, 'networkName')
+        )
+    );
+};
+
+//
+//  Why the author of |message| gets no answer, or undefined when they do.
+//  These keep two robots from answering each other, and the board from
+//  writing to itself:
+//
+//  - the message does not say where it is from, or says it is from us;
+//  - its author's name is PING, or the name of an AreaFix robot;
+//  - it has been through this system before (our Via line is on it).
+//
+//  The limit per origin address is asked last, by the caller: only an answer
+//  that is about to be sent counts against it.
+//
+FTNMessageScanTossModule.prototype.pingNotAnsweredReason = function (message, from) {
+    if (!from || !from.isValid()) {
+        return 'it does not say where it is from';
+    }
+    const same = (a, b) =>
+        a.zone === b.zone &&
+        a.net === b.net &&
+        a.node === b.node &&
+        (Number(a.point) || 0) === (Number(b.point) || 0);
+    const localAddresses = this.getLocalAddresses();
+    if (localAddresses.some(la => same(la, from))) {
+        return 'it says it is from this system';
+    }
+    if (ftnPing.isPingName(message.fromUserName)) {
+        return 'its author is called PING';
+    }
+    if (
+        ftnUtil.isAreaFixRobotName(message.fromUserName) ||
+        areaFix.isRobotName(message.fromUserName, this.getAreaFixConfig().names)
+    ) {
+        return 'it is from a robot';
+    }
+    const via = _.get(message, 'meta.FtnKludge.Via');
+    const viaLines = Array.isArray(via) ? via : via ? [via] : [];
+    const beenHere = viaLines.some(line => {
+        const addr = Address.fromString(String(line).trim().split(/\s+/)[0]);
+        return addr && localAddresses.some(la => same(la, addr));
+    });
+    if (beenHere) {
+        return 'it has already been through this system';
+    }
+    return undefined;
+};
+
+//
+//  A PING for this system: answered to its author, or dropped. cb() takes no
+//  error: whatever goes wrong is about this message alone and is logged here.
+//
+FTNMessageScanTossModule.prototype.handlePingRequest = function (
+    packetHeader,
+    message,
+    cb
+) {
+    const self = this;
+    const { from, to } = self.getAddressesFromNetMailMessage(message);
+    const logInfo = {
+        from: from ? from.toString() : undefined,
+        sender: new Address(_.get(packetHeader, 'origAddress') || {}).toString(),
+        fromName: truncateForLog(message.fromUserName),
+        MSGID: truncateForLog(_.get(message, 'meta.FtnKludge.MSGID')),
+    };
+
+    return self.sendPingAnswer(
+        {
+            message,
+            from,
+            logInfo,
+            what: 'PING',
+            subjectPrefix: 'Pong',
+            lines: localAddress =>
+                ftnPing.pingReplyLines(
+                    Object.assign(self.pingAnswerInfo(message), {
+                        localAddress: (to && to.isValid() ? to : localAddress).toString(),
+                    })
+                ),
+        },
+        () => cb()
+    );
+};
+
+//
+//  The author of a PING that was just passed on towards |dest| is told it
+//  passed. cb(told), no error: the message itself has gone on already.
+//
+FTNMessageScanTossModule.prototype.sendTraceNotice = function (
+    message,
+    dest,
+    passedOn,
+    cb
+) {
+    const self = this;
+    const { from } = self.getAddressesFromNetMailMessage(message);
+    const logInfo = {
+        from: from ? from.toString() : undefined,
+        dest: dest.toString(),
+        route: passedOn.routeAddress.toString(),
+        fromName: truncateForLog(message.fromUserName),
+        MSGID: truncateForLog(_.get(message, 'meta.FtnKludge.MSGID')),
+    };
+
+    return self.sendPingAnswer(
+        {
+            message,
+            from,
+            logInfo,
+            what: 'PING in transit',
+            subjectPrefix: 'Trace',
+            lines: localAddress =>
+                ftnPing.traceReplyLines(
+                    Object.assign(self.pingAnswerInfo(message), {
+                        localAddress: localAddress.toString(),
+                        destAddress: dest.toString(),
+                        routeAddress: passedOn.routeAddress.toString(),
+                    })
+                ),
+        },
+        cb
+    );
+};
+
+//  What both answers say about the message they are for
+FTNMessageScanTossModule.prototype.pingAnswerInfo = function (message) {
+    return {
+        boardName: _.get(Config(), 'general.boardName'),
+        received: moment().format('YYYY-MM-DD HH:mm:ss ZZ'),
+        dateField: _.isString(message.ftnUnparsedDateTime)
+            ? message.ftnUnparsedDateTime
+            : moment.isMoment(message.modTimestamp)
+              ? message.modTimestamp.format('YYYY-MM-DD HH:mm:ss')
+              : '',
+        msgId: _.get(message, 'meta.FtnKludge.MSGID'),
+        subject: message.subject,
+        via: _.get(message, 'meta.FtnKludge.Via'),
+    };
+};
+
+//
+//  Send the author of a PING (|what.from|) a NetMail of |what.lines|, from
+//  the address of ours in the network it leaves in. It goes where a NetMail
+//  in transit for that address would: to the node's own entry when it is a
+//  point of ours or a downlink (routeNetMail), its boss node for a downlink's
+//  point, and through netMail.routes otherwise. Straight to the outbound:
+//  the answer is a packet of its own, with no row in the message base.
+//
+//  cb(sent): true when the answer is in the outbound.
+//
+FTNMessageScanTossModule.prototype.sendPingAnswer = function (what, cb) {
+    const self = this;
+    const { message: request, from, logInfo } = what;
+    const config = self.getPingConfig();
+
+    const notAnswered = (reason, level = 'info') => {
+        Log[level](
+            Object.assign({ reason }, logInfo),
+            `${what.what} not answered: ${reason}`
+        );
+        return cb(false);
+    };
+
+    const reason = self.pingNotAnsweredReason(request, from);
+    if (reason) {
+        return notAnswered(reason);
+    }
+
+    const direct = !!self.getRouteNetMailMode(self.getNodeConfigByAddress(from));
+    const ourNode = self
+        .getLocalAddresses()
+        .some(
+            la => la.zone === from.zone && la.net === from.net && la.node === from.node
+        );
+    const handTo =
+        direct && (Number(from.point) || 0) > 0 && !ourNode
+            ? new Address({
+                  zone: from.zone,
+                  net: from.net,
+                  node: from.node,
+                  domain: from.domain,
+              })
+            : from;
+
+    self.getNetMailExportOptions(handTo, { direct }, (err, exportOpts) => {
+        if (err) {
+            return notAnswered(err.message, 'warn');
+        }
+        //  the message is for the author, whichever node it is handed to
+        exportOpts.destAddress = from;
+
+        if (!self.getPingLimiter().take(from.toString(), config.minIntervalSeconds)) {
+            return notAnswered(
+                `${from.toString()} was answered less than ${config.minIntervalSeconds} second(s) ago`,
+                'warn'
+            );
+        }
+
+        const localAddress = new Address(exportOpts.network.localAddress);
+        const msgId = ftnPing.oneLine(_.get(request, 'meta.FtnKludge.MSGID'), 80);
+
+        const answer = new Message({
+            toUserName: ftnPing.oneLine(request.fromUserName, 35) || 'SysOp',
+            fromUserName: ftnPing.answerFromName(
+                _.get(self, 'moduleConfig.ping'),
+                StatLog.getSystemStat(SysProps.SysOpUsername)
+            ),
+            subject: ftnPing.replySubject(what.subjectPrefix, request.subject),
+            message: `${what.lines(localAddress).join('\r\n')}\r\n`,
+            areaTag: Message.WellKnownAreaTags.Private,
+            meta: {
+                System: {
+                    [Message.SystemMetaNames.RemoteToUser]: from.toString(),
+                    [Message.SystemMetaNames.ExternalFlavor]: Message.AddressFlavor.FTN,
+                },
+                //  no row in the message base, so no message ID to make a
+                //  MSGID from
+                FtnKludge: Object.assign(
+                    {
+                        MSGID: `${localAddress.toString('5D')} ${randomInt(0x100000000)
+                            .toString(16)
+                            .padStart(8, '0')}`,
+                    },
+                    msgId ? { REPLY: msgId } : {}
+                ),
+            },
+        });
+
+        self.prepareMessage(answer, exportOpts);
+
+        async.waterfall(
+            [
+                callback => fse.mkdirs(exportOpts.outgoingDir, err => callback(err)),
+                callback => fse.mkdirs(self.exportTempDir, err => callback(err)),
+                callback =>
+                    new ftnMailPacket.Packet().getMessageEntryBuffer(
+                        answer,
+                        exportOpts,
+                        callback
+                    ),
+                (packed, callback) =>
+                    self.writeTransitNetMailPacket(packed, exportOpts, callback),
+                callback => self.queueNetMailPacket(exportOpts, callback),
+            ],
+            err => {
+                if (err) {
+                    Log.warn(
+                        Object.assign({ error: err.message }, logInfo),
+                        `Failed to send the answer to a ${what.what}`
+                    );
+                    return cb(false);
+                }
+                Log.info(
+                    Object.assign(
+                        {
+                            route: exportOpts.routeAddress.toString(),
+                            network: exportOpts.networkName,
+                        },
+                        logInfo
+                    ),
+                    `${what.what} answered`
+                );
+                return cb(true);
+            }
+        );
     });
 };
 
