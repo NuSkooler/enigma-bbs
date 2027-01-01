@@ -2074,6 +2074,10 @@
                                 "minIntervalSeconds": {
                                     "type": "number",
                                     "default": 60
+                                },
+                                "maxAnswers": {
+                                    "type": "number",
+                                    "default": 10
                                 }
                             },
                             "patternProperties": {

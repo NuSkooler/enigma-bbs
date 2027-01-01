@@ -106,6 +106,7 @@ describe('ftn_ping — what a PING is and what the answers say', () => {
             networks: [],
             fromName: '',
             minIntervalSeconds: ftnPing.DefaultMinIntervalSeconds,
+            maxAnswers: ftnPing.DefaultMaxAnswers,
         });
         assert.ok(!ftnPing.isEnabledFor(undefined, 'fidonet'));
         assert.ok(!ftnPing.isEnabledFor({ networks: [] }, 'fidonet'));
@@ -230,53 +231,152 @@ describe('ftn_ping — what a PING is and what the answers say', () => {
         assert.match(text, /^and was sent on to 21:1\/100\.$/m);
     });
 
-    describe('the limit per origin address', () => {
-        it('answers an address once in the window, and again after it', () => {
-            const limiter = new ftnPing.AnswerLimiter();
-            assert.ok(limiter.take('21:4/106', 60, 1000000));
-            assert.ok(!limiter.take('21:4/106', 60, 1000000 + 59999));
-            assert.ok(limiter.take('21:4/106', 60, 1000000 + 60000));
-            assert.ok(!limiter.take('21:4/106', 60, 1000000 + 60001));
+    it('reads a subject written in UTF-8 as its author wrote it', () => {
+        //  what the packet parser gives for the bytes of "caffè ☺"
+        const iconv = require('iconv-lite');
+        const asRead = iconv.decode(Buffer.from('caff\u00e8 \u263a', 'utf8'), 'cp437');
+        assert.notEqual(asRead, 'caff\u00e8 \u263a');
+        assert.equal(ftnPing.subjectAsWritten(asRead, 'UTF-8 4'), 'caff\u00e8 \u263a');
+        assert.equal(ftnPing.subjectAsWritten(asRead, ['utf-8 4']), 'caff\u00e8 \u263a');
+        //  left alone when the message does not say UTF-8, or is not
+        assert.equal(ftnPing.subjectAsWritten(asRead, 'CP437 2'), asRead);
+        assert.equal(ftnPing.subjectAsWritten(asRead, undefined), asRead);
+        assert.equal(ftnPing.subjectAsWritten('caff\u00e8', 'UTF-8 4'), 'caff\u00e8');
+        assert.equal(ftnPing.subjectAsWritten('plain', 'UTF-8 4'), 'plain');
+        assert.equal(ftnPing.subjectAsWritten(undefined, 'UTF-8 4'), '');
+    });
+
+    it('answers only an address a node can have', () => {
+        const ok = a => ftnPing.isAnswerableAddress(a);
+        assert.ok(ok({ zone: 21, net: 4, node: 106 }));
+        assert.ok(ok({ zone: 21, net: 4, node: 106, point: 0 }));
+        assert.ok(ok({ zone: 21, net: 4, node: 106, point: 32767 }));
+        assert.ok(!ok({ zone: 21, net: 4, node: 106, point: 32768 }));
+        assert.ok(!ok({ zone: 21, net: 4, node: 106, point: 1e20 }));
+        assert.ok(!ok({ zone: 21, net: 4, node: 106, point: -1 }));
+        assert.ok(!ok({ zone: 21, net: 4, node: 106, point: 1.5 }));
+        assert.ok(!ok({ zone: 0, net: 4, node: 106 }));
+        assert.ok(!ok({ net: 4, node: 106 }), 'no zone');
+        assert.ok(!ok({ zone: 21, net: 70000, node: 106 }));
+        assert.ok(!ok({ zone: 21, net: 4, node: NaN }));
+        assert.ok(!ok(undefined));
+    });
+
+    it('reads the budget: the default for what is not a count, 0 for none', () => {
+        const max = v => ftnPing.readConfig({ maxAnswers: v }).maxAnswers;
+        assert.equal(max(undefined), ftnPing.DefaultMaxAnswers);
+        assert.equal(max(0), 0);
+        assert.equal(max(25), 25);
+        assert.equal(max(-1), ftnPing.DefaultMaxAnswers);
+        assert.equal(max(2.5), ftnPing.DefaultMaxAnswers);
+        assert.equal(max('many'), ftnPing.DefaultMaxAnswers);
+    });
+
+    describe('the limits', () => {
+        //  ask, and count it when it may be answered: what the tosser does
+        //  around a send that works
+        const take = (limiter, key, seconds, now, maxAnswers = 0) => {
+            if (limiter.refusal(key, seconds, maxAnswers, now)) {
+                return false;
+            }
+            limiter.charge(key, seconds, now);
+            return true;
+        };
+
+        it('counts a node whatever its point and however its address is written', () => {
+            const Address = require('../core/ftn_address.js');
+            const keys = [
+                '21:4/106',
+                '21:4/106.1',
+                '21:4/106.2',
+                '21:4/106@fsxnet',
+                '21:4/106.7@othername',
+            ].map(a => ftnPing.limiterKeyOf(Address.fromString(a)));
+            assert.deepEqual([...new Set(keys)], ['21:4/106']);
+            assert.notEqual(
+                ftnPing.limiterKeyOf(Address.fromString('21:4/107')),
+                '21:4/106'
+            );
+            assert.notEqual(
+                ftnPing.limiterKeyOf(Address.fromString('22:4/106')),
+                '21:4/106'
+            );
         });
 
-        it('counts each address on its own', () => {
+        it('answers a node once in the window, and again after it', () => {
             const limiter = new ftnPing.AnswerLimiter();
-            assert.ok(limiter.take('21:4/106', 60, 5000));
-            assert.ok(limiter.take('21:4/107', 60, 5000));
-            assert.ok(limiter.take('21:4/106.1', 60, 5000));
-            assert.ok(!limiter.take('21:4/107', 60, 5001));
+            assert.ok(take(limiter, '21:4/106', 60, 1000000));
+            assert.ok(!take(limiter, '21:4/106', 60, 1000000 + 59999));
+            assert.ok(take(limiter, '21:4/106', 60, 1000000 + 60000));
+            assert.ok(!take(limiter, '21:4/106', 60, 1000000 + 60001));
+        });
+
+        it('counts each node on its own', () => {
+            const limiter = new ftnPing.AnswerLimiter();
+            assert.ok(take(limiter, '21:4/106', 60, 5000));
+            assert.ok(take(limiter, '21:4/107', 60, 5000));
+            assert.ok(!take(limiter, '21:4/107', 60, 5001));
+        });
+
+        it('asking does not count: only charge() does', () => {
+            const limiter = new ftnPing.AnswerLimiter();
+            assert.equal(limiter.refusal('21:4/106', 60, 0, 0), undefined);
+            assert.equal(limiter.refusal('21:4/106', 60, 0, 1), undefined);
+            limiter.charge('21:4/106', 60, 1);
+            assert.match(
+                limiter.refusal('21:4/106', 60, 0, 2),
+                /21:4\/106 was answered less than 60 second\(s\) ago/
+            );
         });
 
         it('a refused one does not push the window on', () => {
             const limiter = new ftnPing.AnswerLimiter();
-            assert.ok(limiter.take('21:4/106', 60, 0));
-            assert.ok(!limiter.take('21:4/106', 60, 59000));
-            assert.ok(limiter.take('21:4/106', 60, 60000));
+            assert.ok(take(limiter, '21:4/106', 60, 0));
+            assert.ok(!take(limiter, '21:4/106', 60, 59000));
+            assert.ok(take(limiter, '21:4/106', 60, 60000));
         });
 
-        it('has no limit at 0 seconds', () => {
+        it('sends only so many answers in the window, whoever they are for', () => {
             const limiter = new ftnPing.AnswerLimiter();
-            assert.ok(limiter.take('21:4/106', 0, 1));
-            assert.ok(limiter.take('21:4/106', 0, 1));
-            assert.equal(limiter.last.size, 0, 'and remembers nobody');
+            assert.ok(take(limiter, '1:1/1', 60, 1000, 3));
+            assert.ok(take(limiter, '1:1/2', 60, 2000, 3));
+            assert.ok(take(limiter, '1:1/3', 60, 3000, 3));
+            assert.match(
+                limiter.refusal('1:1/4', 60, 3, 4000),
+                /3 answer\(s\) were sent in the last 60 second\(s\)/
+            );
+            //  the first has left the window: room for one
+            assert.ok(take(limiter, '1:1/4', 60, 61000, 3));
+            assert.ok(!take(limiter, '1:1/5', 60, 61001, 3));
+            //  0: no limit on the total
+            assert.ok(take(limiter, '1:1/5', 60, 61001, 0));
         });
 
-        it('remembers only so many addresses, and answers nobody new past that', () => {
+        it('has no limit of either kind at 0 seconds', () => {
+            const limiter = new ftnPing.AnswerLimiter();
+            for (let i = 0; i < 5; ++i) {
+                assert.ok(take(limiter, '21:4/106', 0, 1, 2));
+            }
+            assert.equal(limiter.last.size, 0, 'and remembers nobody');
+            assert.equal(limiter.sent.length, 0);
+        });
+
+        it('remembers only so many nodes, and answers nobody new past that', () => {
             const limiter = new ftnPing.AnswerLimiter(3);
-            assert.ok(limiter.take('1:1/1', 60, 1000));
-            assert.ok(limiter.take('1:1/2', 60, 2000));
-            assert.ok(limiter.take('1:1/3', 60, 3000));
-            assert.ok(!limiter.take('1:1/4', 60, 4000), 'full: nobody new');
+            assert.ok(take(limiter, '1:1/1', 60, 1000));
+            assert.ok(take(limiter, '1:1/2', 60, 2000));
+            assert.ok(take(limiter, '1:1/3', 60, 3000));
+            assert.ok(!take(limiter, '1:1/4', 60, 4000), 'full: nobody new');
             assert.equal(limiter.last.size, 3);
             //  the first has aged out by now: room again
-            assert.ok(limiter.take('1:1/4', 60, 61000));
+            assert.ok(take(limiter, '1:1/4', 60, 61000));
             assert.ok(limiter.last.size <= 3);
         });
 
         it('is not fooled by a clock that went back', () => {
             const limiter = new ftnPing.AnswerLimiter();
-            assert.ok(limiter.take('21:4/106', 60, 100000));
-            assert.ok(limiter.take('21:4/106', 60, 50000));
+            assert.ok(take(limiter, '21:4/106', 60, 100000, 1));
+            assert.ok(take(limiter, '21:4/106', 60, 50000, 1));
         });
     });
 });
@@ -405,10 +505,12 @@ describe('ftn_bso — the PING robot (#1469)', function () {
             tail: after = '',
             date,
             intl = true,
+            intlFrom,
         } = {}
     ) {
         const subject = `${label} ${++seq}`;
-        let top = intl ? `\x01INTL ${addr3D(to)} ${addr3D(from)}\r` : '';
+        //  |intlFrom|: the origin as the INTL line spells it
+        let top = intl ? `\x01INTL ${addr3D(to)} ${intlFrom || addr3D(from)}\r` : '';
         if (from.point) {
             top += `\x01FMPT ${from.point}\r`;
         }
@@ -698,6 +800,63 @@ describe('ftn_bso — the PING robot (#1469)', function () {
         );
     });
 
+    it('does not answer in another network than the PING came in on', async () => {
+        //  to our fsxnet address, from an address of othernet: the answer
+        //  would leave in othernet, from our address there
+        for (const networks of [['fsxnet'], ['fsxnet', 'othernet']]) {
+            logged.length = 0;
+            setPing({ networks, minIntervalSeconds: 0 });
+            const m = netmail('claims another network', { from: ELSEWHERE_OTHER });
+            const { err, stats } = await importPacket(
+                writePacket(HUB, [m], HUB_PASSWORD)
+            );
+            assert.ok(!err, err && err.message);
+            assert.equal(stats.pingCount, 1, 'taken, and dropped');
+            assert.deepEqual(outboundFiles(), [], `no answer (${networks})`);
+            assert.equal(
+                warnings(/would leave in network "othernet", not in "fsxnet"/).length,
+                1
+            );
+        }
+        assert.equal(messageCount(), 0);
+    });
+
+    it('does not report a PING in transit in another network than it left in', async () => {
+        for (const networks of [['fsxnet'], ['fsxnet', 'othernet']]) {
+            logged.length = 0;
+            fs.rmSync(paths.join(root, 'outbound'), { recursive: true, force: true });
+            setPing({ networks, minIntervalSeconds: 0 });
+            //  from our point towards fsxnet, claiming an origin in othernet
+            const m = netmail('transit, claims another network', {
+                from: ELSEWHERE_OTHER,
+                to: ELSEWHERE,
+            });
+            const { err, stats } = await importPacket(writePacket(POINT, [m]));
+            assert.ok(!err, err && err.message);
+            assert.equal(stats.transitCount, 1, 'passed on all the same');
+            assert.equal(stats.traceCount, 0);
+            const out = await readOutbound();
+            assert.equal(out.length, 1, `the PING itself and no notice (${networks})`);
+            assert.equal(out[0].header.destAddress.zone, HUB.zone);
+            assert.equal(
+                warnings(/would leave in network "othernet", not in "fsxnet"/).length,
+                1
+            );
+        }
+    });
+
+    it('writes the subject of a UTF-8 PING as its author wrote it', async () => {
+        const m = netmail('utf8', {
+            from: ELSEWHERE,
+            kludges: '\x01CHRS: UTF-8 4\r',
+        });
+        //  the subject field holds UTF-8 bytes, as the text does
+        m.subject = Buffer.from('caff\u00e8 \u263a route', 'utf8').toString('latin1');
+        await importPacket(writePacket(HUB, [m], HUB_PASSWORD));
+        const [{ messages }] = await readOutbound();
+        assert.match(messages[0].message, /^ {2}Subject: {4}caff\u00e8 \u263a route$/m);
+    });
+
     it('leaves PING to a user that netMail.aliases gives the name to', async () => {
         config.messageNetworks.ftn.netMail = { aliases: { ping: 'SysOp' } };
         const m = netmail('for the sysop', { from: ELSEWHERE });
@@ -830,7 +989,153 @@ describe('ftn_bso — the PING robot (#1469)', function () {
         assert.equal((await readOutbound()).length, 2);
     });
 
-    it('an answer that could not be sent does not count against the address', async () => {
+    it('counts a node once, whatever point or domain the PINGs claim', async () => {
+        setPing({ networks: ['fsxnet'], minIntervalSeconds: 600 });
+        const spelt = [
+            netmail('plain', { from: ELSEWHERE }),
+            netmail('point 1', { from: Object.assign({}, ELSEWHERE, { point: 1 }) }),
+            netmail('point 2', { from: Object.assign({}, ELSEWHERE, { point: 2 }) }),
+            netmail('domain a', { from: ELSEWHERE, intlFrom: '21:4/106@a' }),
+            netmail('domain b', { from: ELSEWHERE, intlFrom: '21:4/106@b' }),
+            netmail('point 3', { from: Object.assign({}, ELSEWHERE, { point: 3 }) }),
+        ];
+        const { err, stats } = await importPacket(writePacket(HUB, spelt, HUB_PASSWORD));
+        assert.ok(!err, err && err.message);
+        assert.equal(stats.pingCount, 6);
+        const out = await readOutbound();
+        assert.equal(out.length, 1, 'one answer to 21:4/106, not one for each spelling');
+        assert.equal(out[0].messages[0].subject, `Pong: ${spelt[0].subject}`);
+        assert.equal(warnings(/21:4\/106 was answered less than 600/).length, 5);
+    });
+
+    it('does not answer a point number no node can have', async () => {
+        for (const fmpt of ['99999999999999999999', '40000', '-3']) {
+            const m = netmail('absurd', {
+                from: ELSEWHERE,
+                kludges: `\x01FMPT ${fmpt}\r`,
+            });
+            const { err, stats } = await importPacket(
+                writePacket(HUB, [m], HUB_PASSWORD)
+            );
+            assert.ok(!err, err && err.message);
+            assert.equal(stats.pingCount, 1, fmpt);
+        }
+        assert.deepEqual(outboundFiles(), []);
+        assert.equal(messageCount(), 0);
+    });
+
+    it('sends only so many answers in the window, however many origins are named', async () => {
+        setPing({ networks: ['fsxnet'], minIntervalSeconds: 600, maxAnswers: 3 });
+        const many = Array.from({ length: 12 }, (_, i) =>
+            netmail(`forged ${i}`, {
+                from: { zone: 21, net: 9, node: 100 + i, point: 0 },
+            })
+        );
+        const { err, stats } = await importPacket(writePacket(HUB, many, HUB_PASSWORD));
+        assert.ok(!err, err && err.message);
+        assert.equal(stats.pingCount, 12);
+        assert.equal((await readOutbound()).length, 3);
+        assert.equal(
+            warnings(/3 answer\(s\) were sent in the last 600 second\(s\)/).length,
+            9
+        );
+    });
+
+    it('has a budget by default', async () => {
+        setPing({ networks: ['fsxnet'] });
+        const many = Array.from({ length: ftnPing.DefaultMaxAnswers + 4 }, (_, i) =>
+            netmail(`forged ${i}`, {
+                from: { zone: 21, net: 9, node: 300 + i, point: 0 },
+            })
+        );
+        await importPacket(writePacket(HUB, many, HUB_PASSWORD));
+        assert.equal((await readOutbound()).length, ftnPing.DefaultMaxAnswers);
+    });
+
+    it('minIntervalSeconds: 0 turns every limit off', async () => {
+        setPing({ networks: ['fsxnet'], minIntervalSeconds: 0, maxAnswers: 2 });
+        const many = Array.from({ length: 5 }, (_, i) =>
+            netmail(`unlimited ${i}`, { from: ELSEWHERE })
+        );
+        await importPacket(writePacket(HUB, many, HUB_PASSWORD));
+        assert.equal((await readOutbound()).length, 5);
+    });
+
+    it('an answer that could not be sent does not count, and leaves nothing behind', async () => {
+        setPing({ networks: ['fsxnet'], minIntervalSeconds: 600, maxAnswers: 1 });
+        //  the outbound is a file: the answer cannot be written under it
+        fs.rmSync(paths.join(root, 'outbound'), { recursive: true, force: true });
+        fs.writeFileSync(paths.join(root, 'outbound'), 'in the way');
+        const failed = netmail('no outbound', { from: ELSEWHERE });
+        const first = await importPacket(writePacket(HUB, [failed], HUB_PASSWORD));
+        fs.rmSync(paths.join(root, 'outbound'), { force: true });
+        fs.mkdirSync(paths.join(root, 'outbound'), { recursive: true });
+
+        assert.ok(!first.err, first.err && first.err.message);
+        assert.equal(first.stats.pingCount, 1);
+        assert.equal(warnings(/Failed to send the answer to a PING/).length, 1);
+        assert.deepEqual(
+            filesUnder(paths.join(root, 'temp')),
+            [],
+            'no packet left in temp'
+        );
+
+        //  the same node, and the whole budget, are still there to answer
+        const asked = netmail('now it works', { from: ELSEWHERE });
+        await importPacket(writePacket(HUB, [asked], HUB_PASSWORD));
+        const out = await readOutbound();
+        assert.equal(out.length, 1);
+        assert.equal(out[0].messages[0].subject, `Pong: ${asked.subject}`);
+    });
+
+    it('removes the packet of an answer that could not be queued', async () => {
+        const queue = mod.queueNetMailPacket;
+        mod.queueNetMailPacket = (exportOpts, cb) => cb(new Error('no room'));
+        const { err } = await importPacket(
+            writePacket(HUB, [netmail('not queued', { from: ELSEWHERE })], HUB_PASSWORD)
+        );
+        mod.queueNetMailPacket = queue;
+        assert.ok(!err, err && err.message);
+        assert.equal(warnings(/Failed to send the answer to a PING/).length, 1);
+        assert.deepEqual(filesUnder(paths.join(root, 'temp')), []);
+        assert.deepEqual(outboundFiles(), []);
+    });
+
+    it('goes on with the packet when answering throws', async () => {
+        for (const broken of [
+            'prepareMessage',
+            'pingNotAnsweredReason',
+            'getPingLimiter',
+        ]) {
+            logged.length = 0;
+            const original = mod[broken];
+            mod[broken] = () => {
+                throw new Error(`${broken} failed`);
+            };
+            const { err, stats } = await importPacket(
+                writePacket(
+                    HUB,
+                    [
+                        netmail(broken, { from: ELSEWHERE }),
+                        netmail(`${broken} mail`, { from: ELSEWHERE, toName: 'SysOp' }),
+                    ],
+                    HUB_PASSWORD
+                )
+            );
+            mod[broken] = original;
+            assert.ok(!err, `${broken}: ${err && err.message}`);
+            assert.equal(stats.pingCount, 1, broken);
+            assert.equal(
+                stats.areaSuccess.private_mail,
+                1,
+                `${broken}: the next one is in`
+            );
+            assert.ok(warned(/Failed to send the answer to a PING/), broken);
+        }
+        assert.deepEqual(outboundFiles(), []);
+    });
+
+    it('a PING refused for another reason does not count against the node', async () => {
         setPing({ networks: ['fsxnet'], minIntervalSeconds: 600 });
         const refused = netmail('from ping', { from: ELSEWHERE, fromName: 'PING' });
         const asked = netmail('real one', { from: ELSEWHERE });

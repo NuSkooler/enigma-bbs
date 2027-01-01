@@ -1492,7 +1492,9 @@ module.exports = () => {
                 //
                 //  Neither the PING nor the answer is put in the message
                 //  base. A board that turns this on can ask for the PING
-                //  flag in its nodelist entry.
+                //  flag in its nodelist entry. A user called "Ping" no
+                //  longer gets NetMail in those networks, unless
+                //  netMail.aliases gives the name back: { ping: "Ping" }.
                 //
                 ping: {
                     //  the networks the robot is on for, by their names
@@ -1501,10 +1503,15 @@ module.exports = () => {
                     //  the name the answers are from; the sysop's when
                     //  empty. Never "PING".
                     fromName: '',
-                    //  one origin address is answered at most once in
-                    //  this many seconds, PING and TRACE together; what
-                    //  arrives sooner is logged and dropped. 0: no limit.
+                    //  one origin node (its points and every way to write
+                    //  its address count as that node) is answered at most
+                    //  once in this many seconds, PING and TRACE together;
+                    //  what arrives sooner is logged and dropped.
+                    //  0 turns off every limit, |maxAnswers| included.
                     minIntervalSeconds: 60,
+                    //  and at most this many answers are sent to everybody
+                    //  together in that time. 0: no limit on the total.
+                    maxAnswers: 10,
                 },
 
                 tic: {

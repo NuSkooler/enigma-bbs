@@ -211,12 +211,13 @@ A NetMail addressed to `PING` is the usual way to check a route in an FTN networ
 |------|----------|-------------|
 | `networks` | Yes | The networks the robot is on for, by their names in `messageNetworks.ftn.networks`. Defaults to none. |
 | `fromName` | No | The name the answers are from. Defaults to the SysOp's. Never `PING`: such a value is passed over. |
-| `minIntervalSeconds` | No | One origin address is answered at most once in this many seconds, PING and TRACE answers counted together. Defaults to `60`; `0` is no limit. |
+| `minIntervalSeconds` | No | One origin node is answered at most once in this many seconds, PING and TRACE answers counted together. Defaults to `60`. **`0` turns off every limit**, `maxAnswers` included. |
+| `maxAnswers` | No | At most this many answers are sent to everybody together in `minIntervalSeconds`. Defaults to `10`; `0` is no limit on the total. |
 
 * **PING.** A message for `PING` that is for the board is answered by NetMail to its author: when it arrived, the date and `MSGID` it carries, and the `Via` lines it arrived with, in order.
 * **TRACE.** A message for `PING` that is for another system and is [passed on](#netmail-in-transit-points-and-downlinks) goes on exactly as any NetMail in transit does, and its author gets a NetMail saying that it passed through the board, when, and the node it was handed to. A `PING` that is not passed on is not reported: `routeNetMail` decides first.
 
-The network is the one of the address of the board the `PING` was written to, or, for one in transit, the network it leaves in. The answer is from the board's address in the network it is sent in. It goes where NetMail in transit for its author would: straight to a point of the board or a downlink with `routeNetMail`, and through [`netMail.routes`](#netmail-routing) for everybody else.
+The network is the one of the address of the board the `PING` was written to, or, for one in transit, the network it leaves in. The answer leaves in that same network, from the board's address there, or it is not sent: a `PING` that says it is from an address of another network gets no answer, whether or not the robot is on for that one. It goes where NetMail in transit for its author would: straight to a point of the board or a downlink with `routeNetMail`, and through [`netMail.routes`](#netmail-routing) for everybody else.
 
 Neither the `PING` nor the answer is put in the message base. Nobody's mailbox shows them; the log has a line for each.
 
@@ -225,14 +226,19 @@ Some messages are never answered, so that two robots cannot keep answering each 
 * one whose author is called `PING`;
 * one whose author has the name of an AreaFix robot (`AreaFix`, `FileFix` and the like, or one of `areaFix.names`);
 * one that already carries a `Via` line of the board;
-* one that does not say where it is from, or says it is from the board itself.
+* one that does not say where it is from, says it is from the board itself, or names an address no node can have.
 
 A `PING` for the board that is not answered is dropped all the same. One in transit is still passed on.
 
 :::caution
-The answer goes to the address a message says it is from, and nothing proves that address. `minIntervalSeconds` is what keeps somebody who can get mail to the board from having it write to a third party again and again: an answer that would come too soon after the last one to the same address is not sent, and the log says so. The addresses answered are remembered until the board restarts.
+The answer goes to the address a message says it is from, and nothing proves that address. Two limits keep somebody who can get mail to the board from having it write to third parties again and again, and the log says what they drop:
+
+* `minIntervalSeconds`: an answer that would come too soon after the last one to the same node is not sent. A node is its zone, net and node number: its points, and the same address written with another domain, count as that node.
+* `maxAnswers`: no more than that many answers leave in that time, whoever they are for.
+
+Only an answer that was sent counts. What was answered is remembered until the board restarts. With `minIntervalSeconds: 0` there is no limit of either kind.
 :::
 
 :::note
-If you map `ping` to a user in `netMail.aliases`, that mail keeps going to that user and the robot does not see it. Once the robot is on you can ask your network coordinator for the `PING` flag in your nodelist entry.
+If you map `ping` to a user in `netMail.aliases`, that mail keeps going to that user and the robot does not see it. Without such an entry the robot takes every NetMail for `PING` in the networks it is on for, **even when the board has a user called `Ping`**: that user no longer gets NetMail there, and it is not stored. An alias of the name to itself, `ping: "Ping"`, gives it back to the user. Once the robot is on you can ask your network coordinator for the `PING` flag in your nodelist entry.
 :::

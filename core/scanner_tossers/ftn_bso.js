@@ -9556,16 +9556,20 @@ FTNMessageScanTossModule.prototype.isPingInTransit = function (message, passedOn
 //  These keep two robots from answering each other, and the board from
 //  writing to itself:
 //
-//  - the message does not say where it is from, or says it is from us;
+//  - the message does not say where it is from, says it is from us, or
+//    names an address no node can have;
 //  - its author's name is PING, or the name of an AreaFix robot;
 //  - it has been through this system before (our Via line is on it).
 //
-//  The limit per origin address is asked last, by the caller: only an answer
-//  that is about to be sent counts against it.
+//  The limits are asked last, by the caller, and only an answer that has
+//  been sent counts against them.
 //
 FTNMessageScanTossModule.prototype.pingNotAnsweredReason = function (message, from) {
     if (!from || !from.isValid()) {
         return 'it does not say where it is from';
+    }
+    if (!ftnPing.isAnswerableAddress(from)) {
+        return 'where it says it is from is not an address';
     }
     const same = (a, b) =>
         a.zone === b.zone &&
@@ -9608,6 +9612,10 @@ FTNMessageScanTossModule.prototype.handlePingRequest = function (
 ) {
     const self = this;
     const { from, to } = self.getAddressesFromNetMailMessage(message);
+    //  as isPingRequest() found it: the robot is on for this one
+    const networkName = self.getNetworkNameByAddress(
+        to && to.isValid() ? to : new Address(_.get(packetHeader, 'destAddress') || {})
+    );
     const logInfo = {
         from: from ? from.toString() : undefined,
         sender: new Address(_.get(packetHeader, 'origAddress') || {}).toString(),
@@ -9620,6 +9628,7 @@ FTNMessageScanTossModule.prototype.handlePingRequest = function (
             message,
             from,
             logInfo,
+            networkName,
             what: 'PING',
             subjectPrefix: 'Pong',
             lines: localAddress =>
@@ -9658,6 +9667,7 @@ FTNMessageScanTossModule.prototype.sendTraceNotice = function (
             message,
             from,
             logInfo,
+            networkName: passedOn.networkName,
             what: 'PING in transit',
             subjectPrefix: 'Trace',
             lines: localAddress =>
@@ -9684,7 +9694,10 @@ FTNMessageScanTossModule.prototype.pingAnswerInfo = function (message) {
               ? message.modTimestamp.format('YYYY-MM-DD HH:mm:ss')
               : '',
         msgId: _.get(message, 'meta.FtnKludge.MSGID'),
-        subject: message.subject,
+        subject: ftnPing.subjectAsWritten(
+            message.subject,
+            _.get(message, 'meta.FtnKludge.CHRS')
+        ),
         via: _.get(message, 'meta.FtnKludge.Via'),
     };
 };
@@ -9697,9 +9710,49 @@ FTNMessageScanTossModule.prototype.pingAnswerInfo = function (message) {
 //  point, and through netMail.routes otherwise. Straight to the outbound:
 //  the answer is a packet of its own, with no row in the message base.
 //
-//  cb(sent): true when the answer is in the outbound.
+//  The answer leaves in the network the PING came in on (|what.networkName|),
+//  or not at all: where a message says it is from is not a way to have the
+//  board write in a network the robot is off for.
+//
+//  cb(sent): true when the answer is in the outbound. Never an error, and
+//  nothing thrown: whatever goes wrong with an answer is logged, and the
+//  packet goes on.
 //
 FTNMessageScanTossModule.prototype.sendPingAnswer = function (what, cb) {
+    //  cb() is called once, and outside the try: what the caller does next
+    //  is not this function's to catch
+    let inTry = true;
+    let called = false;
+    let result;
+    const finish = sent => {
+        if (called) {
+            return;
+        }
+        called = true;
+        if (inTry) {
+            result = sent;
+            return;
+        }
+        return cb(sent);
+    };
+
+    try {
+        this.writePingAnswer(what, finish);
+    } catch (err) {
+        Log.warn(
+            Object.assign({ error: err.message }, what.logInfo),
+            `Failed to send the answer to a ${what.what}`
+        );
+        finish(false);
+    }
+
+    inTry = false;
+    if (called) {
+        return cb(result);
+    }
+};
+
+FTNMessageScanTossModule.prototype.writePingAnswer = function (what, cb) {
     const self = this;
     const { message: request, from, logInfo } = what;
     const config = self.getPingConfig();
@@ -9740,11 +9793,31 @@ FTNMessageScanTossModule.prototype.sendPingAnswer = function (what, cb) {
         //  the message is for the author, whichever node it is handed to
         exportOpts.destAddress = from;
 
-        if (!self.getPingLimiter().take(from.toString(), config.minIntervalSeconds)) {
+        //  the network the answer would leave in comes from the address the
+        //  message claims: it has to be the one the PING came in on (or,
+        //  in transit, left in), for which the robot is on
+        if (
+            exportOpts.networkName !== what.networkName ||
+            !ftnPing.isEnabledFor(
+                _.get(self, 'moduleConfig.ping'),
+                exportOpts.networkName
+            )
+        ) {
             return notAnswered(
-                `${from.toString()} was answered less than ${config.minIntervalSeconds} second(s) ago`,
+                `the answer would leave in network "${exportOpts.networkName}", not in "${what.networkName}"`,
                 'warn'
             );
+        }
+
+        const limiter = self.getPingLimiter();
+        const limiterKey = ftnPing.limiterKeyOf(from);
+        const refusal = limiter.refusal(
+            limiterKey,
+            config.minIntervalSeconds,
+            config.maxAnswers
+        );
+        if (refusal) {
+            return notAnswered(refusal, 'warn');
         }
 
         const localAddress = new Address(exportOpts.network.localAddress);
@@ -9756,7 +9829,13 @@ FTNMessageScanTossModule.prototype.sendPingAnswer = function (what, cb) {
                 _.get(self, 'moduleConfig.ping'),
                 StatLog.getSystemStat(SysProps.SysOpUsername)
             ),
-            subject: ftnPing.replySubject(what.subjectPrefix, request.subject),
+            subject: ftnPing.replySubject(
+                what.subjectPrefix,
+                ftnPing.subjectAsWritten(
+                    request.subject,
+                    _.get(request, 'meta.FtnKludge.CHRS')
+                )
+            ),
             message: `${what.lines(localAddress).join('\r\n')}\r\n`,
             areaTag: Message.WellKnownAreaTags.Private,
             meta: {
@@ -9799,8 +9878,15 @@ FTNMessageScanTossModule.prototype.sendPingAnswer = function (what, cb) {
                         Object.assign({ error: err.message }, logInfo),
                         `Failed to send the answer to a ${what.what}`
                     );
-                    return cb(false);
+                    //  not counted against anybody, and nothing of it left
+                    //  behind: the packet it was written to, when it got
+                    //  that far, is still in the temp area
+                    if (!exportOpts.pktFileName) {
+                        return cb(false);
+                    }
+                    return fs.unlink(exportOpts.pktFileName, () => cb(false));
                 }
+                limiter.charge(limiterKey, config.minIntervalSeconds);
                 Log.info(
                     Object.assign(
                         {
