@@ -2927,6 +2927,13 @@
                                 "aliases": {
                                     "type": "object",
                                     "additionalProperties": true
+                                },
+                                "carbonCopy": {
+                                    "description": "Rules that send a copy of NetMail delivered to a local user on to another FTN address, such as a point of theirs: { to, copyTo, network, skipFrom }. \"to\" is the user name, \"copyTo\" an address NetMail can be sent to, \"network\" the network the mail came in on and the copy leaves in (by default the one \"copyTo\" is reached in), \"skipFrom\" the author names that are not copied (by default AreaFix, AreaMgr, FileFix and AllFix). Empty: no copies.",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object"
+                                    }
                                 }
                             },
                             "patternProperties": {

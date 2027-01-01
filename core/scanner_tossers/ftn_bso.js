@@ -94,6 +94,7 @@ const areaInfoPack = require('../area_info_pack.js');
 const { AreaFixStatus, parseAreaFixReply } = require('../areafix_reply.js');
 const areaFix = require('../ftn_areafix.js');
 const ftnPing = require('../ftn_ping.js');
+const carbonCopy = require('../ftn_carbon_copy.js');
 
 //  deps
 const moment = require('moment');
@@ -3369,6 +3370,7 @@ function FTNMessageScanTossModule() {
             areaFixCount: 0, //  requests to the AreaFix robot, answered or refused, never stored
             pingCount: 0, //  NetMail for PING taken by the robot, answered or not, never stored
             traceCount: 0, //  PING in transit whose author was told it passed
+            carbonCopyCount: 0, //  copies of delivered NetMail sent on (netMail.carbonCopy)
         };
 
         async.eachSeries(
@@ -3662,6 +3664,26 @@ function FTNMessageScanTossModule() {
                             //  bump area success
                             importStats.areaSuccess[localAreaTag] =
                                 (importStats.areaSuccess[localAreaTag] || 0) + 1;
+
+                            //
+                            //  A NetMail that has just been delivered is
+                            //  copied on where a netMail.carbonCopy rule
+                            //  says so (#1483). Only here: what was already
+                            //  in the message base, a duplicate included,
+                            //  gets no copy. Whatever becomes of the copy,
+                            //  the message is delivered and the packet
+                            //  goes on.
+                            //
+                            if (Message.WellKnownAreaTags.Private === localAreaTag) {
+                                return self.sendNetMailCarbonCopies(
+                                    packetHeader,
+                                    message,
+                                    sent => {
+                                        importStats.carbonCopyCount += sent;
+                                        return next(null);
+                                    }
+                                );
+                            }
                         }
 
                         return next(err);
@@ -3728,6 +3750,9 @@ function FTNMessageScanTossModule() {
                                 : '') +
                             (importStats.traceCount > 0
                                 ? `, ${importStats.traceCount} PING(s) in transit reported`
+                                : '') +
+                            (importStats.carbonCopyCount > 0
+                                ? `, ${importStats.carbonCopyCount} NetMail carbon copy(ies) sent`
                                 : '')
                     );
                 }
@@ -8222,6 +8247,7 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
     this.logOutboundSpoolDiagnostics();
     this.logTicForwardingDiagnostics();
     this.logAreaSubscriptionDiagnostics();
+    this.logCarbonCopyDiagnostics();
 
     //  Refresh cached top-level module config when config.hjson is hot-reloaded
     this._onConfigChanged = () => {
@@ -8251,6 +8277,10 @@ FTNMessageScanTossModule.prototype.startup = function (cb) {
         this.logOutboundSpoolDiagnostics();
         this.logTicForwardingDiagnostics();
         this.logAreaSubscriptionDiagnostics();
+
+        //  ...and say again what is wrong with a carbon copy rule
+        this._carbonCopyWarned = undefined;
+        this.logCarbonCopyDiagnostics();
     };
     Events.on(Events.getSystemEvents().ConfigChanged, this._onConfigChanged);
 
@@ -10193,4 +10223,356 @@ FTNMessageScanTossModule.prototype.record = function (message) {
             );
         }
     }
+};
+
+//  ── Carbon copy of NetMail (#1483) ─────────────────────────────────────────
+//
+//  core/ftn_carbon_copy.js has the rules and the re-addressing; what is here
+//  is what needs the tosser: where a copy goes, and writing it out.
+//
+//  Off unless messageNetworks.ftn.netMail.carbonCopy has a rule.
+//
+//  The copy is the message as it arrived, re-addressed, with our Via line:
+//  it leaves the way NetMail in transit does (#1464), as a packet of its own
+//  in the outbound, and has no row in the message base.
+//
+
+//
+//  Where a NetMail for |address| is handed over: a point of ours at its own
+//  nodes{} entry, and so, as for NetMail in transit, a downlink with
+//  routeNetMail (a downlink's point at its boss node); anything else where
+//  netMail.routes says. Returns { handTo, direct }.
+//
+FTNMessageScanTossModule.prototype.getCarbonCopyDelivery = function (address) {
+    const isPoint = (Number(address.point) || 0) > 0;
+    const ourNode = this.getLocalAddresses().some(
+        la =>
+            la.zone === address.zone && la.net === address.net && la.node === address.node
+    );
+    //  a point of ours is only ever reached at its own entry: a route that
+    //  covers its address would take the copy to the uplink, and back
+    const direct =
+        (ourNode && isPoint) ||
+        !!this.getRouteNetMailMode(this.getNodeConfigByAddress(address));
+    const handTo =
+        direct && isPoint && !ourNode
+            ? new Address({
+                  zone: address.zone,
+                  net: address.net,
+                  node: address.node,
+                  domain: address.domain,
+              })
+            : address;
+    return { handTo, direct };
+};
+
+//
+//  The carbon copy rules that can be used, each with where its copies go:
+//  cb([ { to, network, copyTo, skipFrom, exportOpts } ]), |network| being
+//  the one the copy leaves in.
+//
+//  A rule is refused, with a warning said once, when it cannot be read, when
+//  |copyTo| is an address of this system or one NetMail cannot be sent to,
+//  or when the copy would leave in another network than the rule names.
+//
+FTNMessageScanTossModule.prototype.getCarbonCopyRules = function (cb) {
+    const self = this;
+    const config = _.get(Config(), 'messageNetworks.ftn.netMail.carbonCopy');
+    const { rules, problems } = carbonCopy.readRules(config);
+
+    const refused = (index, reason, copyTo) => {
+        self._carbonCopyWarned = self._carbonCopyWarned || new Set();
+        const key = `${index}|${reason}`;
+        if (self._carbonCopyWarned.has(key)) {
+            return;
+        }
+        self._carbonCopyWarned.add(key);
+        Log.warn(
+            { rule: index + 1, copyTo: copyTo ? copyTo.toString() : undefined, reason },
+            index < 0
+                ? `netMail.carbonCopy is not used: ${reason}`
+                : `netMail.carbonCopy rule ${index + 1} is not used: ${reason}`
+        );
+    };
+
+    problems.forEach(problem => refused(problem.index, problem.reason));
+
+    const localAddresses = self.getLocalAddresses();
+    const usable = [];
+
+    async.eachSeries(
+        rules,
+        (rule, nextRule) => {
+            if (localAddresses.some(la => carbonCopy.sameAddress(la, rule.copyTo))) {
+                refused(rule.index, '"copyTo" is an address of this system', rule.copyTo);
+                return nextRule(null);
+            }
+
+            let named;
+            if (rule.network) {
+                named = canonicalNetworkName(self.getNetworks(), rule.network);
+                if (!named) {
+                    refused(
+                        rule.index,
+                        `network "${rule.network}" is not configured`,
+                        rule.copyTo
+                    );
+                    return nextRule(null);
+                }
+            }
+
+            const { handTo, direct } = self.getCarbonCopyDelivery(rule.copyTo);
+            self.getNetMailExportOptions(handTo, { direct }, (err, exportOpts) => {
+                if (err) {
+                    refused(
+                        rule.index,
+                        `NetMail cannot be sent to "copyTo": ${err.message}`,
+                        rule.copyTo
+                    );
+                    return nextRule(null);
+                }
+
+                if (named && named !== exportOpts.networkName) {
+                    refused(
+                        rule.index,
+                        `NetMail for "copyTo" leaves in network "${exportOpts.networkName}", not "${named}"`,
+                        rule.copyTo
+                    );
+                    return nextRule(null);
+                }
+
+                //  the message is for |copyTo|, whichever node it is handed to
+                exportOpts.destAddress = rule.copyTo;
+
+                usable.push(
+                    Object.assign({}, rule, {
+                        network: exportOpts.networkName,
+                        exportOpts,
+                    })
+                );
+                return nextRule(null);
+            });
+        },
+        () => cb(usable)
+    );
+};
+
+//  Said at startup and when the configuration changes: the rules in use,
+//  and (from getCarbonCopyRules()) what is wrong with the others
+FTNMessageScanTossModule.prototype.logCarbonCopyDiagnostics = function () {
+    if (_.isNil(_.get(Config(), 'messageNetworks.ftn.netMail.carbonCopy'))) {
+        return;
+    }
+
+    try {
+        this.getCarbonCopyRules(rules => {
+            if (rules.length > 0) {
+                Log.info(
+                    {
+                        rules: rules.map(
+                            rule =>
+                                `${rule.to} (${rule.network}) -> ${rule.copyTo.toString()}`
+                        ),
+                    },
+                    `NetMail carbon copy: ${rules.length} rule(s) in use`
+                );
+            }
+        });
+    } catch (err) {
+        Log.warn({ error: err.message }, 'NetMail carbon copy rules could not be read');
+    }
+};
+
+//
+//  The network of the address of ours |message|, a NetMail delivered here,
+//  was written to. One of our points without routeNetMail is delivered here
+//  too, so the point is compared first and then left aside.
+//
+FTNMessageScanTossModule.prototype.getNetworkNameOfDeliveredNetMail = function (
+    packetHeader,
+    message
+) {
+    const { to } = this.getAddressesFromNetMailMessage(message);
+    const dest =
+        to && to.isValid() ? to : new Address(_.get(packetHeader, 'destAddress') || {});
+
+    const networks = this.getNetworks();
+    const sameNode = la =>
+        la && la.zone === dest.zone && la.net === dest.net && la.node === dest.node;
+    const localOf = name => Address.fromString(String(networks[name].localAddress));
+    const names = Object.keys(networks);
+
+    return (
+        names.find(name => carbonCopy.sameAddress(localOf(name), dest)) ||
+        names.find(name => sameNode(localOf(name)))
+    );
+};
+
+//
+//  Send the copies the rules ask for of |message|, a NetMail that has just
+//  been delivered to a local user. cb(sent): how many were written.
+//
+//  Never an error: the message is delivered already, and a copy that cannot
+//  be made is a warning in the log and nothing more.
+//
+FTNMessageScanTossModule.prototype.sendNetMailCarbonCopies = function (
+    packetHeader,
+    message,
+    cb
+) {
+    const self = this;
+    let sent = 0;
+    let called = false;
+    const done = () => {
+        if (!called) {
+            called = true;
+            return cb(sent);
+        }
+    };
+    const failed = err => {
+        Log.warn(
+            {
+                error: err.message,
+                MSGID: truncateForLog(_.get(message, 'meta.FtnKludge.MSGID')),
+            },
+            'NetMail carbon copy not sent'
+        );
+        return done();
+    };
+
+    const config = _.get(Config(), 'messageNetworks.ftn.netMail.carbonCopy');
+    if (_.isNil(config) || (Array.isArray(config) && 0 === config.length)) {
+        return done();
+    }
+
+    try {
+        self.getCarbonCopyRules(rules => {
+            if (0 === rules.length) {
+                return done();
+            }
+
+            const localToUserId = _.get(message, [
+                'meta',
+                'System',
+                Message.SystemMetaNames.LocalToUserID,
+            ]);
+
+            User.getUserName(localToUserId, (err, toUserName) => {
+                if (err) {
+                    return failed(err);
+                }
+
+                try {
+                    const networkName = self.getNetworkNameOfDeliveredNetMail(
+                        packetHeader,
+                        message
+                    );
+
+                    //  each rule has the network its copy leaves in by now,
+                    //  and is for the mail that came in on it. One copy for
+                    //  each address, whatever number of rules lead to it
+                    const matching = _.uniqBy(
+                        rules.filter(rule =>
+                            carbonCopy.ruleMatches(rule, { toUserName, networkName })
+                        ),
+                        rule => rule.copyTo.toString()
+                    );
+
+                    const { from } = self.getAddressesFromNetMailMessage(message);
+                    const info = {
+                        fromUserName: message.fromUserName,
+                        from,
+                        sender: new Address(_.get(packetHeader, 'origAddress') || {}),
+                        localAddresses: self.getLocalAddresses(),
+                        viaAddresses: carbonCopy.viaAddressesOf(
+                            _.get(message, 'meta.FtnKludge.Via')
+                        ),
+                    };
+
+                    async.eachSeries(
+                        matching,
+                        (rule, nextRule) => {
+                            self.sendNetMailCarbonCopy(message, rule, info, wasSent => {
+                                if (wasSent) {
+                                    sent += 1;
+                                }
+                                return nextRule(null);
+                            });
+                        },
+                        () => done()
+                    );
+                } catch (err) {
+                    return failed(err);
+                }
+            });
+        });
+    } catch (err) {
+        return failed(err);
+    }
+};
+
+//  One copy of |message| for |rule|. cb(wasSent)
+FTNMessageScanTossModule.prototype.sendNetMailCarbonCopy = function (
+    message,
+    rule,
+    info,
+    cb
+) {
+    const self = this;
+    const exportOpts = Object.assign({}, rule.exportOpts);
+    const logInfo = {
+        to: rule.to,
+        from: info.from ? info.from.toString() : undefined,
+        copyTo: rule.copyTo.toString(),
+        route: exportOpts.routeAddress.toString(),
+        network: exportOpts.networkName,
+        MSGID: truncateForLog(_.get(message, 'meta.FtnKludge.MSGID')),
+    };
+
+    const notSent = (reason, level) => {
+        Log[level](
+            Object.assign({ reason }, logInfo),
+            `NetMail not copied to ${logInfo.copyTo}: ${reason}`
+        );
+        return cb(false);
+    };
+
+    let buffer;
+    try {
+        const skip = carbonCopy.skipReason(rule, info);
+        if (skip) {
+            return notSent(skip, 'debug');
+        }
+
+        const readdressed = carbonCopy.readdressPackedMessage(
+            message.ftnPackedMessage,
+            rule.copyTo
+        );
+        if (readdressed.error) {
+            return notSent(readdressed.error, 'warn');
+        }
+
+        buffer = self.buildTransitPackedMessage(
+            readdressed.buffer,
+            new Address(exportOpts.network.localAddress)
+        ).buffer;
+    } catch (err) {
+        return notSent(err.message, 'warn');
+    }
+
+    async.series(
+        [
+            callback => fse.mkdirs(exportOpts.outgoingDir, err => callback(err)),
+            callback => fse.mkdirs(self.exportTempDir, err => callback(err)),
+            callback => self.writeTransitNetMailPacket(buffer, exportOpts, callback),
+            callback => self.queueNetMailPacket(exportOpts, callback),
+        ],
+        err => {
+            if (err) {
+                return notSent(err.message, 'warn');
+            }
+            Log.info(logInfo, 'NetMail carbon copy sent');
+            return cb(true);
+        }
+    );
 };
