@@ -34,6 +34,7 @@ const _ = require('lodash');
 const moment = require('moment');
 
 exports.handleMessageBaseCommand = handleMessageBaseCommand;
+exports.subscriptions = subscriptions;
 
 function areaFix() {
     //
@@ -953,13 +954,21 @@ const postMessage = () => {
 //  here is what keeps that second source of truth in view; removing one also
 //  clears what the tosser kept for the link.
 //
-function subscriptions() {
+//  "oputil fb subs" is the same for file areas (|forFiles|): there a link is
+//  one of the area's downlinks, and nothing else is kept for it.
+//
+function subscriptions(forFiles = false) {
     const sub = argv._[2];
+    const usage = () =>
+        printUsageAndSetExitCode(
+            getHelpFor(forFiles ? 'FileBase' : 'MessageBase'),
+            ExitCodes.BAD_ARGS
+        );
     if (!['list', 'rm', 'remove', 'prune'].includes(sub)) {
-        return printUsageAndSetExitCode(getHelpFor('MessageBase'), ExitCodes.BAD_ARGS);
+        return usage();
     }
     if (['rm', 'remove'].includes(sub) && argv._.length < 6) {
-        return printUsageAndSetExitCode(getHelpFor('MessageBase'), ExitCodes.BAD_ARGS);
+        return usage();
     }
 
     initConfigAndDatabases(err => {
@@ -971,9 +980,15 @@ function subscriptions() {
 
         const ftnAreaLinks = require('../ftn_area_links.js');
         const sysConfig = require('../../core/config.js').get();
-        const kind = ftnAreaLinks.Kinds.Echo;
+        const kind = forFiles ? ftnAreaLinks.Kinds.File : ftnAreaLinks.Kinds.Echo;
+        const words = forFiles
+            ? { area: 'file area', links: 'downlinks', tool: 'fb' }
+            : { area: 'message area', links: 'uplinks', tool: 'mb' };
         const describe = s => `${s.address} in ${s.areaTag} (${s.network})`;
         const cleared = r => {
+            if (forFiles) {
+                return 'files already queued for the node stay queued';
+            }
             if (r.stillConfigured) {
                 return 'the address is also in the configured uplinks, so the link stays';
             }
@@ -998,7 +1013,7 @@ function subscriptions() {
 
                 const rows = ftnAreaLinks.listSubscriptions(filter);
                 if (0 === rows.length) {
-                    console.info('No message area subscriptions.');
+                    console.info(`No ${words.area} subscriptions.`);
                     return;
                 }
 
@@ -1036,7 +1051,7 @@ function subscriptions() {
                 console.info(
                     `${rows.length} ${
                         1 === rows.length ? 'subscription' : 'subscriptions'
-                    }, added to the uplinks configured for each area.`
+                    }, added to the ${words.links} configured for each area.`
                 );
                 if (orphans > 0) {
                     console.info(
@@ -1044,7 +1059,9 @@ function subscriptions() {
                             1 === orphans ? 'is' : 'are'
                         } for an area that is not configured: kept, but not used.`
                     );
-                    console.info('"oputil mb subs prune --yes" removes those.');
+                    console.info(
+                        `"oputil ${words.tool} subs prune --yes" removes those.`
+                    );
                 }
                 return;
             }
@@ -1098,15 +1115,25 @@ function subscriptions() {
                 console.error(
                     `No subscription of ${target.address} to ${target.areaTag} (${target.network}).`
                 );
-                if (
-                    ftnAreaLinks
-                        .localEchoAreasFor(target.network, target.areaTag, sysConfig)
-                        .some(([, areaConfig]) =>
-                            ftnAreaLinks.isConfiguredEchoLink(areaConfig, target.address)
-                        )
-                ) {
+                const configured = forFiles
+                    ? ftnAreaLinks.isConfiguredFileLink(
+                          require('../tic_forward.js').areaConfigFor(
+                              _.get(sysConfig, 'scannerTossers.ftn_bso.ticAreas'),
+                              target.areaTag
+                          ),
+                          target.address
+                      )
+                    : ftnAreaLinks
+                          .localEchoAreasFor(target.network, target.areaTag, sysConfig)
+                          .some(([, areaConfig]) =>
+                              ftnAreaLinks.isConfiguredEchoLink(
+                                  areaConfig,
+                                  target.address
+                              )
+                          );
+                if (configured) {
                     console.error(
-                        'The address is among the uplinks configured for the area: edit the configuration to remove it.'
+                        `The address is among the ${words.links} configured for the area: edit the configuration to remove it.`
                     );
                 }
                 process.exitCode = ExitCodes.ERROR;
@@ -1146,8 +1173,8 @@ function handleMessageBaseCommand() {
     return (
         {
             areafix: areaFix,
-            subs: subscriptions,
-            subscriptions,
+            subs: () => subscriptions(),
+            subscriptions: () => subscriptions(),
             'import-areas': importAreas,
             'auto-areas': autoAreas,
             'qwk-dump': dumpQWKPacket,

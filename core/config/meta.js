@@ -733,6 +733,16 @@ module.exports = {
                 downlinks: {},
                 uplinks: {},
                 //
+                //  Offered by the FileFix robot to the nodes of |network|
+                //  (#752), which the entry then has to name. Left out, the
+                //  network's own |fileFix| decides.
+                //
+                fileFix: {
+                    type: 'boolean',
+                    description:
+                        'Offer this file echo to the nodes of its network through the FileFix robot.',
+                },
+                //
                 //  Carry this echo for downlinks without storing it locally
                 //  (#753). Required explicitly and never inferred from an
                 //  absent areaTag: a ticAreas key is matched against

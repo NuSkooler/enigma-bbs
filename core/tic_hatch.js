@@ -12,7 +12,7 @@ const Errors = require('./enig_error.js').Errors;
 const FileEntry = require('./file_entry.js');
 const Log = require('./logger.js').log;
 const TicFileInfo = require('./tic_file_info.js');
-const ticForward = require('./tic_forward.js');
+const ftnAreaLinks = require('./ftn_area_links.js');
 const {
     getAreaStorageDirectoryByTag,
     getFileAreaByTag,
@@ -239,11 +239,21 @@ function resolveEchoTarget(externalAreaTag) {
         };
     }
 
-    const downlinks = ticForward.downlinksOf(area.config);
+    //  the configured downlinks and the nodes that subscribed (#752)
+    let downlinks;
+    try {
+        downlinks = ftnAreaLinks.fileLinksOf(area.key, area.config);
+    } catch (err) {
+        return {
+            error: Errors.General(
+                `The subscriptions of TIC area "${area.key}" could not be read: ${err.message}`
+            ),
+        };
+    }
     if (0 === downlinks.length) {
         return {
             error: Errors.Invalid(
-                `TIC area "${area.key}" names no "downlinks", so a hatch would announce the file to nobody.`
+                `TIC area "${area.key}" names no "downlinks" and no node is subscribed to it, so a hatch would announce the file to nobody.`
             ),
         };
     }

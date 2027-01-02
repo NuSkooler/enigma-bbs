@@ -5830,7 +5830,36 @@ function FTNMessageScanTossModule() {
         //  what distinguishes "not owed to anybody" from "owed and not queued".
         const nothingAttempted = () => cb(null, { attempted: 0, queued: 0 });
 
-        const downlinks = ticForward.downlinksOf(ticAreaConfig);
+        //
+        //  The configured downlinks and the nodes that subscribed (#752).
+        //  When the subscriptions cannot be read, a stored area still goes
+        //  to its configured downlinks, and the subscribers miss this file:
+        //  it is in the file base. A passthrough area keeps no copy, so its
+        //  file is held for the next pass instead, as when no downlink could
+        //  be queued: "owed and not queued".
+        //
+        let downlinks;
+        try {
+            downlinks = ftnAreaLinks.fileLinksOf(
+                localInfo.externalAreaTag,
+                ticAreaConfig
+            );
+        } catch (err) {
+            Log.warn(
+                {
+                    tic: ticFileInfo.path,
+                    area: localInfo.externalAreaTag,
+                    error: err.message,
+                },
+                localInfo.passthrough
+                    ? 'File area subscriptions could not be read; holding this passthrough file for the next pass'
+                    : 'File area subscriptions could not be read; forwarding to the configured downlinks only'
+            );
+            if (localInfo.passthrough) {
+                return cb(null, { attempted: 1, queued: 0 });
+            }
+            downlinks = ticForward.downlinksOf(ticAreaConfig);
+        }
         if (0 === downlinks.length) {
             //  The ordinary case for a leaf system. Not worth a log line per file.
             return nothingAttempted();
@@ -7859,7 +7888,14 @@ FTNMessageScanTossModule.prototype.logTicForwardingDiagnostics = function () {
     const networks = this.getNetworks();
 
     Object.entries(ticAreas).forEach(([externalTag, areaConfig]) => {
-        const downlinks = ticForward.downlinksOf(areaConfig);
+        //  with the nodes that subscribed (#752); the configured ones alone
+        //  when those cannot be read, which is said elsewhere
+        let downlinks;
+        try {
+            downlinks = ftnAreaLinks.fileLinksOf(externalTag, areaConfig);
+        } catch (err) {
+            downlinks = ticForward.downlinksOf(areaConfig);
+        }
 
         //
         //  A passthrough echo exists only to be relayed (#753), so one with no
@@ -7887,10 +7923,18 @@ FTNMessageScanTossModule.prototype.logTicForwardingDiagnostics = function () {
         }
 
         if (ticPassthrough.isPassthroughArea(areaConfig) && 0 === downlinks.length) {
-            Log.warn(
-                { ticArea: externalTag },
-                'TIC area is passthrough but names no "downlinks"; files will be accepted and then swept, since nothing is carrying them anywhere'
-            );
+            //  one the robot offers is waiting for its first subscriber
+            if (areaFix.isFileAreaOffered(config, areaConfig)) {
+                Log.info(
+                    { ticArea: externalTag },
+                    'TIC area is passthrough, offered by FileFix, and nobody is linked to it yet; until a node subscribes its files are accepted and then swept'
+                );
+            } else {
+                Log.warn(
+                    { ticArea: externalTag },
+                    'TIC area is passthrough but names no "downlinks"; files will be accepted and then swept, since nothing is carrying them anywhere'
+                );
+            }
             return;
         }
 
@@ -8107,11 +8151,19 @@ FTNMessageScanTossModule.prototype.logTicForwardingDiagnostics = function () {
 //  that is no longer configured. Those are kept, and read by nothing.
 //
 FTNMessageScanTossModule.prototype.logAreaSubscriptionDiagnostics = function () {
+    //  message areas, which is what "oputil mb subs" shows, then file areas
+    this.logSubscriptionDiagnosticsOfKind(ftnAreaLinks.Kinds.Echo);
+    this.logSubscriptionDiagnosticsOfKind(ftnAreaLinks.Kinds.File);
+};
+
+FTNMessageScanTossModule.prototype.logSubscriptionDiagnosticsOfKind = function (kind) {
+    const forFiles = ftnAreaLinks.Kinds.File === kind;
+    const what = forFiles ? 'File area' : 'Message area';
+    const tool = forFiles ? 'fb' : 'mb';
     let subscriptions;
     let orphans;
     try {
-        //  message areas only: it is what "oputil mb subs" shows
-        subscriptions = ftnAreaLinks.listSubscriptions({ kind: ftnAreaLinks.Kinds.Echo });
+        subscriptions = ftnAreaLinks.listSubscriptions({ kind });
         if (0 === subscriptions.length) {
             return;
         }
@@ -8120,7 +8172,9 @@ FTNMessageScanTossModule.prototype.logAreaSubscriptionDiagnostics = function () 
     } catch (err) {
         Log.warn(
             { error: err.message },
-            'FTN area subscriptions could not be read; the scans leave an area alone until its links can be read'
+            forFiles
+                ? 'File area subscriptions could not be read; files go to the configured downlinks only until they can be'
+                : 'FTN area subscriptions could not be read; the scans leave an area alone until its links can be read'
         );
         return;
     }
@@ -8134,7 +8188,7 @@ FTNMessageScanTossModule.prototype.logAreaSubscriptionDiagnostics = function () 
             areas: areas.size,
             nodes: new Set(subscriptions.map(s => s.address)).size,
         },
-        'Message area subscriptions in the database are added to the configured links; see "oputil mb subs list"'
+        `${what} subscriptions in the database are added to the configured links; see "oputil ${tool} subs list"`
     );
 
     if (orphans.length > 0) {
@@ -8147,7 +8201,7 @@ FTNMessageScanTossModule.prototype.logAreaSubscriptionDiagnostics = function () 
                     SHOWN
                 ),
             },
-            'Message area subscriptions for areas that are not configured are kept but not used; "oputil mb subs prune" removes them'
+            `${what} subscriptions for areas that are not configured are kept but not used; "oputil ${tool} subs prune" removes them`
         );
     }
 };
@@ -9268,6 +9322,11 @@ FTNMessageScanTossModule.prototype.notifyOpOfAreaFixReply = function (
 //  its sender is listened to, and sending the answer.
 //
 
+//  "an AreaFix", "a FileFix"
+function aOrAn(robot) {
+    return `${/^[aeiou]/i.test(robot) ? 'an' : 'a'} ${robot}`;
+}
+
 FTNMessageScanTossModule.prototype.getAreaFixConfig = function () {
     const config = _.get(this, 'moduleConfig.areaFix', {});
     const maxLines = parseInt(config.maxRequestLines, 10);
@@ -9278,7 +9337,28 @@ FTNMessageScanTossModule.prototype.getAreaFixConfig = function () {
             Array.isArray(config.names) && config.names.length > 0
                 ? config.names
                 : areaFix.RobotNames,
+        //  the names a request about file areas is addressed to
+        fileNames:
+            Array.isArray(config.fileNames) && config.fileNames.length > 0
+                ? config.fileNames
+                : areaFix.FileRobotNames,
     };
+};
+
+//
+//  What a request written to |name| is about: message areas, file areas, or
+//  undefined when |name| is not one of the robot's. A name in both lists is
+//  the message areas'.
+//
+FTNMessageScanTossModule.prototype.getAreaFixKindOfName = function (name) {
+    const config = this.getAreaFixConfig();
+    if (areaFix.isRobotName(name, config.names)) {
+        return ftnAreaLinks.Kinds.Echo;
+    }
+    if (areaFix.isRobotName(name, config.fileNames)) {
+        return ftnAreaLinks.Kinds.File;
+    }
+    return undefined;
 };
 
 //
@@ -9292,7 +9372,7 @@ FTNMessageScanTossModule.prototype.isAreaFixRequest = function (message) {
     if (!areaFix.isInUse(_.get(this, 'moduleConfig.nodes'))) {
         return false;
     }
-    if (!areaFix.isRobotName(message.toUserName, this.getAreaFixConfig().names)) {
+    if (!this.getAreaFixKindOfName(message.toUserName)) {
         return false;
     }
     return !this.hasNetMailAlias(message.toUserName);
@@ -9352,6 +9432,9 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
     const config = self.getAreaFixConfig();
     const { from, to } = self.getAddressesFromNetMailMessage(message);
     const sender = new Address(_.get(packetHeader, 'origAddress') || {});
+    //  written to FileFix it is about the file areas
+    const kind = self.getAreaFixKindOfName(message.toUserName) || ftnAreaLinks.Kinds.Echo;
+    const robot = ftnAreaLinks.Kinds.File === kind ? 'FileFix' : 'AreaFix';
 
     const logInfo = {
         from: from ? from.toString() : undefined,
@@ -9362,7 +9445,7 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
     const ignore = reason => {
         Log.warn(
             Object.assign({ reason }, logInfo),
-            `AreaFix request ignored: ${reason}`
+            `${robot} request ignored: ${reason}`
         );
         return cb();
     };
@@ -9372,7 +9455,8 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
     }
     if (
         ftnUtil.isAreaFixRobotName(message.fromUserName) ||
-        areaFix.isRobotName(message.fromUserName, config.names)
+        areaFix.isRobotName(message.fromUserName, config.names) ||
+        areaFix.isRobotName(message.fromUserName, config.fileNames)
     ) {
         return ignore('it is from a robot');
     }
@@ -9403,16 +9487,16 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
     }
 
     const finish = (lines, summary) => {
-        self.queueAreaFixReply(from, message.fromUserName, lines, () => {
+        self.queueAreaFixReply(from, message.fromUserName, lines, robot, () => {
             if (!summary) {
                 return cb();
             }
-            return self.notifyOpOfAreaFixRequest(from, summary, cb);
+            return self.notifyOpOfAreaFixRequest(from, summary, robot, cb);
         });
     };
 
     if (!areaFix.passwordMatches(nodeEntry, message.subject)) {
-        Log.warn(logInfo, 'AreaFix request refused: wrong password');
+        Log.warn(logInfo, `${robot} request refused: wrong password`);
         return finish(
             ['Your request was refused: wrong password.'],
             ['A request was refused: wrong password.']
@@ -9430,12 +9514,13 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
             address: from.toString(),
             commands,
             tooMany,
-            addedBy: `areafix ${from.toString()}`,
+            kind,
+            addedBy: `${robot.toLowerCase()} ${from.toString()}`,
         });
     } catch (err) {
         Log.warn(
             Object.assign({ error: err.message }, logInfo),
-            'AreaFix request failed'
+            `${robot} request failed`
         );
         return finish(
             ['Your request could not be carried out. The sysop has been told.'],
@@ -9453,7 +9538,7 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
             },
             logInfo
         ),
-        'AreaFix request handled'
+        `${robot} request handled`
     );
 
     //  the sysop hears of what changed, not of every %LIST
@@ -9478,6 +9563,7 @@ FTNMessageScanTossModule.prototype.queueAreaFixReply = function (
     address,
     toUserName,
     lines,
+    robot,
     cb
 ) {
     const { persistMessage } = require('../message_area.js');
@@ -9488,8 +9574,8 @@ FTNMessageScanTossModule.prototype.queueAreaFixReply = function (
         (text, nextPart) => {
             const message = new Message({
                 toUserName: String(toUserName || 'SysOp').slice(0, 35),
-                fromUserName: 'AreaFix',
-                subject: 'Your AreaFix request',
+                fromUserName: robot,
+                subject: `Your ${robot} request`,
                 message: `${text}\r\n`,
                 areaTag: Message.WellKnownAreaTags.Private,
                 meta: {
@@ -9512,7 +9598,7 @@ FTNMessageScanTossModule.prototype.queueAreaFixReply = function (
                 if (err) {
                     Log.warn(
                         { to: address.toString(), error: err.message },
-                        'Failed to queue an AreaFix reply'
+                        `Failed to queue ${aOrAn(robot)} reply`
                     );
                 }
                 return nextPart(null);
@@ -9526,15 +9612,21 @@ FTNMessageScanTossModule.prototype.queueAreaFixReply = function (
 FTNMessageScanTossModule.prototype.notifyOpOfAreaFixRequest = function (
     address,
     summary,
+    robot,
     cb
 ) {
     const message = new Message({
         toUserName: StatLog.getSystemStat(SysProps.SysOpUsername) || 'SysOp',
         fromUserName: 'ENiGMA½',
-        subject: `AreaFix request from ${address.toString()}`,
-        message: [`The node at ${address.toString()} sent an AreaFix request:`, '']
+        subject: `${robot} request from ${address.toString()}`,
+        message: [`The node at ${address.toString()} sent ${aOrAn(robot)} request:`, '']
             .concat(summary)
-            .concat(['', 'See "oputil mb subs list" for the subscriptions.'])
+            .concat([
+                '',
+                `See "oputil ${
+                    'FileFix' === robot ? 'fb' : 'mb'
+                } subs list" for the subscriptions.`,
+            ])
             .join('\r\n'),
         areaTag: Message.WellKnownAreaTags.Private,
     });
@@ -9545,7 +9637,7 @@ FTNMessageScanTossModule.prototype.notifyOpOfAreaFixRequest = function (
         if (err) {
             Log.warn(
                 { error: err.message },
-                'Failed to notify the operator of an AreaFix request'
+                `Failed to notify the operator of ${aOrAn(robot)} request`
             );
         }
         return cb();

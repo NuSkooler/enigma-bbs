@@ -1891,9 +1891,7 @@ function hatchFile() {
             if (info.replaced) {
                 console.info(`  Replaces    ${info.replaced.fileName}`);
             }
-            console.info(
-                `  Downlinks   ${info.downlinks.length} configured for this echo`
-            );
+            console.info(`  Downlinks   ${info.downlinks.length} for this echo`);
 
             if (dryRun) {
                 console.info('');
@@ -2438,6 +2436,10 @@ function handleFileBaseCommand() {
             description: setFileDescription,
 
             hatch: hatchFile,
+
+            //  the nodes that subscribed to a file area (#752)
+            subs: () => require('./oputil_message_base.js').subscriptions(true),
+            subscriptions: () => require('./oputil_message_base.js').subscriptions(true),
 
             quarantine: quarantineCommand,
             'mark-safe': markSafe,

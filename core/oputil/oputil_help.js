@@ -224,7 +224,16 @@ Actions:
 
   AREA_TAG is the FTN area tag -- a ticAreas key, i.e. what the echo is called
   on the network. The file is stored in that echo's local file base area and
-  announced to every downlink configured for it, with us as the Origin.
+  announced to every downlink of it, configured or subscribed, with us as the
+  Origin.
+
+  subs list                    List the file area subscriptions held in the
+                               database: nodes that subscribed by FileFix,
+                               added to each area's configured downlinks.
+  subs rm NETWORK AREA_TAG ADDRESS
+                               Remove a subscription.
+  subs prune                   Remove subscriptions for areas that are no
+                               longer configured.
 
 scan arguments:
   --tags TAG1,TAG2,...         Specify hashtag(s) to assign to discovered entries
@@ -306,6 +315,14 @@ mark-safe arguments:
 
 info arguments:
   --show-desc                  Display short description, if any
+
+subs list arguments:
+  --network NETWORK            Only this network
+  --area AREA_TAG              Only this area (the ticAreas key)
+  --address ADDRESS            Only this node
+
+subs rm / subs prune arguments:
+  --yes                        Remove. Without it, only says what would go.
 
 hatch arguments:
   --desc TEXT                  Short description (the TIC's Desc)

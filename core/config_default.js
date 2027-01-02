@@ -1453,11 +1453,11 @@ module.exports = () => {
                 packetAnsiMsgEncoding: 'cp437', //  packet encoding for *ANSI ART* messages
 
                 //
-                //  The AreaFix robot for message areas: a linked node adds
-                //  and removes its own subscription to the board's echo
-                //  areas by NetMail. Nothing here switches it on. It is in
-                //  use once a node may send requests, and offers only the
-                //  areas that say so:
+                //  The AreaFix robot: a linked node adds and removes its
+                //  own subscription to the board's echo areas by NetMail to
+                //  AreaFix, and to its file areas by NetMail to FileFix.
+                //  Nothing here switches it on. It is in use once a node may
+                //  send requests, and offers only the areas that say so:
                 //
                 //      scannerTossers.ftn_bso.nodes."21:1/200": {
                 //          areaFixPassword: "secret"   //  an entry for that exact address
@@ -1465,8 +1465,12 @@ module.exports = () => {
                 //      messageNetworks.ftn.areas.<areaTag>: {
                 //          areaFix: true               //  offered; needs relay: true as well
                 //      }
+                //      scannerTossers.ftn_bso.ticAreas.<tag>: {
+                //          fileFix: true               //  offered; needs its network: as well
+                //      }
                 //      messageNetworks.ftn.networks.<name>: {
                 //          areaFix: true               //  the default for that network's areas
+                //          fileFix: true               //  and for its file areas
                 //      }
                 //
                 areaFix: {
@@ -1477,6 +1481,8 @@ module.exports = () => {
                     maxRequestLines: 100,
                     //  the names a request is addressed to
                     names: ['AreaFix', 'AreaMgr'],
+                    //  the same for a request about file areas
+                    fileNames: ['FileFix', 'FileMgr', 'AllFix'],
                 },
 
                 //

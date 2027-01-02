@@ -263,6 +263,15 @@ Forwarding is gated more tightly than importing, because importing affects only 
 
 Each of these is logged at `warn` with the reason.
 
+### Nodes that subscribe themselves (FileFix)
+`downlinks` is the list you write. A node can also add itself to an area, and leave it again, with a NetMail to the [FileFix robot](../messageareas/ftn.md#file-areas-filefix), when you let it: the node needs an `areaFixPassword` in its own `nodes` entry, and the area has to say `fileFix: true` (or its network does) and name its `network`.
+
+A node that subscribed is treated exactly as one of the `downlinks`: files that arrive for the area are passed on to it, a file you hatch is announced to it, and it is listed in `Seenby`. Everything above still applies to it, so it needs a `nodes` entry and, to get a `Pw` line, a `tic.password`. It is never one of the `uplinks`: who may publish into an area stays what you wrote.
+
+Subscriptions are kept in the database, not in the configuration. The log says at startup how many there are, `oputil fb subs list` lists them and `oputil fb subs rm NETWORK AREA_TAG ADDRESS --yes` removes one. A node that is in `downlinks` is not a subscription and is removed by editing the configuration. When an area is taken out of `ticAreas` its subscriptions are kept, and not used, until `oputil fb subs prune --yes` removes them.
+
+A [passthrough](#passthrough-transit-areas) area offered this way may have no `downlinks` at all. Until its first node subscribes, its files are accepted and then swept, as for any passthrough area nobody is linked to; the startup log says so.
+
 ### Replaced files
 The same applies to a file you hatch yourself — see [Hatching](#hatching--originating-a-file).
 

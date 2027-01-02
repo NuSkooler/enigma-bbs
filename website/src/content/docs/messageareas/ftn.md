@@ -153,7 +153,7 @@ What a subscriber gets is what any link of the area gets: the messages users wri
 
 A subscription is recorded by network and by the area's FTN `tag`, not by the local area tag, so renaming an area locally keeps its subscribers.
 
-A node subscribes itself with a request to the [AreaFix robot](#the-areafix-robot), below.
+A node subscribes itself with a request to the [AreaFix robot](#the-areafix-robot), below. The robot keeps the subscriptions to [file areas](#file-areas-filefix) in the same table.
 
 Because these links are in no configuration file, they are shown in two places:
 
@@ -226,6 +226,7 @@ An area is offered when it says so, or when its network says so for all its area
 | `areaFix.secureInOnly` | `scannerTossers.ftn_bso` | Take requests from the secure inbound only: a password-protected session. Defaults to `true`. |
 | `areaFix.maxRequestLines` | `scannerTossers.ftn_bso` | How many commands are read from one request. Defaults to `100`. |
 | `areaFix.names` | `scannerTossers.ftn_bso` | The names a request is addressed to. Defaults to `AreaFix` and `AreaMgr`; a list written here replaces them. |
+| `areaFix.fileNames` | `scannerTossers.ftn_bso` | The names a request about [file areas](#file-areas-filefix) is addressed to. Defaults to `FileFix`, `FileMgr` and `AllFix`; a list written here replaces them. |
 
 An area without `relay: true` is never offered, because its subscriber would get what users write on the board and nothing from the rest of the network. A node is only offered the areas of its own network: the one whose address of yours it wrote to, which must also be the node's network (the `network` of its `nodes` entry, else the network of its zone).
 
@@ -243,7 +244,7 @@ A line of `---` ends the commands. `%LIST`, `%QUERY` and `%HELP` are answered on
 
 A request is listened to only when all of this holds:
 
-* it is not from a robot itself (a sender called `AreaFix`, `FileFix` and the like, or one of `areaFix.names`): two boards answering each other's answers would never stop;
+* it is not from a robot itself (a sender called `AreaFix`, `FileFix` and the like, or one of `areaFix.names` and `areaFix.fileNames`): two boards answering each other's answers would never stop;
 * it arrived in the secure inbound (unless `secureInOnly` is off);
 * the packet it came in is from the node the request says it is from: a request handed on by another node is not that node's word;
 * that node has an `areaFixPassword` in an entry of its own;
@@ -264,7 +265,37 @@ The packet a request arrived in is another matter. If you keep imported packets 
 The robot is in use once any node has an `areaFixPassword`. Until then NetMail for `AreaFix` is treated as any other NetMail. If you map `areafix` to a user in `netMail.aliases`, that mail keeps going to that user and the robot does not see it.
 :::
 
-The robot covers message areas. File areas (FileFix) are to follow on the same table.
+#### File areas: FileFix
+
+The same robot answers for the board's file areas when the request is written to `FileFix` (or `FileMgr`, or `AllFix`) instead of `AreaFix`. Everything above holds: the same `areaFixPassword` in the node's own entry, the same conditions for a request to be listened to, the same commands, an answer from `FileFix` sent straight to the node. What differs is what is offered and what a subscription is:
+
+* A file area is an entry of `scannerTossers.ftn_bso.ticAreas`, and its name in a request is the key of that entry. It is offered when the entry says `fileFix: true`, or its network says so for all its file areas, and the entry names its `network`.
+* A node that subscribes is added to the nodes the area's files are [passed on to](../filebase/tic-support.md#nodes-that-subscribe-themselves-filefix), next to the `downlinks` you wrote. It never becomes one of the area's `uplinks`: a request cannot give a node the right to publish files into an area.
+* Message areas and file areas are kept apart. `AreaFix` knows nothing of file areas and `FileFix` nothing of message areas, so an echo and a file area with the same tag are two subscriptions.
+
+```hjson
+{
+  scannerTossers: {
+    ftn_bso: {
+      ticAreas: {
+        FSX_FILE: {
+          areaTag: fsx_files
+          network: fsxnet        //  needed: subscriptions are kept by network
+          uplinks: "21:1/100"
+          fileFix: true
+        }
+      }
+    }
+  }
+}
+```
+
+| Item | Where | Description |
+|------|-------|-------------|
+| `fileFix` | a `ticAreas` entry | `true` offers the file area, `false` does not, whatever its network says. |
+| `fileFix` | a network | The default for that network's file areas. Off when unset. |
+
+[`oputil fb subs list`](../admin/oputil.md#file-base-management) shows the file area subscriptions, and `oputil fb subs rm NETWORK AREA_TAG ADDRESS --yes` removes one.
 
 ### A More Complete Example
 Below is a more complete *example* illustrating some of the concepts above:
