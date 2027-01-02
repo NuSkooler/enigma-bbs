@@ -226,6 +226,9 @@ An area is offered when it says so, or when its network says so for all its area
 | `areaFix.secureInOnly` | `scannerTossers.ftn_bso` | Take requests from the secure inbound only: a password-protected session. Defaults to `true`. |
 | `areaFix.maxRequestLines` | `scannerTossers.ftn_bso` | How many commands are read from one request. Defaults to `100`. |
 | `areaFix.names` | `scannerTossers.ftn_bso` | The names a request is addressed to. Defaults to `AreaFix` and `AreaMgr`; a list written here replaces them. |
+| `areaFix.rescanMaxMessages` | `scannerTossers.ftn_bso` | The most messages of one area a [rescan](#rescans) sends. Defaults to `0`, which answers every rescan as not supported: rescans are off until you set a number. |
+| `areaFix.rescanMaxMessagesPerRequest` | `scannerTossers.ftn_bso` | The most messages the rescans of one request send, all its areas together. Defaults to `1000`; `0` is no such limit. |
+| `areaFix.rescanMinIntervalMinutes` | `scannerTossers.ftn_bso` | One request with rescans in it is honoured per node in this many minutes. Defaults to `120`; `0` is no wait. |
 
 An area without `relay: true` is never offered, because its subscriber would get what users write on the board and nothing from the rest of the network. A node is only offered the areas of its own network: the one whose address of yours it wrote to, which must also be the node's network (the `network` of its `nodes` entry, else the network of its zone).
 
@@ -238,8 +241,11 @@ A request is a NetMail to `AreaFix` at the board's address, with the password as
 | `%LIST` | The areas the node can subscribe to, with the ones it is linked to marked |
 | `%QUERY` | The areas the node is linked to |
 | `%HELP` | The commands |
+| `%RESCAN AREA [n]`, `=AREA,R[=n]` | Send the latest `n` messages of an area the node is linked to again: see [Rescans](#rescans) |
+| `+AREA,R[=n]` | Subscribe, and send the area's latest `n` messages |
+| `%RESCAN` | Send the latest messages of the areas this request subscribed to |
 
-A line of `---` ends the commands. `%LIST`, `%QUERY` and `%HELP` are answered once, however often a request repeats them. Wildcards are not supported, and neither are `%RESCAN`, `%FROM`, `%PWD`, `%PKTPWD`, `%COMPRESS`, `%PAUSE`, `%RESUME`, `%UNLINKED`, `%AVAIL`, `%INFO` and `%NOTE`: each is answered as not supported. A request for an area the board does not carry is never passed on to an uplink.
+A line of `---` ends the commands. `%LIST`, `%QUERY` and `%HELP` are answered once, however often a request repeats them. Wildcards are not supported, and neither are `%FROM`, `%PWD`, `%PKTPWD`, `%COMPRESS`, `%PAUSE`, `%RESUME`, `%UNLINKED`, `%AVAIL`, `%INFO` and `%NOTE`: each is answered as not supported. A request for an area the board does not carry is never passed on to an uplink.
 
 A request is listened to only when all of this holds:
 
@@ -263,6 +269,23 @@ The packet a request arrived in is another matter. If you keep imported packets 
 :::note
 The robot is in use once any node has an `areaFixPassword`. Until then NetMail for `AreaFix` is treated as any other NetMail. If you map `areafix` to a user in `netMail.aliases`, that mail keeps going to that user and the robot does not see it.
 :::
+
+#### Rescans
+
+Rescans are off until you set `areaFix.rescanMaxMessages`: until then `%RESCAN` and `,R` are answered as not supported, and the rest of the request is carried out.
+
+A node that joins an area gets the mail that arrives from then on. With a rescan it asks for the latest messages the board already has: `%RESCAN AREA` for an area it is linked to, by its own subscription or by the `uplinks` you wrote, or `,R` after the tag when it subscribes. A number says how many (`%RESCAN FSX_GEN 50`, `+FSX_GEN,R=50`); without one, and for a larger one, it is `rescanMaxMessages`.
+
+* The messages go **to the node that asked and nobody else**, in one export of their own (one bundle, for a node that gets bundles), each area oldest first.
+* Each carries a `RESCANNED` kludge with the board's address ([FSC-0057](http://ftsc.org/docs/fsc-0057.003)), so that the node can tell them from new mail and not pass them on.
+* They are the messages that are in the echo: mail the board imported, sent as the relay sends it, and what users posted here once it has been exported, with the `MSGID` it went out with. Left out are the messages the node sent the board itself, and mail the node is about to get anyway: imported mail the relay has not passed on to it yet, and posts it is still owed. Mail the board itself got marked `RESCANNED` is never relayed, so a rescan sends it however recent it is.
+* A rescan moves no watermark and adds nothing to what a link is owed, and one that could not be written is a warning in the log and is not tried again: the node asks again. It does leave the marks any export leaves: a message sent again is marked as exported, and an imported message that had no `MSGID` is given one, which is kept, as when the relay passes it on.
+
+A rescan is written while the packet the request came in is imported, so one request is also limited as a whole: its rescans send `rescanMaxMessagesPerRequest` messages at most, all areas together. The area that reaches the limit gets what is left of it, and the ones after it are answered as refused for now; the node asks for those again later.
+
+A rescan is a bundle, and a node has 36 bundle names a day, new mail included. So one request with rescans in it is honoured per node every `rescanMinIntervalMinutes`, however many areas it names; a request that comes sooner is answered with how long to wait, and the rest of it is carried out. Only a request that had something sent counts: a rescan of an area with nothing to send again does not start the wait. The count of who was sent one is kept until the board restarts.
+
+Mail that arrives with a `RESCANNED` kludge, because the board asked its own uplink for a rescan, is imported as any other and is not relayed to the area's other links.
 
 The robot covers message areas. File areas (FileFix) are to follow on the same table.
 
