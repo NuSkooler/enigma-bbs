@@ -432,6 +432,16 @@ describe('the method resolver (#1496)', () => {
             assert.ok(!couldExport('exports.run_all = 1;', 'run'));
         });
 
+        it('takes every character of the name as it is written', () => {
+            //  a name may hold ".", "-" and "/", which mean something to a RegExp
+            assert.ok(!couldExport('exports.aXb = 1;', 'a.b'));
+            assert.ok(
+                couldExport("exports['a.b'] = 1;".replace('exports[', 'x['), 'a.b')
+            );
+            assert.ok(!couldExport('exports.ab = 1;', 'a\\b'));
+            assert.ok(!couldExport('exports.run = 1;', '(run|walk)'));
+        });
+
         it('is yes when the exports come from somewhere else', () => {
             for (const source of [
                 "module.exports = require('./x');",

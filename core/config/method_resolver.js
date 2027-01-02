@@ -4,6 +4,7 @@
 //  deps
 const fs = require('graceful-fs');
 const paths = require('path');
+const _ = require('lodash');
 
 //
 //  Does a method a menu names exist?
@@ -85,7 +86,8 @@ function couldExport(source, name) {
     if (EXPORTS_FROM_ELSEWHERE.some(re => re.test(source))) {
         return true;
     }
-    const escaped = String(name).replace(/[$]/g, '\\$&');
+    //  a method name may hold ".", "-" and "/" (core/asset.js): all literal
+    const escaped = _.escapeRegExp(String(name));
     return new RegExp(`(?:^|[^\\w$])${escaped}(?:[^\\w$]|$)`).test(source);
 }
 
