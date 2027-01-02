@@ -2,8 +2,9 @@
 'use strict';
 
 //
-//  The AreaFix robot for message areas (#752): a linked node subscribes to
-//  and unsubscribes from the board's echo areas by NetMail.
+//  The AreaFix robot (#752): a linked node subscribes to and unsubscribes
+//  from the board's areas by NetMail. Written to AreaFix it is about the
+//  message areas, written to FileFix about the file areas (ticAreas).
 //
 //  This module is the part that needs no tosser: reading a request, saying
 //  which areas a node may ask for, and carrying the commands out on the
@@ -15,13 +16,18 @@
 //
 //  - a node may send requests when its own nodes{} entry, one for that exact
 //    address and not a pattern, has an |areaFixPassword|;
-//  - an area is offered when it says |areaFix: true|, or its network does,
-//    and it has |relay: true|: without relay a subscriber would get local
-//    posts and nothing from the rest of the network;
+//  - a message area is offered when it says |areaFix: true|, or its network
+//    does, and it has |relay: true|: without relay a subscriber would get
+//    local posts and nothing from the rest of the network;
+//  - a file area is offered when its ticAreas entry says |fileFix: true|, or
+//    its network does, and the entry names its |network|;
 //  - a node is only ever offered the areas of its own network.
 //
 //  What a request can do is add and remove the requester's own subscription.
-//  The links the operator wrote in |uplinks| are not the robot's to touch.
+//  The links the operator wrote (|uplinks| of a message area, |downlinks| of
+//  a file area) are not the robot's to touch, and a subscription to a file
+//  area is somebody its files are sent to, never somebody who may publish
+//  into it: that is its |uplinks|, which nothing here reads.
 //
 //  * FSC-0057, Conference Managers - Specifications For Requests
 //    @ http://ftsc.org/docs/fsc-0057.003
@@ -30,6 +36,7 @@
 //  ENiGMA½
 const Address = require('./ftn_address.js');
 const ftnAreaLinks = require('./ftn_area_links.js');
+const ticForward = require('./tic_forward.js');
 
 //  deps
 const _ = require('lodash');
@@ -37,6 +44,8 @@ const crypto = require('crypto');
 
 //  the names a request is addressed to, lower case
 const RobotNames = Object.freeze(['areafix', 'areamgr']);
+//  the same for file areas; AllFix is a file echo processor
+const FileRobotNames = Object.freeze(['filefix', 'filemgr', 'allfix']);
 
 const DefaultMaxRequestLines = 100;
 const MaxTagLength = 60;
@@ -266,6 +275,60 @@ function offeredAreas(config, networkName) {
         .sort((a, b) => a.tag.toLowerCase().localeCompare(b.tag.toLowerCase()));
 }
 
+//  the key of |networks| that is |networkName|, whatever its case
+function networkKeyOf(config, networkName) {
+    const wanted = String(networkName || '').toLowerCase();
+    const networks = _.get(config, 'messageNetworks.ftn.networks', {});
+    return Object.keys(networks || {}).find(k => k.toLowerCase() === wanted);
+}
+
+//
+//  Is this ticAreas entry offered to the nodes of its network? It says
+//  |fileFix|, or its network does, and it names the network: the
+//  subscriptions of a file area are keyed on it.
+//
+function isFileAreaOffered(config, ticAreaConfig) {
+    if (
+        !_.isObject(ticAreaConfig) ||
+        !_.isString(ticAreaConfig.network) ||
+        0 === ticAreaConfig.network.length
+    ) {
+        return false;
+    }
+    if (_.isBoolean(ticAreaConfig.fileFix)) {
+        return ticAreaConfig.fileFix;
+    }
+    const networkKey = networkKeyOf(config, ticAreaConfig.network);
+    return (
+        true ===
+        _.get(config, ['messageNetworks', 'ftn', 'networks', networkKey, 'fileFix'])
+    );
+}
+
+//
+//  The file areas |networkName| offers to its nodes: [{ tag, areaConfig }],
+//  by tag. The tag is the key of the ticAreas entry: the area's name in the
+//  network, which is what a TIC says and a request asks for.
+//
+//  Of two keys that differ only in case, the entry is the one forwarding
+//  reads for the tag (ticForward.areaConfigFor()): a request is then checked
+//  against the settings the files are passed on by, never the other entry's.
+//
+function offeredFileAreas(config, networkName) {
+    const wanted = String(networkName || '').toLowerCase();
+    const ticAreas = _.get(config, 'scannerTossers.ftn_bso.ticAreas', {});
+    return Object.entries(ticAreas || {})
+        .filter(
+            ([tag, areaConfig]) =>
+                isPlainTag(tag) &&
+                areaConfig === ticForward.areaConfigFor(ticAreas, tag) &&
+                isFileAreaOffered(config, areaConfig) &&
+                areaConfig.network.toLowerCase() === wanted
+        )
+        .map(([tag, areaConfig]) => ({ tag, areaConfig }))
+        .sort((a, b) => a.tag.toLowerCase().localeCompare(b.tag.toLowerCase()));
+}
+
 const HelpLines = [
     'One command a line, the password in the subject:',
     '',
@@ -278,8 +341,14 @@ const HelpLines = [
     'A line of --- ends the commands. Wildcards and %RESCAN are not supported.',
 ];
 
+//  the same for a request about file areas
+const FileHelpLines = HelpLines.map(line =>
+    line.replace('Wildcards and %RESCAN are', 'Wildcards are')
+);
+
 //
-//  Carries out |commands| for the node at |address| of |networkName|.
+//  Carries out |commands| for the node at |address| of |networkName|, on its
+//  message areas, or on its file areas when |kind| says so.
 //
 //  Returns { lines, added, removed, refused }: the lines of the answer, the
 //  tags subscribed and unsubscribed, and how many commands were not carried
@@ -289,19 +358,29 @@ const HelpLines = [
 //  a hundred %LIST lines would otherwise be a hundred lists.
 //
 function processRequest(
-    { config, networkName, address, commands, tooMany, addedBy },
+    { config, networkName, address, commands, tooMany, addedBy, kind: wantedKind },
     { db, msgDb } = {}
 ) {
+    const kind =
+        ftnAreaLinks.Kinds.File === wantedKind
+            ? ftnAreaLinks.Kinds.File
+            : ftnAreaLinks.Kinds.Echo;
+    const forFiles = ftnAreaLinks.Kinds.File === kind;
     const canonical = ftnAreaLinks.canonicalAddress(address);
-    const offered = offeredAreas(config, networkName);
+    const offered = forFiles
+        ? offeredFileAreas(config, networkName)
+        : offeredAreas(config, networkName);
     const byTag = new Map(offered.map(a => [a.tag.toLowerCase(), a]));
     const links = { db, msgDb, config };
+    const helpLines = forFiles ? FileHelpLines : HelpLines;
 
     const isConfigured = area =>
-        ftnAreaLinks.isConfiguredEchoLink(area.areaConfig, canonical);
+        forFiles
+            ? ftnAreaLinks.isConfiguredFileLink(area.areaConfig, canonical)
+            : ftnAreaLinks.isConfiguredEchoLink(area.areaConfig, canonical);
     const isSubscribed = area =>
         ftnAreaLinks
-            .subscribedAddresses(ftnAreaLinks.Kinds.Echo, networkName, area.tag, db)
+            .subscribedAddresses(kind, networkName, area.tag, db)
             .includes(canonical);
 
     //  the tag this node is subscribed under, whatever the case it was given
@@ -311,7 +390,7 @@ function processRequest(
         const row = ftnAreaLinks
             .listSubscriptions(
                 {
-                    kind: ftnAreaLinks.Kinds.Echo,
+                    kind,
                     network: networkName,
                     address: canonical,
                 },
@@ -351,7 +430,7 @@ function processRequest(
                 } else {
                     ftnAreaLinks.addSubscription(
                         {
-                            kind: ftnAreaLinks.Kinds.Echo,
+                            kind,
                             network: networkName,
                             areaTag: area.tag,
                             address: canonical,
@@ -377,7 +456,7 @@ function processRequest(
                 const tag = area ? area.tag : subscribedTag(command.tag);
                 const removed = ftnAreaLinks.removeSubscription(
                     {
-                        kind: ftnAreaLinks.Kinds.Echo,
+                        kind,
                         network: networkName,
                         areaTag: tag,
                         address: canonical,
@@ -416,7 +495,7 @@ function processRequest(
             }
 
             case CommandTypes.Help:
-                HelpLines.forEach(say);
+                helpLines.forEach(say);
                 break;
 
             case CommandTypes.Unsupported:
@@ -438,7 +517,7 @@ function processRequest(
     if (0 === commands.length) {
         say('The request held no commands.');
         say('');
-        HelpLines.forEach(say);
+        helpLines.forEach(say);
     }
     return result;
 }
@@ -463,6 +542,7 @@ function sameAddress(a, b) {
 
 module.exports = {
     RobotNames,
+    FileRobotNames,
     CommandTypes,
     DefaultMaxRequestLines,
     ReplyLinesPerMessage,
@@ -473,6 +553,8 @@ module.exports = {
     isInUse,
     passwordMatches,
     offeredAreas,
+    isFileAreaOffered,
+    offeredFileAreas,
     processRequest,
     splitReply,
     sameAddress,

@@ -3,6 +3,8 @@
 
 //  ENiGMA½
 const Address = require('./ftn_address.js');
+const ticForward = require('./tic_forward.js');
+const { resolveNetworkDefaultZone } = require('./bso_util.js');
 
 //  deps
 const _ = require('lodash');
@@ -13,15 +15,19 @@ const _ = require('lodash');
 //  An area's links come from two places:
 //
 //  * the area's own configuration, which is the operator's: the |uplinks| of
-//    a message area;
+//    a message area, the |downlinks| of a file area (ticAreas);
 //  * the |ftn_area_subscription| table in the system database, for links
 //    that are not the operator's to write by hand -- a node that subscribed
 //    itself (#752).
 //
 //  What exports, relays and builds SEEN-BY reads is the union of the two,
-//  and echoLinksOf() is the one place that makes it. The union is never
-//  written back to the configuration: the lists there stay what the operator
-//  wrote.
+//  and echoLinksOf() is the one place that makes it. For a file area it is
+//  fileLinksOf(), read by what forwards and hatches a file. The union is
+//  never written back to the configuration: the lists there stay what the
+//  operator wrote.
+//
+//  A subscription only ever adds somebody a file is sent to. Who may publish
+//  into a file area is its |uplinks|, which nothing here reads or writes.
 //
 //  A row is keyed on the kind of area, the network, the area's FTN tag and
 //  the address -- not on the local area tag, so renaming an area locally does
@@ -122,11 +128,16 @@ function configuredEchoLinks(areaConfig) {
     return Array.isArray(uplinks) ? uplinks : [];
 }
 
+//
+//  The zone an address written without one ("1/300") is in: the network's
+//  |defaultZone|, or the zone of its |localAddress| -- what the tosser
+//  itself falls back to when it sends to such an address. Read any other
+//  way, a link the operator wrote short and the same node's subscription row
+//  are two links, and the node is sent everything twice.
+//
 function defaultZoneOf(networkName) {
     const networks = _.get(getConfig(), 'messageNetworks.ftn.networks', {});
-    const wanted = String(networkName).toLowerCase();
-    const key = Object.keys(networks).find(k => k.toLowerCase() === wanted);
-    return key ? networks[key].defaultZone : undefined;
+    return resolveNetworkDefaultZone(networks || {}, String(networkName));
 }
 
 //  db -> its prepared lookup: this runs once per message and destination
@@ -204,6 +215,69 @@ function echoLinksOf(areaConfig, db) {
     const options = { defaultZone: defaultZoneOf(areaConfig.network) };
     const configuredAddresses = configured
         .map(l => Address.fromString(l))
+        .filter(Boolean);
+    return configured.concat(
+        subscribed.filter(address => {
+            const addr = Address.fromString(address);
+            return addr && !addr.isAnyOf(configuredAddresses, options);
+        })
+    );
+}
+
+//
+//  The network a file area belongs to, as its subscriptions are keyed: the
+//  |network| of its ticAreas entry. An entry that names none has no
+//  subscribers: the network it forwards in is then guessed from its first
+//  downlink, and a row cannot be keyed on a guess.
+//
+function fileAreaNetwork(ticAreaConfig) {
+    const network = _.get(ticAreaConfig, 'network');
+    return _.isString(network) && network.length > 0 ? network : undefined;
+}
+
+//  The downlinks the operator configured for a file area, as written
+function configuredFileLinks(ticAreaConfig) {
+    return ticForward.downlinksOf(ticAreaConfig);
+}
+
+//  Is |address| one of the downlinks the operator configured for the area?
+function isConfiguredFileLink(ticAreaConfig, address) {
+    const addr = address instanceof Address ? address : Address.fromString(address);
+    if (!addr) {
+        return false;
+    }
+    const configured = configuredFileLinks(ticAreaConfig)
+        .map(l => (_.isString(l) ? Address.fromString(l) : undefined))
+        .filter(Boolean);
+    const network = fileAreaNetwork(ticAreaConfig);
+    return addr.isAnyOf(configured, {
+        defaultZone: network ? defaultZoneOf(network) : undefined,
+    });
+}
+
+//
+//  Everybody a file of the area |externalAreaTag| (the key of its ticAreas
+//  entry) is passed on to: the configured |downlinks|, as the operator wrote
+//  them, then the subscribed addresses that are not among them. Always a new
+//  array. Throws when the subscriptions cannot be read, as echoLinksOf()
+//  does: "nobody subscribed" and "could not look" are different answers to
+//  a caller that is about to decide a file is owed to nobody.
+//
+function fileLinksOf(externalAreaTag, ticAreaConfig, db) {
+    const configured = configuredFileLinks(ticAreaConfig);
+    const network = fileAreaNetwork(ticAreaConfig);
+    if (!network || !_.isString(externalAreaTag) || 0 === externalAreaTag.length) {
+        return configured.slice();
+    }
+
+    const subscribed = subscribedAddresses(Kinds.File, network, externalAreaTag, db);
+    if (0 === subscribed.length) {
+        return configured.slice();
+    }
+
+    const options = { defaultZone: defaultZoneOf(network) };
+    const configuredAddresses = configured
+        .map(l => (_.isString(l) ? Address.fromString(l) : undefined))
         .filter(Boolean);
     return configured.concat(
         subscribed.filter(address => {
@@ -533,9 +607,21 @@ function isAreaConfigured(subscription, config = getConfig()) {
     }
 
     if (Kinds.File === subscription.kind) {
-        const ticAreas = _.get(config, 'scannerTossers.ftn_bso.ticAreas', {});
-        const wanted = String(subscription.areaTag).toLowerCase();
-        return Object.keys(ticAreas).some(k => k.toLowerCase() === wanted);
+        //
+        //  The entry forwarding reads for the tag, and in the network the
+        //  row is keyed on: fileLinksOf() reads a row by both. An entry
+        //  that moved to another network, or no longer names one, leaves
+        //  its rows unread, which is what an orphan is.
+        //
+        const ticAreaConfig = ticForward.areaConfigFor(
+            _.get(config, 'scannerTossers.ftn_bso.ticAreas'),
+            subscription.areaTag
+        );
+        const network = fileAreaNetwork(ticAreaConfig);
+        return (
+            !!network &&
+            network.toLowerCase() === String(subscription.network).toLowerCase()
+        );
     }
 
     return false;
@@ -564,6 +650,9 @@ module.exports = {
     subscribedAddresses,
     hasEchoSubscribers,
     isConfiguredEchoLink,
+    configuredFileLinks,
+    isConfiguredFileLink,
+    fileLinksOf,
     listSubscriptions,
     addSubscription,
     removeSubscription,

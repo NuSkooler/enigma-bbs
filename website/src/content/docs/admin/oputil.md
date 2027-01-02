@@ -551,6 +551,15 @@ The above command will process FILEGATE.ZXX creating areas and backing directori
 
 The area tag is the **FTN** area tag — a `ticAreas` key — not the local file base area tag. See [TIC support](../filebase/tic-support.md) for the full argument list and the rules.
 
+### File Area Subscriptions
+`fb subs` shows and removes the nodes that subscribed to a file area through the [FileFix robot](../messageareas/ftn.md#file-areas-filefix). They are kept in the database and added to the `downlinks` configured for each area.
+
+| Action | Description | Examples |
+|--------|-------------|----------|
+| `subs list` | Lists the file area subscriptions. `--network`, `--area` (the `ticAreas` key) and `--address` narrow the list | `./oputil.js fb subs list --network fsxnet` |
+| `subs rm` | Removes one subscription. Only says what it would remove unless `--yes` is given | `./oputil.js fb subs rm fsxnet FSX_FILE 21:5/10 --yes` |
+| `subs prune` | Removes the subscriptions for areas that are no longer in `ticAreas`. Only says what it would remove unless `--yes` is given | `./oputil.js fb subs prune --yes` |
+
 ## Message Base Management
 The `mb` command provides various Message Base related tools:
 

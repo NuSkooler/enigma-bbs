@@ -2053,6 +2053,17 @@
                                         "AreaFix",
                                         "AreaMgr"
                                     ]
+                                },
+                                "fileNames": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    },
+                                    "default": [
+                                        "FileFix",
+                                        "FileMgr",
+                                        "AllFix"
+                                    ]
                                 }
                             },
                             "patternProperties": {
@@ -2321,6 +2332,10 @@
                                             },
                                             "downlinks": {},
                                             "uplinks": {},
+                                            "fileFix": {
+                                                "description": "Offer this file echo to the nodes of its network through the FileFix robot.",
+                                                "type": "boolean"
+                                            },
                                             "passthrough": {
                                                 "description": "Carry this echo in transit for downlinks rather than storing it in the local file base.",
                                                 "type": "boolean"
