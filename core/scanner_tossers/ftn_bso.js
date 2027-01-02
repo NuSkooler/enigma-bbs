@@ -10274,9 +10274,10 @@ FTNMessageScanTossModule.prototype.getCarbonCopyDelivery = function (address) {
         if (best && names(best.pattern)) {
             return { handTo: address, direct: true };
         }
+        const namingKey = Object.keys(nodes).find(names);
         return {
-            error: Object.keys(nodes).some(names)
-                ? `the "nodes" entry that names the point is not the one that matches "${address.toString()}" best: write "copyTo" as that entry is written, domain included`
+            error: namingKey
+                ? `the "nodes" entry that names the point is not the one that matches "${address.toString()}" best: write "copyTo" as "${namingKey}", as that entry is written`
                 : 'a point of this system needs a "nodes" entry that names it',
         };
     }
