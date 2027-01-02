@@ -535,9 +535,12 @@ function buildMessageBodyText(message, options, cb) {
             case 'Via':
                 break; //  save for last
 
+            //  no colon after these; RESCANNED is FSC-0057's
+            //  "^ARESCANNED <addr>"
             case 'FMPT':
             case 'TOPT':
             case 'INTL':
+            case 'RESCANNED':
                 msgBody += appendMetaLines(`\x01${k}`, message.meta.FtnKludge[k], '');
                 break;
 
@@ -765,6 +768,11 @@ function Packet(options) {
             if (noColonCanon) {
                 key = noColonCanon;
                 value = line.substr(line.substr(0, 4).trim().length).trim();
+            } else if (/^RESCANNED(\s|$)/i.test(line)) {
+                //  FSC-0057 "RESCANNED <addr>": no separator either, and
+                //  the first colon of the line is the one of the address
+                key = 'RESCANNED';
+                value = line.substr(key.length).trim();
             } else {
                 const sepIndex = line.indexOf(':');
                 key = line.substr(0, sepIndex).toUpperCase();

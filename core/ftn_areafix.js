@@ -23,6 +23,10 @@
 //  What a request can do is add and remove the requester's own subscription.
 //  The links the operator wrote in |uplinks| are not the robot's to touch.
 //
+//  A node can also ask for the recent messages of an area it is linked to
+//  (%RESCAN). Here that is only read and answered: which areas, and how many
+//  messages of each, is handed back for ftn_bso.js to send.
+//
 //  * FSC-0057, Conference Managers - Specifications For Requests
 //    @ http://ftsc.org/docs/fsc-0057.003
 //
@@ -39,6 +43,10 @@ const crypto = require('crypto');
 const RobotNames = Object.freeze(['areafix', 'areamgr']);
 
 const DefaultMaxRequestLines = 100;
+//  the most messages of one area a rescan sends
+const DefaultRescanMaxMessages = 200;
+//  a node is sent rescans at most once in this many minutes
+const DefaultRescanMinIntervalMinutes = 120;
 const MaxTagLength = 60;
 //  what one answer holds: a long %LIST is split over several messages
 const ReplyLinesPerMessage = 150;
@@ -49,13 +57,13 @@ const CommandTypes = Object.freeze({
     List: 'list',
     Query: 'query',
     Help: 'help',
+    Rescan: 'rescan',
     Unsupported: 'unsupported', //  a command we know and do not carry out
     Unknown: 'unknown',
 });
 
 //  understood, and answered as not supported: see the header of #752
 const UnsupportedCommands = Object.freeze([
-    'rescan',
     'from',
     'pwd',
     'pktpwd',
@@ -89,7 +97,10 @@ function isPlainTag(tag) {
 //  The commands of a request's text: [{ type, tag, command, raw }].
 //
 //  One command a line. "+TAG", "%+TAG" and a bare "TAG" add; "-TAG" and
-//  "%-TAG" remove; "%LIST", "%QUERY" and "%HELP" ask. A line of "---" ends
+//  "%-TAG" remove; "%LIST", "%QUERY" and "%HELP" ask. "%RESCAN TAG [n]" and
+//  FSC-0057's "=TAG,R[=n]" ask for the last messages of an area again, a
+//  bare "%RESCAN" for those of the areas this request added, and ",R[=n]"
+//  after an add ("+TAG,R=50") for those of that area. A line of "---" ends
 //  the commands, so a tear line and what follows it are never read; kludge,
 //  origin, SEEN-BY and PATH lines are passed over. At most |maxLines|
 //  commands are taken: |tooMany| says the rest was left out.
@@ -116,7 +127,27 @@ function parseRequest(body, { maxLines = DefaultMaxRequestLines } = {}) {
         }
 
         const raw = line.slice(0, 80);
-        const word = line.split(/\s+/)[0];
+
+        //  FSC-0057: "+TAG,R", "TAG, R=50", "=TAG,R=50". The space after the
+        //  comma is allowed, so this is read off the line, not its first word
+        const update = RescanSuffix.exec(line);
+        if (update) {
+            const [, sign, tag, count] = update;
+            if ('=' === sign) {
+                commands.push(rescanCommand(tag, count, raw));
+            } else {
+                const add = tagCommand('+', tag, raw);
+                if (CommandTypes.Add === add.type) {
+                    add.rescan = true;
+                    add.count = rescanCount(count);
+                }
+                commands.push(add);
+            }
+            continue;
+        }
+
+        const words = line.split(/\s+/);
+        const word = words[0];
 
         if (word.startsWith('%')) {
             const rest = word.slice(1);
@@ -127,6 +158,17 @@ function parseRequest(body, { maxLines = DefaultMaxRequestLines } = {}) {
             const name = rest.toLowerCase();
             if ('list' === name || 'query' === name || 'help' === name) {
                 commands.push({ type: name, raw });
+            } else if ('rescan' === name) {
+                //  "%RESCAN", "%RESCAN TAG", "%RESCAN TAG 50", "%RESCAN TAG R=50"
+                commands.push(
+                    words.length > 1
+                        ? rescanCommand(
+                              words[1],
+                              (/^(?:R=)?(\d+)$/i.exec(words[2] || '') || [])[1],
+                              raw
+                          )
+                        : { type: CommandTypes.Rescan, raw }
+                );
             } else if (UnsupportedCommands.includes(name)) {
                 commands.push({ type: CommandTypes.Unsupported, command: name, raw });
             } else {
@@ -143,6 +185,22 @@ function parseRequest(body, { maxLines = DefaultMaxRequestLines } = {}) {
     }
 
     return { commands, tooMany };
+}
+
+//  "[+|%+|=]TAG,R[=n]": an add, or an update, that asks for a rescan
+const RescanSuffix = /^(%\+|[+=])?([^\s,%+=-][^\s,]*)\s*,\s*R(?:\s*=\s*(\d+))?$/i;
+
+//  how many messages a rescan asked for, or undefined when it did not say
+function rescanCount(count) {
+    const n = parseInt(count, 10);
+    return n > 0 ? n : undefined;
+}
+
+function rescanCommand(tag, count, raw) {
+    if (!isPlainTag(tag)) {
+        return { type: CommandTypes.Unknown, raw, wildcard: /[*?]/.test(tag) };
+    }
+    return { type: CommandTypes.Rescan, tag, count: rescanCount(count), raw };
 }
 
 function tagCommand(sign, tag, raw) {
@@ -274,8 +332,10 @@ const HelpLines = [
     '  %LIST                the areas you can subscribe to (* = linked)',
     '  %QUERY               the areas you are linked to',
     '  %HELP                this text',
+    '  %RESCAN AREA [n]     send the last n messages of an area again',
+    '  +AREA,R=n            subscribe, and send its last n messages',
     '',
-    'A line of --- ends the commands. Wildcards and %RESCAN are not supported.',
+    'A line of --- ends the commands. Wildcards are not supported.',
 ];
 
 //
@@ -288,8 +348,14 @@ const HelpLines = [
 //  %LIST, %QUERY and %HELP are answered once however often a request asks:
 //  a hundred %LIST lines would otherwise be a hundred lists.
 //
+//  |rescan| is { max, refusal }: the most messages of one area that are sent
+//  again, and, when the node may not have a rescan now, why. Without it, or
+//  with |max| 0, a rescan is answered as not supported. The rescans to send
+//  come back in |rescans|, [{ tag, count }], each area once: sending them
+//  is the caller's.
+//
 function processRequest(
-    { config, networkName, address, commands, tooMany, addedBy },
+    { config, networkName, address, commands, tooMany, addedBy, rescan },
     { db, msgDb } = {}
 ) {
     const canonical = ftnAreaLinks.canonicalAddress(address);
@@ -321,12 +387,29 @@ function processRequest(
         return row ? row.areaTag : tag;
     };
 
-    const result = { lines: [], added: [], removed: [], refused: 0 };
+    const result = { lines: [], added: [], removed: [], rescans: [], refused: 0 };
     const answered = new Set();
     const say = line => result.lines.push(line);
     const refuse = line => {
         result.refused += 1;
         say(line);
+    };
+
+    const rescanMax = Math.max(0, parseInt(_.get(rescan, 'max'), 10) || 0);
+    //  the rescan of |area|, which the node is linked to, noted or refused
+    const requestRescan = (area, count) => {
+        if (0 === rescanMax) {
+            return refuse(`${area.tag}: rescans are not supported here`);
+        }
+        if (_.get(rescan, 'refusal')) {
+            return refuse(`${area.tag}: no rescan, ${rescan.refusal}`);
+        }
+        if (result.rescans.some(r => r.tag === area.tag)) {
+            return; //  asked twice: sent once
+        }
+        const wanted = Math.min(count || rescanMax, rescanMax);
+        result.rescans.push({ tag: area.tag, count: wanted });
+        say(`${area.tag}: up to ${wanted} of its latest message(s) will be sent again`);
     };
 
     for (const command of commands) {
@@ -361,6 +444,34 @@ function processRequest(
                     );
                     result.added.push(area.tag);
                     say(`${area.tag}: subscribed`);
+                }
+                if (area && command.rescan) {
+                    requestRescan(area, command.count);
+                }
+                break;
+            }
+
+            case CommandTypes.Rescan: {
+                if (!command.tag) {
+                    //  FSC-0057: the areas linked in this request
+                    const added = result.added
+                        .map(tag => byTag.get(tag.toLowerCase()))
+                        .filter(Boolean);
+                    if (0 === added.length) {
+                        refuse(
+                            '%RESCAN: no area was subscribed in this request; say which: %RESCAN AREA'
+                        );
+                    }
+                    added.forEach(area => requestRescan(area));
+                    break;
+                }
+                const area = byTag.get(command.tag.toLowerCase());
+                if (!area) {
+                    refuse(`${command.tag}: no such area here`);
+                } else if (!isConfigured(area) && !isSubscribed(area)) {
+                    refuse(`${area.tag}: not linked, so nothing to send again`);
+                } else {
+                    requestRescan(area, command.count);
                 }
                 break;
             }
@@ -465,6 +576,8 @@ module.exports = {
     RobotNames,
     CommandTypes,
     DefaultMaxRequestLines,
+    DefaultRescanMaxMessages,
+    DefaultRescanMinIntervalMinutes,
     ReplyLinesPerMessage,
 
     isRobotName,

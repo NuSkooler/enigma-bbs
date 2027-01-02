@@ -164,14 +164,13 @@ describe('ftn_areafix — reading a request (#752)', () => {
 
     it('answers what it knows and does not do as not supported', () => {
         const commands = parse(
-            '%RESCAN FSX_GEN\r%FROM 21:1/1\r%PWD x\r%PKTPWD y\r%COMPRESS zip\r%PAUSE\r' +
+            '%FROM 21:1/1\r%PWD x\r%PKTPWD y\r%COMPRESS zip\r%PAUSE\r' +
                 '%RESUME\r%UNLINKED\r%AVAIL\r%INFO FSX_GEN\r%NOTE hi\r'
         );
         assert.ok(commands.every(c => 'unsupported' === c.type));
         assert.deepEqual(
             commands.map(c => c.command),
             [
-                'rescan',
                 'from',
                 'pwd',
                 'pktpwd',
@@ -470,9 +469,10 @@ describe('ftn_areafix — carrying a request out (#752)', () => {
     });
 
     it('says what it does not do, and what it did not understand', () => {
-        const result = run('%RESCAN FSX_GEN\r%FROM 21:1/1\r+FSX_*\r%BOGUS\r');
+        const result = run('%RESCAN FSX_BBS\r%FROM 21:1/1\r+FSX_*\r%BOGUS\r');
         assert.deepEqual(result.lines, [
-            '%RESCAN: not supported here',
+            //  the node is not linked to it
+            'FSX_BBS: not linked, so nothing to send again',
             '%FROM: not supported here',
             '+FSX_*: wildcards are not supported',
             '%BOGUS: not understood',

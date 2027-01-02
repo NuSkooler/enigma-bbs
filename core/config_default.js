@@ -1477,6 +1477,18 @@ module.exports = () => {
                     maxRequestLines: 100,
                     //  the names a request is addressed to
                     names: ['AreaFix', 'AreaMgr'],
+                    //
+                    //  %RESCAN: a node asks for the latest messages of an
+                    //  area it is linked to again. They go to that node
+                    //  alone, each with a RESCANNED kludge (FSC-0057).
+                    //
+                    //  the most messages of one area that are sent again;
+                    //  0 answers every rescan as not supported
+                    rescanMaxMessages: 200,
+                    //  one request with rescans is honoured per node in
+                    //  this many minutes (a rescan is a bundle of its own,
+                    //  and a node has 36 bundle names a day); 0 is no wait
+                    rescanMinIntervalMinutes: 120,
                 },
 
                 //

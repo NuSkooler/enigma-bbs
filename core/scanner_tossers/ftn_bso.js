@@ -768,6 +768,16 @@ function FTNMessageScanTossModule() {
                 message.meta.FtnKludge.PATH,
                 localAddress
             );
+
+            //
+            //  A message sent again because its link asked (%RESCAN) says
+            //  so, with the address it is sent again from, so that the link
+            //  can tell it from new mail and not pass it on (FSC-0057). Only
+            //  this export's copy of the message is changed.
+            //
+            if (options.rescan) {
+                message.meta.FtnKludge.RESCANNED = localAddress.toString('5D');
+            }
         }
 
         message.meta.FtnProperty.ftn_attr_flags = ftnAttribute;
@@ -6796,6 +6806,11 @@ function FTNMessageScanTossModule() {
         //  pass, where the flag was written before the failure and the message
         //  still has to come round again.
         //
+        //
+        //  Not a message that arrived with a RESCANNED kludge: it is old
+        //  mail an uplink sent again because it was asked to, and FSC-0057
+        //  has the kludge so that it is not passed on as new.
+        //
         const getCandidatesSql = `SELECT message_id, message_uuid
             FROM message m
             WHERE area_tag = ? AND message_id > ?
@@ -6805,6 +6820,12 @@ function FTNMessageScanTossModule() {
                   AND meta_category = 'System'
                   AND meta_name = 'state_flags0'
                   AND (CAST(meta_value AS INTEGER) & ?) = ?
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM message_meta
+                WHERE message_id = m.message_id
+                  AND meta_category = 'FtnKludge'
+                  AND meta_name = 'RESCANNED'
               )
             ORDER BY message_id;`;
 
@@ -9278,7 +9299,65 @@ FTNMessageScanTossModule.prototype.getAreaFixConfig = function () {
             Array.isArray(config.names) && config.names.length > 0
                 ? config.names
                 : areaFix.RobotNames,
+        //  %RESCAN: the most messages of one area; 0 is no rescans at all
+        rescanMaxMessages: nonNegativeInt(
+            config.rescanMaxMessages,
+            areaFix.DefaultRescanMaxMessages
+        ),
+        //  and how long a node waits for its next one; 0 is no wait
+        rescanMinIntervalMinutes: nonNegativeInt(
+            config.rescanMinIntervalMinutes,
+            areaFix.DefaultRescanMinIntervalMinutes
+        ),
     };
+};
+
+//  |value| as a whole number of 0 or more, else |fallback|
+function nonNegativeInt(value, fallback) {
+    const n = Number(value);
+    return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+
+//
+//  Why the node at |address| may not have a rescan now, or null when it may.
+//
+//  A rescan is a bundle of its own, and a node has 36 bundle names a day
+//  (getOutgoingBundleFileName()): a node that asked over and over would use
+//  them up and get nothing more until the day turned, new mail included. So
+//  one request with rescans in it is honoured per node in
+//  areaFix.rescanMinIntervalMinutes, however many areas it names. Kept for
+//  as long as the process runs: a restart forgets who was sent one.
+//
+FTNMessageScanTossModule.prototype.areaFixRescanRefusal = function (
+    address,
+    now = Date.now()
+) {
+    const minutes = this.getAreaFixConfig().rescanMinIntervalMinutes;
+    const last = (this._areaFixRescanAt || new Map()).get(address);
+    if (0 === minutes || undefined === last) {
+        return null;
+    }
+    const waitMs = last + minutes * 60 * 1000 - now;
+    return waitMs > 0
+        ? `one request with rescans is taken every ${minutes} minute(s); ask again in ${Math.ceil(
+              waitMs / 60000
+          )}`
+        : null;
+};
+
+FTNMessageScanTossModule.prototype.noteAreaFixRescan = function (
+    address,
+    now = Date.now()
+) {
+    this._areaFixRescanAt = this._areaFixRescanAt || new Map();
+    //  the ones whose wait is long over go, so the map stays small
+    const keepMs = this.getAreaFixConfig().rescanMinIntervalMinutes * 60 * 1000;
+    this._areaFixRescanAt.forEach((at, key) => {
+        if (now - at > keepMs) {
+            this._areaFixRescanAt.delete(key);
+        }
+    });
+    this._areaFixRescanAt.set(address, now);
 };
 
 //
@@ -9402,12 +9481,13 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
         return ignore('that node is not of the network it wrote to');
     }
 
-    const finish = (lines, summary) => {
+    //  |then| is what is left to do once the node and the sysop were told
+    const finish = (lines, summary, then = cb) => {
         self.queueAreaFixReply(from, message.fromUserName, lines, () => {
             if (!summary) {
-                return cb();
+                return then();
             }
-            return self.notifyOpOfAreaFixRequest(from, summary, cb);
+            return self.notifyOpOfAreaFixRequest(from, summary, then);
         });
     };
 
@@ -9431,7 +9511,14 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
             commands,
             tooMany,
             addedBy: `areafix ${from.toString()}`,
+            rescan: {
+                max: config.rescanMaxMessages,
+                refusal: self.areaFixRescanRefusal(ftnAreaLinks.canonicalAddress(from)),
+            },
         });
+        if (result.rescans.length > 0) {
+            self.noteAreaFixRescan(ftnAreaLinks.canonicalAddress(from));
+        }
     } catch (err) {
         Log.warn(
             Object.assign({ error: err.message }, logInfo),
@@ -9449,6 +9536,7 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
                 network: networkName,
                 added: result.added,
                 removed: result.removed,
+                rescans: result.rescans.map(r => r.tag),
                 refused: result.refused,
             },
             logInfo
@@ -9456,16 +9544,231 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
         'AreaFix request handled'
     );
 
-    //  the sysop hears of what changed, not of every %LIST
-    const changed = result.added.length + result.removed.length > 0;
+    //  the sysop hears of what changed and of what is sent again, not of
+    //  every %LIST
+    const changed =
+        result.added.length + result.removed.length + result.rescans.length > 0;
     return finish(
         result.lines,
         changed
             ? []
                   .concat(result.added.map(tag => `  subscribed to ${tag}`))
                   .concat(result.removed.map(tag => `  unsubscribed from ${tag}`))
-            : null
+                  .concat(
+                      result.rescans.map(
+                          r => `  asked for the last ${r.count} message(s) of ${r.tag}`
+                      )
+                  )
+            : null,
+        //  the answer first: it says what is about to arrive
+        () =>
+            result.rescans.length > 0
+                ? self.sendAreaFixRescan(networkName, from, result.rescans, cb)
+                : cb()
     );
+};
+
+//
+//  Sends the node at |address| the latest messages of the areas in
+//  |rescans|, [{ tag, count }], again: what %RESCAN asks for. cb() takes no
+//  error: what goes wrong is logged here, and the node can ask again.
+//
+//  The messages go to that node alone, each with a RESCANNED kludge, in one
+//  export of their own: one bundle, whatever the number of areas. They are
+//  the ones already in the echo, imported or posted here and exported, and
+//  leave as they would have then: an imported one as the relay passes it
+//  on, one of ours with its stored MSGID. Left out are
+//
+//  - a message that came from the node itself,
+//  - imported mail above the node's relay watermark, which the relay pass
+//    is about to send it anyway,
+//  - and a message of ours the node is still owed (ftn_export_pending),
+//    which the export scan sends again by itself.
+//
+//  Nothing is recorded: no watermark moves, and a rescan that fails is not
+//  tried again.
+//
+FTNMessageScanTossModule.prototype.sendAreaFixRescan = function (
+    networkName,
+    address,
+    rescans,
+    cb
+) {
+    const self = this;
+    const done = _.once(() => cb());
+    const logInfo = { to: address.toString(), network: networkName };
+
+    let destinations;
+    let items;
+    let areasSent;
+    try {
+        ({ destinations, items, areasSent } = self.collectAreaFixRescan(
+            networkName,
+            address,
+            rescans
+        ));
+    } catch (err) {
+        Log.warn(
+            Object.assign({ error: err.message }, logInfo),
+            'AreaFix rescan could not be prepared'
+        );
+        return done();
+    }
+
+    if (0 === items.length) {
+        Log.info(logInfo, 'AreaFix rescan: nothing to send again');
+        return done();
+    }
+
+    try {
+        return self.exportEchoMailToDestinations(destinations, items, () => {
+            const failed = destinations.filter(d => d.error);
+            if (failed.length > 0) {
+                Log.warn(
+                    Object.assign(
+                        { error: failed[0].error.message, areas: areasSent },
+                        logInfo
+                    ),
+                    'AreaFix rescan incomplete; it is not tried again'
+                );
+            } else {
+                Log.info(
+                    Object.assign({ areas: areasSent, messages: items.length }, logInfo),
+                    'AreaFix rescan sent'
+                );
+            }
+            return done();
+        });
+    } catch (err) {
+        Log.warn(Object.assign({ error: err.message }, logInfo), 'AreaFix rescan failed');
+        return done();
+    }
+};
+
+//
+//  What a rescan sends: { destinations, items, areasSent } for
+//  exportEchoMailToDestinations(). Two destinations at most, both the node:
+//  one that sends a message as relayed, for imported mail, and one that
+//  sends it as ours. Throws when the database cannot be read.
+//
+FTNMessageScanTossModule.prototype.collectAreaFixRescan = function (
+    networkName,
+    address,
+    rescans
+) {
+    const self = this;
+    const config = Config();
+    const { Imported, Exported } = Message.StateFlags0;
+    const defaultZone = self.getDefaultZone(networkName);
+
+    const byRelay = new Map(); //  relay? -> destination
+    const destinationFor = (uplink, relay) => {
+        if (!byRelay.has(relay)) {
+            const dest = self.createEchoMailDestination(
+                uplink,
+                networkName,
+                { areaTag: '(rescan)', network: networkName },
+                { relay }
+            );
+            dest.exportOpts.rescan = true;
+            byRelay.set(relay, dest);
+        }
+        return byRelay.get(relay);
+    };
+
+    const items = [];
+    const areasSent = [];
+
+    rescans.forEach(({ tag, count }) => {
+        ftnAreaLinks
+            .localEchoAreasFor(networkName, tag, config)
+            .forEach(([localAreaTag, areaConfig]) => {
+                //  the node as the area's links spell it: it is the string
+                //  its watermark and what it is owed are recorded under
+                const uplink = ftnAreaLinks.echoLinksOf(areaConfig).find(link => {
+                    const linkAddress = Address.fromString(link);
+                    return (
+                        linkAddress && linkAddress.isEquivalent(address, { defaultZone })
+                    );
+                });
+                if (!uplink || !(count > 0)) {
+                    return;
+                }
+
+                const rows = msgDb
+                    .prepare(
+                        `SELECT m.message_id, m.message_uuid,
+                            EXISTS (
+                                SELECT 1 FROM message_meta
+                                WHERE message_id = m.message_id
+                                  AND meta_category = 'System'
+                                  AND meta_name = 'state_flags0'
+                                  AND (CAST(meta_value AS INTEGER) & ${Imported}) = ${Imported}
+                            ) AS imported
+                        FROM message m
+                        WHERE m.area_tag = ?
+                          AND EXISTS (
+                            SELECT 1 FROM message_meta
+                            WHERE message_id = m.message_id
+                              AND meta_category = 'System'
+                              AND meta_name = 'state_flags0'
+                              AND (CAST(meta_value AS INTEGER) & ${Imported | Exported}) <> 0
+                          )
+                          AND NOT EXISTS (
+                            SELECT 1 FROM message_meta
+                            WHERE message_id = m.message_id
+                              AND meta_category = 'System'
+                              AND meta_name = ?
+                              AND meta_value = ?
+                          )
+                        ORDER BY m.message_id DESC
+                        LIMIT ?;`
+                    )
+                    .all(
+                        localAreaTag,
+                        Message.SystemMetaNames.FtnExportPending,
+                        uplink,
+                        count
+                    )
+                    .reverse();
+                if (0 === rows.length) {
+                    return;
+                }
+
+                const watermark = msgDb
+                    .prepare(
+                        `SELECT message_id FROM message_area_last_scan
+                        WHERE scan_toss = ? AND area_tag = ?;`
+                    )
+                    .get(relayScanToss(uplink), localAreaTag);
+                const metaById = self.getRelayDecisionMeta(
+                    rows.filter(r => r.imported).map(r => r.message_id)
+                );
+
+                let sent = 0;
+                rows.forEach(row => {
+                    if (row.imported) {
+                        if (watermark && row.message_id > watermark.message_id) {
+                            return; //  the relay pass has it to send
+                        }
+                        const origin = (metaById.get(row.message_id) || {}).origin;
+                        if (origin && self.isSameFtnSystem(address, origin)) {
+                            return; //  the node's own
+                        }
+                    }
+                    items.push({
+                        uuid: row.message_uuid,
+                        destinations: [destinationFor(uplink, !!row.imported)],
+                    });
+                    sent += 1;
+                });
+                if (sent > 0) {
+                    areasSent.push(areaConfig.tag);
+                }
+            });
+    });
+
+    return { destinations: Array.from(byRelay.values()), items, areasSent };
 };
 
 //

@@ -2053,6 +2053,14 @@
                                         "AreaFix",
                                         "AreaMgr"
                                     ]
+                                },
+                                "rescanMaxMessages": {
+                                    "type": "number",
+                                    "default": 200
+                                },
+                                "rescanMinIntervalMinutes": {
+                                    "type": "number",
+                                    "default": 120
                                 }
                             },
                             "patternProperties": {
