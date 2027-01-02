@@ -9304,6 +9304,11 @@ FTNMessageScanTossModule.prototype.getAreaFixConfig = function () {
             config.rescanMaxMessages,
             areaFix.DefaultRescanMaxMessages
         ),
+        //  the most messages of all the areas of one request; 0 is no limit
+        rescanMaxMessagesPerRequest: nonNegativeInt(
+            config.rescanMaxMessagesPerRequest,
+            areaFix.DefaultRescanMaxMessagesPerRequest
+        ),
         //  and how long a node waits for its next one; 0 is no wait
         rescanMinIntervalMinutes: nonNegativeInt(
             config.rescanMinIntervalMinutes,
@@ -9513,12 +9518,10 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
             addedBy: `areafix ${from.toString()}`,
             rescan: {
                 max: config.rescanMaxMessages,
+                maxPerRequest: config.rescanMaxMessagesPerRequest,
                 refusal: self.areaFixRescanRefusal(ftnAreaLinks.canonicalAddress(from)),
             },
         });
-        if (result.rescans.length > 0) {
-            self.noteAreaFixRescan(ftnAreaLinks.canonicalAddress(from));
-        }
     } catch (err) {
         Log.warn(
             Object.assign({ error: err.message }, logInfo),
@@ -9581,12 +9584,19 @@ FTNMessageScanTossModule.prototype.handleAreaFixRequest = function (
 //
 //  - a message that came from the node itself,
 //  - imported mail above the node's relay watermark, which the relay pass
-//    is about to send it anyway,
+//    is about to send it anyway -- but not mail that itself arrived with a
+//    RESCANNED kludge, which the relay pass never sends,
 //  - and a message of ours the node is still owed (ftn_export_pending),
 //    which the export scan sends again by itself.
 //
-//  Nothing is recorded: no watermark moves, and a rescan that fails is not
-//  tried again.
+//  No watermark moves and nothing is added to what a link is owed
+//  (ftn_export_pending), and a rescan that fails is not tried again. What
+//  any export writes is written here too: a message sent again is marked
+//  exported, and an imported one that had no MSGID is given one, which is
+//  stored, as the relay pass does.
+//
+//  The request counts against the node (areaFixRescanRefusal()) once there
+//  is something to send, not before.
 //
 FTNMessageScanTossModule.prototype.sendAreaFixRescan = function (
     networkName,
@@ -9619,6 +9629,11 @@ FTNMessageScanTossModule.prototype.sendAreaFixRescan = function (
         Log.info(logInfo, 'AreaFix rescan: nothing to send again');
         return done();
     }
+
+    //  Only now does the request count against the node: one that asked for
+    //  an empty area, or unlinked the area again in the same request, was
+    //  sent nothing and may ask again at once.
+    self.noteAreaFixRescan(ftnAreaLinks.canonicalAddress(address));
 
     try {
         return self.exportEchoMailToDestinations(destinations, items, () => {
@@ -9704,7 +9719,13 @@ FTNMessageScanTossModule.prototype.collectAreaFixRescan = function (
                                   AND meta_category = 'System'
                                   AND meta_name = 'state_flags0'
                                   AND (CAST(meta_value AS INTEGER) & ${Imported}) = ${Imported}
-                            ) AS imported
+                            ) AS imported,
+                            EXISTS (
+                                SELECT 1 FROM message_meta
+                                WHERE message_id = m.message_id
+                                  AND meta_category = 'FtnKludge'
+                                  AND meta_name = 'RESCANNED'
+                            ) AS rescanned
                         FROM message m
                         WHERE m.area_tag = ?
                           AND EXISTS (
@@ -9748,8 +9769,20 @@ FTNMessageScanTossModule.prototype.collectAreaFixRescan = function (
                 let sent = 0;
                 rows.forEach(row => {
                     if (row.imported) {
-                        if (watermark && row.message_id > watermark.message_id) {
-                            return; //  the relay pass has it to send
+                        //
+                        //  Above the watermark the relay pass has it to
+                        //  send -- unless it arrived with a RESCANNED
+                        //  kludge: the relay pass leaves those out and does
+                        //  not move the watermark past them either, so
+                        //  skipping them here would keep them from the node
+                        //  until ordinary mail arrives.
+                        //
+                        if (
+                            watermark &&
+                            row.message_id > watermark.message_id &&
+                            !row.rescanned
+                        ) {
+                            return;
                         }
                         const origin = (metaById.get(row.message_id) || {}).origin;
                         if (origin && self.isSameFtnSystem(address, origin)) {

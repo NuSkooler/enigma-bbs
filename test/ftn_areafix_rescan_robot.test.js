@@ -8,8 +8,8 @@
 //  The first part is core/ftn_areafix.js on its own: the spellings of the
 //  request, and what is answered and handed back to be sent. The second is
 //  the tosser: which messages go, that they go to the node that asked and
-//  nobody else, each marked RESCANNED (FSC-0057), and that nothing is
-//  recorded for them. The last is the other side: mail that arrives marked
+//  nobody else, each marked RESCANNED (FSC-0057), and that no watermark
+//  moves for them. The last is the other side: mail that arrives marked
 //  RESCANNED is read as such and not passed on.
 //
 //  (ftn_areafix_rescan.test.js is the rescan this board asks of its uplink.)
@@ -99,6 +99,8 @@ function makeConfig(root) {
                 },
                 packetMsgEncoding: 'utf8',
                 packetTargetByteSize: 256000,
+                //  rescans are off until the sysop sets a number
+                areaFix: { rescanMaxMessages: 200 },
                 nodes: {
                     '21:1/100': { packetType: '2+' },
                     '21:1/200': { packetType: '2+', areaFixPassword: NODE_PASSWORD },
@@ -325,6 +327,52 @@ describe('ftn_areafix — answering a rescan request (#752)', () => {
             'FSX_GEN: subscribed',
             'FSX_GEN: no rescan, ask again in 5',
         ]);
+    });
+
+    it('sends one request no more than maxPerRequest, all its areas together', () => {
+        const result = run('+FSX_GEN,R=150\r+FSX_NET,R=150\r+FSX_LOCAL,R\r%QUERY\r', {
+            rescan: { max: 200, maxPerRequest: 250 },
+        });
+        //  the area that reaches the limit gets what is left of it
+        assert.deepEqual(result.rescans, [
+            { tag: 'FSX_GEN', count: 150 },
+            { tag: 'FSX_NET', count: 100 },
+        ]);
+        //  the one after it is refused for now, and subscribed all the same
+        assert.deepEqual(result.added, ['FSX_GEN', 'FSX_NET', 'FSX_LOCAL']);
+        assert.equal(result.refused, 1);
+        assert.ok(
+            result.lines.includes(
+                'FSX_LOCAL: no rescan now, one request is sent 250 message(s) at most; ask for this area again later'
+            )
+        );
+        assert.ok(
+            result.lines.includes(
+                'FSX_NET: up to 100 of its latest message(s) will be sent again'
+            )
+        );
+    });
+
+    it('counts an area asked for twice once against maxPerRequest', () => {
+        const result = run('+FSX_GEN,R=100\r%RESCAN FSX_GEN 100\r+FSX_NET,R=100\r', {
+            rescan: { max: 200, maxPerRequest: 200 },
+        });
+        assert.deepEqual(result.rescans, [
+            { tag: 'FSX_GEN', count: 100 },
+            { tag: 'FSX_NET', count: 100 },
+        ]);
+        assert.equal(result.refused, 0);
+    });
+
+    it('has no limit for the request with maxPerRequest 0, or without one', () => {
+        for (const rescan of [{ max: 200, maxPerRequest: 0 }, { max: 200 }]) {
+            systemDb.exec('DELETE FROM ftn_area_subscription;');
+            const result = run('+FSX_GEN,R\r+FSX_NET,R\r+FSX_LOCAL,R\r', { rescan });
+            assert.deepEqual(
+                result.rescans.map(r => r.count),
+                [200, 200, 200]
+            );
+        }
     });
 
     it('tells of rescans in the help', () => {
@@ -816,8 +864,9 @@ describe('ftn_bso — %RESCAN to the AreaFix robot (#752)', function () {
         );
     });
 
-    it('records nothing: no watermark moves and nothing is owed', async () => {
-        await addImported('fsx_bbs');
+    it('moves no watermark and leaves nothing owed; marks what it sent as exported', async () => {
+        const Message = require('../core/message.js');
+        const imported = await addImported('fsx_bbs');
         await addExported('fsx_bbs');
         const before = lastScans();
         const owedBefore = pendingRows();
@@ -826,6 +875,15 @@ describe('ftn_bso — %RESCAN to the AreaFix robot (#752)', function () {
         assert.equal((await sentEchoMail()).length, 2);
         assert.deepEqual(lastScans(), before);
         assert.equal(pendingRows(), owedBefore);
+        //  what any export writes: the relayed message now reads as exported
+        const flags = testDb
+            .prepare(
+                `SELECT MAX(CAST(meta_value AS INTEGER)) AS flags FROM message_meta
+                WHERE message_id = ? AND meta_category = 'System'
+                  AND meta_name = 'state_flags0';`
+            )
+            .get(imported.messageId).flags;
+        assert.equal(flags & Message.StateFlags0.Exported, Message.StateFlags0.Exported);
     });
 
     it('sends several areas in one export, each with its own count', async () => {
@@ -858,6 +916,130 @@ describe('ftn_bso — %RESCAN to the AreaFix robot (#752)', function () {
         assert.deepEqual(subscribed(), ['FSX_GEN 21:1/200']);
         assert.match(replies()[0].message, /FSX_GEN: rescans are not supported here/);
         assert.deepEqual(await sentEchoMail(), []);
+    });
+
+    it('is off until the sysop sets rescanMaxMessages', async () => {
+        delete config.scannerTossers.ftn_bso.areaFix;
+        await addImported();
+        await request({ text: '+FSX_GEN,R\r' });
+
+        assert.equal(mod.getAreaFixConfig().rescanMaxMessages, 0);
+        assert.deepEqual(subscribed(), ['FSX_GEN 21:1/200']);
+        assert.match(replies()[0].message, /FSX_GEN: rescans are not supported here/);
+        assert.deepEqual(await sentEchoMail(), []);
+
+        //  and the configuration a board starts from says the same
+        const defaults = require('../core/config_default.js')();
+        assert.equal(defaults.scannerTossers.ftn_bso.areaFix.rescanMaxMessages, 0);
+        assert.equal(
+            defaults.scannerTossers.ftn_bso.areaFix.rescanMaxMessagesPerRequest,
+            areaFix.DefaultRescanMaxMessagesPerRequest
+        );
+    });
+
+    it('sends one request no more than areaFix.rescanMaxMessagesPerRequest', async () => {
+        config.scannerTossers.ftn_bso.areaFix.rescanMaxMessagesPerRequest = 3;
+        for (let i = 0; i < 4; ++i) {
+            await addImported('fsx_gen');
+            await addImported('fsx_net');
+            await addImported('fsx_bbs');
+        }
+        await request({ text: '+FSX_GEN,R=2\r+FSX_NET,R=2\r%RESCAN FSX_BBS\r' });
+
+        const sent = await sentEchoMail();
+        assert.deepEqual(sent.map(m => m.area).sort(), ['FSX_GEN', 'FSX_GEN', 'FSX_NET']);
+        const [reply] = replies();
+        assert.match(reply.message, /FSX_NET: up to 1 of its latest/);
+        assert.match(
+            reply.message,
+            /FSX_BBS: no rescan now, one request is sent 3 message\(s\) at most/
+        );
+    });
+
+    it('takes 1000 for a request when the sysop set none, and 0 as no limit', () => {
+        assert.equal(mod.getAreaFixConfig().rescanMaxMessagesPerRequest, 1000);
+        config.scannerTossers.ftn_bso.areaFix.rescanMaxMessagesPerRequest = 0;
+        assert.equal(mod.getAreaFixConfig().rescanMaxMessagesPerRequest, 0);
+    });
+
+    it('sends what arrived marked RESCANNED even above the relay watermark: the relay pass never does', async () => {
+        const below = await addImported('fsx_bbs');
+        testDb
+            .prepare(
+                `INSERT INTO message_area_last_scan (scan_toss, area_tag, message_id)
+                VALUES (?, 'fsx_bbs', ?);`
+            )
+            .run(links.relayScanToss('21:1/200'), below.messageId);
+        //  old mail the board's own uplink sent again, and new mail
+        const old = await addImported('fsx_bbs', HUB, [
+            ['FtnKludge', 'RESCANNED', '21:1/100'],
+        ]);
+        await addImported('fsx_bbs');
+        await request({ text: '%RESCAN FSX_BBS\r' });
+
+        const sent = await sentEchoMail();
+        assert.deepEqual(
+            sent.map(m => m.subject),
+            [below.subject, old.subject]
+        );
+        //  marked as sent again by us, not by where it came from
+        sent.forEach(m => assert.equal(m.kludges.RESCANNED, '21:1/121'));
+    });
+
+    it('sends a node that gets bundles one bundle, whatever the areas', async () => {
+        config.scannerTossers.ftn_bso.nodes['21:1/200'].archiveType = 'zip';
+        const bundled = [];
+        mod.archUtil = {
+            haveArchiver: type => 'zip' === type,
+            //  stands in for the archiver: the bundle lists what it was given
+            compressTo: (type, bundlePath, files, workDir, cb) => {
+                bundled.push({ type, files: files.slice() });
+                fs.writeFile(bundlePath, files.join('\n'), cb);
+            },
+        };
+        //  imported mail and our own posts are two packets: one bundle still
+        await addImported('fsx_gen');
+        await addExported('fsx_gen');
+        await addImported('fsx_net');
+        await addImported('fsx_bbs');
+        const { err } = await request({
+            text: '+FSX_GEN,R\r+FSX_NET,R\r%RESCAN FSX_BBS\r',
+        });
+
+        assert.ok(!err, err && err.message);
+        assert.equal(bundled.length, 1, 'the archiver ran once');
+        assert.equal(bundled[0].type, 'zip');
+        assert.equal(bundled[0].files.length, 2, 'relayed mail and our own');
+        assert.deepEqual(outboundPackets(), [], 'no loose packet beside it');
+        const bundles = filesUnder(paths.join(root, 'outbound')).filter(p =>
+            /\.(mo|tu|we|th|fr|sa|su)[0-9a-z]$/i.test(p)
+        );
+        assert.equal(bundles.length, 1);
+        assert.equal(infos(/^AreaFix rescan sent$/)[0].a[0].messages, 4);
+    });
+
+    it('sends nothing of an area the node is not linked to, whoever asks', () => {
+        //  collectAreaFixRescan() looks the link up itself: what it is
+        //  handed is not taken on trust
+        return (async () => {
+            await addImported('fsx_gen');
+            const linked = await addImported('fsx_bbs');
+            const Address = require('../core/ftn_address.js');
+            const { destinations, items, areasSent } = mod.collectAreaFixRescan(
+                'fsxnet',
+                Address.fromString('21:1/200'),
+                [
+                    { tag: 'FSX_GEN', count: 5 },
+                    { tag: 'FSX_BBS', count: 5 },
+                ]
+            );
+            assert.deepEqual(areasSent, ['FSX_BBS']);
+            assert.deepEqual(
+                items.map(i => i.uuid),
+                [linked.messageUuid]
+            );
+            assert.ok(destinations.every(d => '21:1/200' === String(d.uplink)));
+        })();
     });
 
     it('says so when there is nothing to send again', async () => {
@@ -898,6 +1080,34 @@ describe('ftn_bso — %RESCAN to the AreaFix robot (#752)', function () {
             assert.equal((await sentEchoMail()).length, 1);
         });
 
+        it('does not count a request that had nothing sent: an empty area', async () => {
+            await request({ text: '%RESCAN FSX_BBS\r' });
+            assert.deepEqual(outboundPackets(), []);
+            assert.equal(mod.areaFixRescanRefusal('21:1/200'), null);
+
+            await addImported('fsx_bbs');
+            await request({ text: '%RESCAN FSX_BBS\r' });
+            assert.equal((await sentEchoMail()).length, 1);
+            assert.doesNotMatch(replies()[1].message, /no rescan/);
+            //  this one did
+            assert.match(mod.areaFixRescanRefusal('21:1/200'), /ask again in 120$/);
+        });
+
+        it('does not count an area subscribed with a rescan and left again in the same request', async () => {
+            await addImported('fsx_gen');
+            await addImported('fsx_bbs');
+            const { err } = await request({ text: '+FSX_GEN,R\r-FSX_GEN\r' });
+
+            assert.ok(!err, err && err.message);
+            assert.deepEqual(subscribed(), []);
+            assert.deepEqual(outboundPackets(), []);
+            assert.deepEqual(warnings(/rescan/i), []);
+            assert.equal(infos(/^AreaFix rescan: nothing to send again$/).length, 1);
+
+            await request({ text: '%RESCAN FSX_BBS\r' });
+            assert.equal((await sentEchoMail()).length, 1);
+        });
+
         it('keeps nodes apart', async () => {
             await addImported('fsx_bbs');
             await request({ text: '%RESCAN FSX_BBS\r' });
@@ -927,7 +1137,7 @@ describe('ftn_bso — %RESCAN to the AreaFix robot (#752)', function () {
         });
 
         it('has no wait with rescanMinIntervalMinutes 0', async () => {
-            config.scannerTossers.ftn_bso.areaFix = { rescanMinIntervalMinutes: 0 };
+            config.scannerTossers.ftn_bso.areaFix.rescanMinIntervalMinutes = 0;
             await addImported('fsx_bbs');
             await request({ text: '%RESCAN FSX_BBS\r' });
             await request({ text: '%RESCAN FSX_BBS\r' });

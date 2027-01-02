@@ -2056,7 +2056,11 @@
                                 },
                                 "rescanMaxMessages": {
                                     "type": "number",
-                                    "default": 200
+                                    "default": 0
+                                },
+                                "rescanMaxMessagesPerRequest": {
+                                    "type": "number",
+                                    "default": 1000
                                 },
                                 "rescanMinIntervalMinutes": {
                                     "type": "number",

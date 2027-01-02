@@ -43,8 +43,11 @@ const crypto = require('crypto');
 const RobotNames = Object.freeze(['areafix', 'areamgr']);
 
 const DefaultMaxRequestLines = 100;
-//  the most messages of one area a rescan sends
-const DefaultRescanMaxMessages = 200;
+//  the most messages of one area a rescan sends: 0, so a board answers
+//  rescans as not supported until its sysop sets a number
+const DefaultRescanMaxMessages = 0;
+//  the most messages all the rescans of one request send
+const DefaultRescanMaxMessagesPerRequest = 1000;
 //  a node is sent rescans at most once in this many minutes
 const DefaultRescanMinIntervalMinutes = 120;
 const MaxTagLength = 60;
@@ -348,11 +351,14 @@ const HelpLines = [
 //  %LIST, %QUERY and %HELP are answered once however often a request asks:
 //  a hundred %LIST lines would otherwise be a hundred lists.
 //
-//  |rescan| is { max, refusal }: the most messages of one area that are sent
-//  again, and, when the node may not have a rescan now, why. Without it, or
-//  with |max| 0, a rescan is answered as not supported. The rescans to send
-//  come back in |rescans|, [{ tag, count }], each area once: sending them
-//  is the caller's.
+//  |rescan| is { max, maxPerRequest, refusal }: the most messages of one
+//  area that are sent again, the most of all the areas of this request
+//  together (0 or left out: no such limit), and, when the node may not have
+//  a rescan now, why. Without it, or with |max| 0, a rescan is answered as
+//  not supported. The rescans to send come back in |rescans|,
+//  [{ tag, count }], each area once: sending them is the caller's. An area
+//  that comes when the request has used up |maxPerRequest| is refused, and
+//  the one that reaches it gets what is left.
 //
 function processRequest(
     { config, networkName, address, commands, tooMany, addedBy, rescan },
@@ -396,6 +402,11 @@ function processRequest(
     };
 
     const rescanMax = Math.max(0, parseInt(_.get(rescan, 'max'), 10) || 0);
+    const rescanMaxPerRequest = Math.max(
+        0,
+        parseInt(_.get(rescan, 'maxPerRequest'), 10) || 0
+    );
+    let rescanGranted = 0; //  messages of the rescans noted so far
     //  the rescan of |area|, which the node is linked to, noted or refused
     const requestRescan = (area, count) => {
         if (0 === rescanMax) {
@@ -407,7 +418,17 @@ function processRequest(
         if (result.rescans.some(r => r.tag === area.tag)) {
             return; //  asked twice: sent once
         }
-        const wanted = Math.min(count || rescanMax, rescanMax);
+        let wanted = Math.min(count || rescanMax, rescanMax);
+        if (rescanMaxPerRequest > 0) {
+            const left = rescanMaxPerRequest - rescanGranted;
+            if (left <= 0) {
+                return refuse(
+                    `${area.tag}: no rescan now, one request is sent ${rescanMaxPerRequest} message(s) at most; ask for this area again later`
+                );
+            }
+            wanted = Math.min(wanted, left);
+        }
+        rescanGranted += wanted;
         result.rescans.push({ tag: area.tag, count: wanted });
         say(`${area.tag}: up to ${wanted} of its latest message(s) will be sent again`);
     };
@@ -577,6 +598,7 @@ module.exports = {
     CommandTypes,
     DefaultMaxRequestLines,
     DefaultRescanMaxMessages,
+    DefaultRescanMaxMessagesPerRequest,
     DefaultRescanMinIntervalMinutes,
     ReplyLinesPerMessage,
 
