@@ -36,6 +36,7 @@
 //  ENiGMA½
 const Address = require('./ftn_address.js');
 const ftnAreaLinks = require('./ftn_area_links.js');
+const ticForward = require('./tic_forward.js');
 
 //  deps
 const _ = require('lodash');
@@ -309,6 +310,10 @@ function isFileAreaOffered(config, ticAreaConfig) {
 //  by tag. The tag is the key of the ticAreas entry: the area's name in the
 //  network, which is what a TIC says and a request asks for.
 //
+//  Of two keys that differ only in case, the entry is the one forwarding
+//  reads for the tag (ticForward.areaConfigFor()): a request is then checked
+//  against the settings the files are passed on by, never the other entry's.
+//
 function offeredFileAreas(config, networkName) {
     const wanted = String(networkName || '').toLowerCase();
     const ticAreas = _.get(config, 'scannerTossers.ftn_bso.ticAreas', {});
@@ -316,6 +321,7 @@ function offeredFileAreas(config, networkName) {
         .filter(
             ([tag, areaConfig]) =>
                 isPlainTag(tag) &&
+                areaConfig === ticForward.areaConfigFor(ticAreas, tag) &&
                 isFileAreaOffered(config, areaConfig) &&
                 areaConfig.network.toLowerCase() === wanted
         )

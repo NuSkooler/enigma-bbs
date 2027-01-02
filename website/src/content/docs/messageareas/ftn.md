@@ -151,7 +151,7 @@ An area's `uplinks` are the links the operator configured. ENiGMA½ can also hol
 
 What a subscriber gets is what any link of the area gets: the messages users write on the board always, and the mail that comes in from the rest of the network only when the area has `relay: true`. An area with no `uplinks` at all, such as one [created automatically](#automatic-area-creation), is exported to its subscribers too.
 
-A subscription is recorded by network and by the area's FTN `tag`, not by the local area tag, so renaming an area locally keeps its subscribers.
+A subscription is recorded by network and by the area's FTN `tag`, not by the local area tag, so renaming an area locally keeps its subscribers. A link you wrote in `uplinks` without its zone (`1/300`) is read in the network's `defaultZone`, or in the zone of its `localAddress` when it sets none, and a node that is both in `uplinks` and subscribed is one link.
 
 A node subscribes itself with a request to the [AreaFix robot](#the-areafix-robot), below. The robot keeps the subscriptions to [file areas](#file-areas-filefix) in the same table.
 
@@ -296,6 +296,8 @@ The same robot answers for the board's file areas when the request is written to
 | `fileFix` | a network | The default for that network's file areas. Off when unset. |
 
 [`oputil fb subs list`](../admin/oputil.md#file-base-management) shows the file area subscriptions, and `oputil fb subs rm NETWORK AREA_TAG ADDRESS --yes` removes one.
+
+A subscription to a file area is kept by the entry's key and its `network`. When you move an entry to another network, or take its `network` away, the subscriptions it had are no longer used: the startup log and `oputil fb subs list` name them as being for an area that is not configured, and `oputil fb subs prune --yes` removes them. Two `ticAreas` keys that differ only in case are one area to a TIC, and to a request: the first of them is the one that counts, for what is offered and for who the files go to.
 
 ### A More Complete Example
 Below is a more complete *example* illustrating some of the concepts above:

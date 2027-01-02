@@ -263,6 +263,95 @@ describe('ftn_area_links — who a file area is passed on to (#752)', () => {
         );
     });
 
+    describe('in a network that sets no defaultZone', () => {
+        //  the zone of an address written short is then the zone of the
+        //  network's localAddress, as the tosser reads it when it sends
+        let zoneless;
+
+        beforeEach(() => {
+            zoneless = makeConfig('/nowhere');
+            delete zoneless.messageNetworks.ftn.networks.fsxnet.defaultZone;
+            configModule._popTestConfig(prevConfig);
+            prevConfig = configModule._pushTestConfig(zoneless);
+        });
+
+        it('names a node once when it is configured short and subscribed', () => {
+            subscribe('fsx_node', '21:1/300');
+            assert.deepEqual(
+                links.fileLinksOf(
+                    'fsx_node',
+                    zoneless.scannerTossers.ftn_bso.ticAreas.fsx_node,
+                    systemDb
+                ),
+                ['21:1/200', '1/300']
+            );
+        });
+
+        it('knows the downlink the sysop configured short', () => {
+            assert.ok(
+                links.isConfiguredFileLink(
+                    zoneless.scannerTossers.ftn_bso.ticAreas.fsx_node,
+                    '21:1/300'
+                )
+            );
+        });
+
+        it('does the same for the links of a message area', () => {
+            const areaConfig = zoneless.messageNetworks.ftn.areas.fsx_file_echo;
+            areaConfig.uplinks = ['21:1/100', '1/300'];
+            subscribe('FSX_FILE', '21:1/300', 'fsxnet', links.Kinds.Echo);
+            assert.deepEqual(links.echoLinksOf(areaConfig, systemDb), [
+                '21:1/100',
+                '1/300',
+            ]);
+            assert.ok(links.isConfiguredEchoLink(areaConfig, '21:1/300'));
+        });
+    });
+
+    describe('a row whose area changed network', () => {
+        const orphans = cfg =>
+            links
+                .orphanSubscriptions({}, { db: systemDb, config: cfg })
+                .map(s => `${s.network} ${s.areaTag} ${s.address}`);
+
+        it('is live while the entry names the network the row is keyed on', () => {
+            subscribe('FSX_FILE', '21:1/400');
+            assert.deepEqual(orphans(config), []);
+            //  whatever the case of either
+            subscribe('fsx_info', '21:1/400', 'FSXnet');
+            assert.deepEqual(orphans(config), []);
+        });
+
+        it('is an orphan once the entry is in another network', () => {
+            subscribe('FSX_FILE', '21:1/400');
+            const moved = makeConfig('/nowhere');
+            moved.scannerTossers.ftn_bso.ticAreas.FSX_FILE.network = 'othernet';
+            //  nothing reads the row any more...
+            assert.deepEqual(
+                links.fileLinksOf(
+                    'FSX_FILE',
+                    moved.scannerTossers.ftn_bso.ticAreas.FSX_FILE,
+                    systemDb
+                ),
+                []
+            );
+            //  ...and it is shown as what it is
+            assert.deepEqual(orphans(moved), ['fsxnet FSX_FILE 21:1/400']);
+        });
+
+        it('is an orphan once the entry names no network', () => {
+            subscribe('FSX_FILE', '21:1/400');
+            const dropped = makeConfig('/nowhere');
+            delete dropped.scannerTossers.ftn_bso.ticAreas.FSX_FILE.network;
+            assert.deepEqual(orphans(dropped), ['fsxnet FSX_FILE 21:1/400']);
+        });
+
+        it('is an orphan when the entry is shorthand, which names none', () => {
+            subscribe('FSX_SHORT', '21:1/400');
+            assert.deepEqual(orphans(config), ['fsxnet FSX_SHORT 21:1/400']);
+        });
+    });
+
     it('knows a downlink the sysop configured, zone or not', () => {
         assert.ok(links.isConfiguredFileLink(ticAreas.fsx_node, '21:1/200'));
         assert.ok(links.isConfiguredFileLink(ticAreas.fsx_node, '21:1/300'));
@@ -314,6 +403,66 @@ describe('ftn_areafix — carrying out a request about file areas (#752)', () =>
         assert.deepEqual(result.lines, ['FSX_FILE: subscribed', 'FSX_INFO: subscribed']);
         assert.deepEqual(result.added, ['FSX_FILE', 'FSX_INFO']);
         assert.deepEqual(rows(), ['file FSX_FILE 21:1/400', 'file FSX_INFO 21:1/400']);
+    });
+
+    it('says "linked by the sysop" for a short downlink in a network without defaultZone', () => {
+        delete config.messageNetworks.ftn.networks.fsxnet.defaultZone;
+        assert.deepEqual(run('+fsx_node\r-fsx_node\r', '21:1/300').lines, [
+            'fsx_node: already linked',
+            'fsx_node: linked by the sysop, cannot be changed here',
+        ]);
+        assert.deepEqual(rows(), []);
+    });
+
+    describe('two ticAreas keys that differ only in case', () => {
+        //  a mistake of the configuration; forwarding reads the first
+        //  (ticForward.areaConfigFor()), and so does a request
+        const twice = (first, second) => {
+            const ticAreas = config.scannerTossers.ftn_bso.ticAreas;
+            delete ticAreas.FSX_FILE;
+            ticAreas.Fsx_Twin = Object.assign(
+                { areaTag: 'fsx_twin_a', network: 'fsxnet', uplinks: ['21:1/100'] },
+                first
+            );
+            ticAreas.FSX_TWIN = Object.assign(
+                { areaTag: 'fsx_twin_b', network: 'fsxnet', uplinks: ['21:1/100'] },
+                second
+            );
+        };
+
+        it('checks a request against the entry files are forwarded by', () => {
+            twice({ fileFix: true, downlinks: ['21:1/400'] }, { fileFix: true });
+            //  the first entry links the node already; the second does not
+            assert.deepEqual(run('+FSX_TWIN\r-fsx_twin\r', '21:1/400').lines, [
+                'Fsx_Twin: already linked',
+                'Fsx_Twin: linked by the sysop, cannot be changed here',
+            ]);
+            assert.deepEqual(rows(), []);
+        });
+
+        it('does not offer the area when that entry is not offered', () => {
+            twice({ fileFix: false }, { fileFix: true });
+            assert.deepEqual(run('+FSX_TWIN\r', '21:1/400').lines, [
+                'FSX_TWIN: no such area here',
+            ]);
+            assert.deepEqual(rows(), []);
+            assert.ok(
+                !areaFix
+                    .offeredFileAreas(config, 'fsxnet')
+                    .some(a => 'fsx_twin' === a.tag.toLowerCase())
+            );
+        });
+
+        it('lists the area once', () => {
+            twice({ fileFix: true }, { fileFix: true });
+            assert.deepEqual(
+                areaFix
+                    .offeredFileAreas(config, 'fsxnet')
+                    .map(a => a.tag)
+                    .filter(tag => 'fsx_twin' === tag.toLowerCase()),
+                ['Fsx_Twin']
+            );
+        });
     });
 
     it('keeps file areas and message areas apart, same tag or not', () => {
@@ -716,6 +865,27 @@ describe('ftn_bso — requests to the FileFix robot (#752)', function () {
         assert.deepEqual(rows(), ['echo FSX_FILE 21:1/200 areafix 21:1/200']);
     });
 
+    it('leaves it to the user that netMail.aliases gives a file robot name to', async () => {
+        config.messageNetworks.ftn.netMail = { aliases: { filefix: 'SysOp' } };
+        const { err, stats } = await request({
+            subject: 'for a human',
+            text: '+FSX_FILE\r',
+        });
+        assert.ok(!err, err && err.message);
+        assert.equal(stats.areaFixCount, 0);
+        assert.deepEqual(rows(), []);
+        assert.ok(!stored().some(m => 'FileFix' === m.from_user_name), 'no answer');
+        assert.deepEqual(
+            stored().map(m => m.subject),
+            ['for a human']
+        );
+
+        //  the other names of the robot are still its own
+        const other = await request({ toName: 'FileMgr', text: '+FSX_FILE\r' });
+        assert.equal(other.stats.areaFixCount, 1);
+        assert.deepEqual(rows(), ['file FSX_FILE 21:1/200 filefix 21:1/200']);
+    });
+
     it('leaves mail for FileFix to the user lookup when no node has a password', async () => {
         Object.values(config.scannerTossers.ftn_bso.nodes).forEach(
             n => delete n.areaFixPassword
@@ -953,5 +1123,25 @@ describe('tic_hatch — a hatch reaches the nodes that subscribed (#752)', () =>
         const target = resolveEchoTarget('fsx_file');
         assert.ok(!target.error, target.error && target.error.message);
         assert.deepEqual(target.downlinks, ['21:1/200']);
+    });
+
+    it('says so when the subscriptions cannot be read, and announces to nobody', () => {
+        config.scannerTossers.ftn_bso.ticAreas.FSX_FILE.downlinks = ['21:1/300'];
+        const realFileLinksOf = links.fileLinksOf;
+        links.fileLinksOf = () => {
+            throw new Error('database is locked');
+        };
+        try {
+            const { resolveEchoTarget } = require('../core/tic_hatch.js');
+            const target = resolveEchoTarget('FSX_FILE');
+            assert.ok(target.error, 'a hatch to the configured downlinks alone');
+            assert.match(
+                target.error.message,
+                /subscriptions of TIC area "FSX_FILE" could not be read: database is locked/
+            );
+            assert.equal(target.downlinks, undefined);
+        } finally {
+            links.fileLinksOf = realFileLinksOf;
+        }
     });
 });

@@ -4,6 +4,7 @@
 //  ENiGMA½
 const Address = require('./ftn_address.js');
 const ticForward = require('./tic_forward.js');
+const { resolveNetworkDefaultZone } = require('./bso_util.js');
 
 //  deps
 const _ = require('lodash');
@@ -127,11 +128,16 @@ function configuredEchoLinks(areaConfig) {
     return Array.isArray(uplinks) ? uplinks : [];
 }
 
+//
+//  The zone an address written without one ("1/300") is in: the network's
+//  |defaultZone|, or the zone of its |localAddress| -- what the tosser
+//  itself falls back to when it sends to such an address. Read any other
+//  way, a link the operator wrote short and the same node's subscription row
+//  are two links, and the node is sent everything twice.
+//
 function defaultZoneOf(networkName) {
     const networks = _.get(getConfig(), 'messageNetworks.ftn.networks', {});
-    const wanted = String(networkName).toLowerCase();
-    const key = Object.keys(networks).find(k => k.toLowerCase() === wanted);
-    return key ? networks[key].defaultZone : undefined;
+    return resolveNetworkDefaultZone(networks || {}, String(networkName));
 }
 
 //  db -> its prepared lookup: this runs once per message and destination
@@ -601,9 +607,21 @@ function isAreaConfigured(subscription, config = getConfig()) {
     }
 
     if (Kinds.File === subscription.kind) {
-        const ticAreas = _.get(config, 'scannerTossers.ftn_bso.ticAreas', {});
-        const wanted = String(subscription.areaTag).toLowerCase();
-        return Object.keys(ticAreas).some(k => k.toLowerCase() === wanted);
+        //
+        //  The entry forwarding reads for the tag, and in the network the
+        //  row is keyed on: fileLinksOf() reads a row by both. An entry
+        //  that moved to another network, or no longer names one, leaves
+        //  its rows unread, which is what an orphan is.
+        //
+        const ticAreaConfig = ticForward.areaConfigFor(
+            _.get(config, 'scannerTossers.ftn_bso.ticAreas'),
+            subscription.areaTag
+        );
+        const network = fileAreaNetwork(ticAreaConfig);
+        return (
+            !!network &&
+            network.toLowerCase() === String(subscription.network).toLowerCase()
+        );
     }
 
     return false;

@@ -28,7 +28,11 @@ const POINT = '21:1/121.2';
 
 function makeConfig() {
     return {
-        scannerTossers: { ftn_bso: { ticAreas: { FSX_FILE: { areaTag: 'fsx_file' } } } },
+        scannerTossers: {
+            ftn_bso: {
+                ticAreas: { FSX_FILE: { areaTag: 'fsx_file', network: 'fsxnet' } },
+            },
+        },
         messageNetworks: {
             ftn: {
                 networks: {

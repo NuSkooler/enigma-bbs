@@ -5134,6 +5134,33 @@ function FTNMessageScanTossModule() {
                     //  users would never browse.
                     //
                     if (localInfo.passthrough) {
+                        //
+                        //  Who the file goes to is read before anything is
+                        //  stored. When the subscriptions cannot be read the
+                        //  file is held for the next pass as it came in:
+                        //  storing it first, and taking the transit copy
+                        //  back out once forwarding finds it cannot look,
+                        //  would unlink a file of the same name that this
+                        //  one replaced in place and that a downlink still
+                        //  has queued.
+                        //
+                        const unreadable = self.ticSubscriptionsError(localInfo);
+                        if (unreadable) {
+                            Log.warn(
+                                {
+                                    tic: ticFileInfo.path,
+                                    area: localInfo.externalAreaTag,
+                                    error: unreadable.message,
+                                },
+                                'File area subscriptions could not be read; holding this passthrough file for the next pass'
+                            );
+                            return callback(
+                                Errors.General(
+                                    `The subscriptions of ${localInfo.externalAreaTag} could not be read: ${unreadable.message}`,
+                                    TicFileInfo.ReasonCodes.ForwardDeferred
+                                )
+                            );
+                        }
                         return self.storeTicPassthrough(ticFileInfo, localInfo, callback);
                     }
 
@@ -5811,6 +5838,25 @@ function FTNMessageScanTossModule() {
         return Object.values(self.getNetworks())
             .map(n => Address.fromString(n.localAddress))
             .filter(a => a && a.isValid());
+    };
+
+    //
+    //  The error reading who the file of |localInfo| goes to, or undefined
+    //  when the subscriptions of its area can be read.
+    //
+    this.ticSubscriptionsError = function (localInfo) {
+        try {
+            ftnAreaLinks.fileLinksOf(
+                localInfo.externalAreaTag,
+                ticForward.areaConfigFor(
+                    _.get(Config(), 'scannerTossers.ftn_bso.ticAreas'),
+                    localInfo.externalAreaTag
+                )
+            );
+            return undefined;
+        } catch (err) {
+            return err;
+        }
     };
 
     //

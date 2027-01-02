@@ -923,6 +923,85 @@ describe('TIC passthrough end to end', function () {
     //  import calls the scanner directly. A stored echo goes through scanFile()
     //  and is rejected inside it, before anything touches the database.
     //
+    describe('when the subscriptions of the area cannot be read (#752)', () => {
+        const links = require('../core/ftn_area_links.js');
+        let realFileLinksOf;
+
+        const unreadable = () => {
+            realFileLinksOf = links.fileLinksOf;
+            links.fileLinksOf = () => {
+                throw new Error('database is locked');
+            };
+        };
+        const readable = () => {
+            if (realFileLinksOf) {
+                links.fileLinksOf = realFileLinksOf;
+                realFileLinksOf = undefined;
+            }
+        };
+
+        afterEach(readable);
+
+        it('holds the TIC and its payload, and stores nothing', async () => {
+            unreadable();
+            deliver({ fileName: 'IMPORTANT.ZIP', content: 'irreplaceable' });
+            await importOnce();
+
+            assert.deepEqual(transitFiles(), [], 'nothing went to transit');
+            assert.deepEqual(fs.readdirSync(dirs().reject), [], 'a deferral');
+            const inbound = fs.readdirSync(dirs().secInbound);
+            assert.ok(inbound.includes('IMPORTANT.ZIP'), `got ${inbound}`);
+            assert.equal(inbound.filter(f => f.toUpperCase().endsWith('.TIC')).length, 1);
+
+            //  and the next pass, which can look, delivers it
+            readable();
+            await importOnce();
+            assert.deepEqual(transitFiles(), ['IMPORTANT.ZIP']);
+            assert.deepEqual(fs.readdirSync(dirs().secInbound), []);
+        });
+
+        it('leaves alone a queued file of the same name it would replace', async () => {
+            //
+            //  Week 1 is in transit and a downlink has not collected it. Week
+            //  2 replaces it in place, under the same name. Were it stored
+            //  before anybody looked at who it goes to, the hold would take
+            //  the transit copy back out: week 1's, which the downlink's flow
+            //  file and TIC still name.
+            //
+            push({ tic: { allowReplace: true } });
+            deliver({ fileName: 'FSXNET.ZIP', content: 'week 1' });
+            await importOnce();
+            const first = await spoolState();
+            assert.equal(first.tics.length, 1, 'week 1 is queued and uncollected');
+
+            unreadable();
+            deliver({
+                fileName: 'FSXNET.ZIP',
+                content: 'week 2',
+                replaces: 'FSXNET.ZIP',
+            });
+            await importOnce();
+
+            assert.deepEqual(transitFiles(), ['FSXNET.ZIP']);
+            assert.equal(
+                fs.readFileSync(
+                    paths.join(dirs().ticTransit, 'fsx_gen', 'FSXNET.ZIP'),
+                    'utf8'
+                ),
+                'week 1',
+                'what the downlink has queued is still there, and still week 1'
+            );
+            const held = await spoolState();
+            assert.deepEqual(held.tics, first.tics, 'and so is its TIC');
+            assert.ok(fs.readdirSync(dirs().secInbound).includes('FSXNET.ZIP'));
+
+            readable();
+            await importOnce();
+            assert.deepEqual(fs.readdirSync(dirs().secInbound), []);
+            assert.deepEqual(transitFiles(), ['FSXNET.ZIP']);
+        });
+    });
+
     describe('file scanning (#291)', () => {
         const FileScanner = require('../core/file_scanner.js');
         let calls;
