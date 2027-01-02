@@ -1088,10 +1088,14 @@ function validateCurrentConfig() {
                 const {
                     validateMenuReferences,
                     validateMenuModules,
+                    validateMenuMethods,
                 } = require('../../core/config/refs.js');
                 const {
                     defaultModuleResolver,
                 } = require('../../core/config/module_resolver.js');
+                const {
+                    defaultMethodResolver,
+                } = require('../../core/config/method_resolver.js');
 
                 console.info('');
                 errorCount += printReport(
@@ -1107,6 +1111,10 @@ function validateCurrentConfig() {
                         ...validateMenuModules(
                             menuConfig,
                             defaultModuleResolver(conf.get())
+                        ),
+                        ...validateMenuMethods(
+                            menuConfig,
+                            defaultMethodResolver(conf.get())
                         ),
                     ]),
                     paint

@@ -185,6 +185,14 @@ validate arguments:
 ./oputil.js config validate --check-env
 ```
 
+In a menu file it checks the methods a menu names, as well as the menus, prompts and modules:
+
+* `@systemMethod:name` as an `action` or a `next` has to be one of the system's menu methods (`prevMenu`, `logoff`, ...), and as a view's `validate` one of its validation methods (`validateNonEmpty`, ...).
+* `@method:location:name` has to name a module that is there, under your mods directory, and a method that module could be exporting. The module is read, not loaded, so a method is only reported when its name appears nowhere in the file.
+* A bare `@method:name` is a method of the menu's own module and is not checked.
+
+The same checks run when the board starts and when a menu file is reloaded, and are reported to the log.
+
 With `--check-env` it also reports any `@environment:`, `@file:` and `@reference:` specs that do not resolve in the environment the command runs in. Run it as the same user and with the same environment variables as the BBS itself. See [Configuration Files](../configuration/config-files.md).
 
 Colour is used when output is a terminal. Use `--no-colors` to turn it off (`--no-color` and the `NO_COLOR` environment variable are also honoured); `config cat` accepts `--no-colors`.

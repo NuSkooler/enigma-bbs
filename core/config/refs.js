@@ -44,6 +44,10 @@ const RefKind = {
     Menu: 'menu',
     Prompt: 'prompt',
     Module: 'menu module',
+    SystemMethod: 'system method',
+    ViewValidator: 'validation method',
+    ModuleMethod: 'method',
+    MethodModule: 'method module',
 };
 
 //  theme.default and theme.preLogin take this instead of a theme id, and pick
@@ -789,6 +793,204 @@ function validateMenuModules(menuConfig, moduleExists) {
 }
 
 //
+//  ── Methods a menu names ────────────────────────────────────────────────
+//
+//  An "action", a "next" or a view's "validate" may name a method. Which
+//  ones can be checked, and where each is looked for, is what the code that
+//  calls them does:
+//
+//    * handleAction() and handleNext() (core/menu_util.js): with a location
+//      ("@method:location:name", and "@systemMethod:location:name" alike,
+//      since the location is looked at first), an export of the module at
+//      <paths.mods>/<location>; "@systemMethod:name", an export of
+//      core/system_menu_method.js;
+//
+//    * a view's "validate" (core/view_controller.js): "@systemMethod:name" is
+//      an export of core/system_view_validate.js, and a location is not
+//      looked at.
+//
+//  A bare "@method:name" is a method of the menu's own module, registered in
+//  its menuMethods when it is constructed. That cannot be known without
+//  running the module, so it is left alone, here and in "validate".
+//
+//  Parsed here and not by requiring core/asset.js, for the reason given at
+//  MODULE_ASSET_SPEC; test/config_menu_methods.test.js holds the two together.
+//
+const METHOD_ASSET_PREFIX = /^@(systemMethod|method):/;
+const METHOD_ASSET_SPEC = /^@(systemMethod|method):(?:([^:]+):)?([A-Za-z0-9_\-./]+)$/;
+
+//  the keys whose value handleAction()/handleNext() take, and a view's
+const METHOD_KEYS = ['action', 'next'];
+const VALIDATE_KEY = 'validate';
+
+function methodAssetFrom(spec) {
+    const match = METHOD_ASSET_SPEC.exec(spec);
+    if (!match) {
+        return undefined;
+    }
+    return { type: match[1], location: match[2], asset: match[3] };
+}
+
+//
+//  Every method spec beneath |value|, with the key it is the value of: the
+//  nearest one, so the strings of a random "next: [ ... ]" and the "action"
+//  of each ACS alternative are all found.
+//
+function collectMethodSpecs(value, path, key, out) {
+    if (_.isString(value)) {
+        if (
+            (METHOD_KEYS.includes(key) || VALIDATE_KEY === key) &&
+            METHOD_ASSET_PREFIX.test(value)
+        ) {
+            out.push({ path, key, value });
+        }
+        return;
+    }
+
+    if (Array.isArray(value)) {
+        return value.forEach((entry, i) =>
+            collectMethodSpecs(entry, `${path}[${i}]`, key, out)
+        );
+    }
+
+    if (_.isPlainObject(value)) {
+        Object.entries(value).forEach(([childKey, child]) =>
+            collectMethodSpecs(child, `${path}.${childKey}`, childKey, out)
+        );
+    }
+}
+
+function unresolvedMethod(
+    issues,
+    { path, value, name, kind, refPath, candidates, hint }
+) {
+    const detail = { value: name, spec: value, refKind: kind, refPath, candidates: [] };
+    const suggestion = suggestKey(name, candidates || []);
+    if (hint) {
+        //  the name is a real one, in the other of the two lists
+        detail.hint = hint;
+    } else if (suggestion) {
+        detail.suggestion = suggestion;
+    } else if (candidates && candidates.length) {
+        detail.candidates = candidates
+            .slice()
+            .sort((a, b) => keyDistance(name, a) - keyDistance(name, b));
+    }
+    issues.push(makeIssue(IssueCodes.UnresolvedRef, path, detail));
+}
+
+//
+//  |methods| is what core/config/method_resolver.js makes. Undefined means
+//  the caller could not build one, and each list in it may be undefined too:
+//  an unknown answer is a reason to say nothing.
+//
+function validateMenuMethods(menuConfig, methods) {
+    const issues = [];
+
+    if (!_.isPlainObject(menuConfig) || !_.isPlainObject(methods)) {
+        return issues;
+    }
+
+    const specs = [];
+    ['menus', 'prompts'].forEach(section => {
+        if (_.isPlainObject(menuConfig[section])) {
+            collectMethodSpecs(menuConfig[section], section, undefined, specs);
+        }
+    });
+
+    specs.forEach(({ path, key, value }) => {
+        const asset = methodAssetFrom(value);
+
+        if (!asset) {
+            //
+            //  parseAsset() gives nothing back for this, and the action then
+            //  fails ("Unable to parse") when somebody gets to it.
+            //
+            issues.push(
+                makeIssue(IssueCodes.InvalidFormat, path, {
+                    value,
+                    hint: 'a method is written "@systemMethod:name" or "@method:[location:]name"',
+                })
+            );
+            return;
+        }
+
+        if (VALIDATE_KEY === key) {
+            if ('systemMethod' !== asset.type || !Array.isArray(methods.viewValidators)) {
+                return;
+            }
+            if (!methods.viewValidators.includes(asset.asset)) {
+                unresolvedMethod(issues, {
+                    path,
+                    value,
+                    name: asset.asset,
+                    kind: RefKind.ViewValidator,
+                    refPath: 'core/system_view_validate.js',
+                    candidates: methods.viewValidators,
+                    hint: (methods.menuMethods || []).includes(asset.asset)
+                        ? 'that is a menu method, for an "action" or a "next"'
+                        : undefined,
+                });
+            }
+            return;
+        }
+
+        if (_.isString(asset.location)) {
+            if (!_.isFunction(methods.inModule)) {
+                return;
+            }
+            const found = methods.inModule(asset.location, asset.asset);
+            if (!found || found.found) {
+                return;
+            }
+            if (found.missingFile) {
+                issues.push(
+                    makeIssue(IssueCodes.UnresolvedRef, path, {
+                        value: asset.location,
+                        spec: value,
+                        refKind: RefKind.MethodModule,
+                        refPath: 'paths.mods',
+                        candidates: [],
+                        hint: `no "${found.path}"`,
+                    })
+                );
+                return;
+            }
+            issues.push(
+                makeIssue(IssueCodes.UnresolvedRef, path, {
+                    value: asset.asset,
+                    spec: value,
+                    refKind: RefKind.ModuleMethod,
+                    refPath: found.path,
+                    candidates: [],
+                })
+            );
+            return;
+        }
+
+        if ('systemMethod' !== asset.type || !Array.isArray(methods.menuMethods)) {
+            return; //  a method of the menu's own module; see above
+        }
+
+        if (!methods.menuMethods.includes(asset.asset)) {
+            unresolvedMethod(issues, {
+                path,
+                value,
+                name: asset.asset,
+                kind: RefKind.SystemMethod,
+                refPath: 'core/system_menu_method.js',
+                candidates: methods.menuMethods,
+                hint: (methods.viewValidators || []).includes(asset.asset)
+                    ? 'that is a validation method, for a view\'s "validate"'
+                    : undefined,
+            });
+        }
+    });
+
+    return issues;
+}
+
+//
 //  |theme| is a loaded theme.hjson. |menuNames| and |promptNames| come from
 //  menu.hjson. Both undefined means check nothing -- the usual fail-open rule.
 //
@@ -860,6 +1062,7 @@ module.exports = {
     validateDeferredReferences,
     validateMenuReferences,
     validateMenuModules,
+    validateMenuMethods,
     validateThemeReferences,
     RefKind,
 };
