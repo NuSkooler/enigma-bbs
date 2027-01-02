@@ -279,7 +279,7 @@ The message is delivered to the user exactly as without the rule, and the copy i
 
 Where the copy is handed over:
 
-* a point of the board at its own `nodes` entry, which it must have: an entry that names the point, not a wildcard that covers it;
+* a point of the board at its own `nodes` entry, which it must have: an entry that names the point, not a wildcard that covers it. Write `copyTo` as that entry is written: with a domain in the entry's key (`"21:1/121.1@fsxnet"`), `copyTo` needs the same domain, in the same case, or the rule is not used;
 * the point of another node at its boss node, since only the board's own points collect their mail from the board;
 * a node, a boss node included, at its own entry when that has `routeNetMail`, and otherwise where `netMail::routes` says, or at its `nodes` entry when no route covers it.
 

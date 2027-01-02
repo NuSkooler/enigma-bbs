@@ -140,6 +140,7 @@ describe('ftn_carbon_copy — the rules and the re-addressing', () => {
             assert.equal(rules.length, 1);
             assert.equal(rules[0].index, 0);
             assert.equal(rules[0].to, 'sysop');
+            assert.equal(rules[0].toName, 'SysOp', 'and as written, for the lookup');
             assert.equal(rules[0].network, 'FsxNet');
             assert.equal(rules[0].copyTo.toString(), '21:1/121.2');
         });
@@ -212,6 +213,15 @@ describe('ftn_carbon_copy — the rules and the re-addressing', () => {
             assert.ok(!on('SysOp Two'));
             assert.ok(!on(''));
             assert.ok(!on(undefined));
+        });
+
+        it('folds the case of letters that are not ASCII too', () => {
+            const emile = carbonCopy.readRules([{ to: 'Émile', copyTo: '21:1/121.2' }])
+                .rules[0];
+            const on = toUserName => carbonCopy.ruleMatches(emile, { toUserName });
+            assert.ok(on('Émile'));
+            assert.ok(on('ÉMILE'));
+            assert.ok(!on('Emile'));
         });
 
         it('goes by the network when the rule names one', () => {
@@ -506,7 +516,10 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
     let savedUser;
     let config;
 
-    const USERS = { 1: 'SysOp', 2: 'Other' };
+    const USERS = { 1: 'SysOp', 2: 'Other', 3: 'Émile' };
+
+    //  as SQLite's NOCASE compares: the case of ASCII letters only
+    const asciiLower = str => String(str).replace(/[A-Z]/g, c => c.toLowerCase());
 
     before(() => {
         root = fs.mkdtempSync(paths.join(os.tmpdir(), 'enigma_ftncc_'));
@@ -555,15 +568,18 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
             if ('other' === name) {
                 return cb(null, 2, 'Other');
             }
+            if ('émile' === name) {
+                return cb(null, 3, 'Émile');
+            }
             return cb(Errors.DoesNotExist(`No user "${lookup}"`));
         };
         //  by user name only: what a rule's |to| is checked against at load
         User.getUserIdAndName = (userName, cb) => {
-            const name = String(userName).toLowerCase();
+            const name = asciiLower(userName);
             if ('locked' === name) {
                 return cb(new Error('database is locked'));
             }
-            const id = Object.keys(USERS).find(k => USERS[k].toLowerCase() === name);
+            const id = Object.keys(USERS).find(k => asciiLower(USERS[k]) === name);
             return id
                 ? cb(null, Number(id), USERS[id])
                 : cb(Errors.DoesNotExist('No matching username'));
@@ -1463,6 +1479,34 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
             );
         });
 
+        it('a point of the board is never sent with a wildcard entry\'s password, however "copyTo" is written', async () => {
+            const nodes = config.scannerTossers.ftn_bso.nodes;
+            nodes['21:1/*'] = { packetType: '2+', packetPassword: 'WILDCARD' };
+            nodes['21:1/121.9@fsxnet'] = { packetType: '2+', packetPassword: 'OWN' };
+
+            //  written as its entry is: sent at that entry, with its password
+            setRules([{ to: 'SysOp', copyTo: '21:1/121.9@fsxnet' }]);
+            const { stats } = await fromHub([netmail('own entry', { from: ELSEWHERE })]);
+            assert.equal(stats.carbonCopyCount, 1);
+            const sent = await packetsFor(POINT_UNKNOWN);
+            assert.equal(sent.length, 1);
+            assert.equal(sent[0].header.password, 'OWN');
+
+            //  written otherwise, the wildcard is the entry that matches
+            //  best: refused, and not sent with the wildcard's password
+            for (const copyTo of [
+                '21:1/121.9',
+                '21:1/121.9@FSXNET',
+                '21:1/121.9@othernet',
+            ]) {
+                resetDirs();
+                await refusedRule(
+                    { to: 'SysOp', copyTo },
+                    /the "nodes" entry that names the point is not the one that matches/
+                );
+            }
+        });
+
         it('an address of the board itself', async () => {
             await refusedRule(
                 { to: 'SysOp', copyTo: addr4D(LOCAL) },
@@ -1539,6 +1583,25 @@ describe('ftn_bso — carbon copy of NetMail (#1483)', function () {
                 //  kept either way: it copies once there is such a user
                 assert.equal(infos(/1 rule\(s\) in use/).length, 1, to);
             }
+        });
+
+        it('finds a user at load whose name has a capital that is not ASCII', async () => {
+            setRules([{ to: 'Émile', copyTo: addr4D(POINT) }]);
+            mod.logCarbonCopyDiagnostics();
+            assert.equal(warnings(/"to" is not the user name of anybody/).length, 0);
+            assert.equal(infos(/1 rule\(s\) in use/).length, 1);
+
+            //  and copies the NetMail delivered to that user
+            const { err, stats } = await fromHub([
+                netmail('accented', {
+                    from: ELSEWHERE,
+                    //  the packet header is CP437: É is 0x90
+                    toName: Buffer.from([0x90]).toString('latin1') + 'mile',
+                }),
+            ]);
+            assert.ok(!err, err && err.message);
+            assert.equal(stats.carbonCopyCount, 1);
+            assert.equal((await packetsFor(POINT)).length, 1);
         });
 
         it('says nothing at load when there is no carbonCopy', () => {
