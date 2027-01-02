@@ -119,6 +119,36 @@ describe('TIC forwarding decisions', () => {
             assert.equal(candidates.length, 0);
         });
 
+        describe('a downlink written 2D (#1501)', () => {
+            it("is handed back in the zone of the area's network", async () => {
+                const info = await parse(['From 21:1/100']);
+                const { candidates, skipped } = select(info, ['1/300', '21:1/200']);
+                assert.deepEqual(names(candidates), ['21:1/300', '21:1/200']);
+                assert.equal(candidates[0].zone, ZONE);
+                assert.deepEqual(skipped, []);
+            });
+
+            it('keeps a zone that was written', async () => {
+                const info = await parse(['From 21:1/100']);
+                const { candidates } = select(info, ['10:1/300']);
+                assert.deepEqual(names(candidates), ['10:1/300']);
+            });
+
+            it('is not sent to when there is no zone to give it', async () => {
+                const info = await parse(['From 21:1/100']);
+                const { candidates, skipped } = ticForward.selectDownlinks({
+                    ticFileInfo: info,
+                    downlinks: ['1/300', '21:1/200'],
+                    ourAddresses: OURS,
+                    defaultZone: undefined,
+                });
+                assert.deepEqual(names(candidates), ['21:1/200']);
+                assert.equal(skipped.length, 1);
+                assert.equal(skipped[0].reason, SkipReasons.NoZone);
+                assert.equal(skipped[0].address.node, 300);
+            });
+        });
+
         describe('address shapes', () => {
             //  FSC-0087 permits 2D..5D and lets a forwarder rewrite dimensions
             //  per downlink, so a Seenby is in whatever shape the last hop
@@ -224,6 +254,25 @@ describe('TIC forwarding decisions', () => {
         it('produces just us when nothing else is known', async () => {
             const info = await parse(['Area A']);
             assert.deepEqual(names(build(info, [])), ['21:1/151']);
+        });
+    });
+
+    describe('downlinkAddresses', () => {
+        it('gives every entry the zone it is sent to in', () => {
+            assert.deepEqual(
+                names(
+                    ticForward.downlinkAddresses(['1/300', '10:1/300', '21:1/200.4'], 21)
+                ),
+                ['21:1/300', '10:1/300', '21:1/200.4']
+            );
+        });
+
+        it('leaves out what does not parse, and takes no list for none', () => {
+            assert.deepEqual(
+                names(ticForward.downlinkAddresses(['nonsense', '1/300'], 21)),
+                ['21:1/300']
+            );
+            assert.deepEqual(ticForward.downlinkAddresses(undefined, 21), []);
         });
     });
 

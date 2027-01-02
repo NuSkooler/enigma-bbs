@@ -410,11 +410,110 @@ describe('TIC forwarding across two networks', function () {
 
         const twoD = Object.entries(tics).find(([to]) => to.includes('103/999'));
         assert.ok(twoD, 'the 2D downlink must have received a TIC');
+        assert.equal(twoD[0], '21:103/999', "in the zone of the area's address");
+        assert.equal(value(twoD[1].content, 'Pw'), 'TWODPASS');
         assert.equal(
             value(twoD[1].content, 'From'),
             FSX_US,
             "the area's address, since no AKA shares a zone it does not state"
         );
+    });
+
+    describe('a downlink written 2D (#1501)', () => {
+        //
+        //  "103/999" in an area of fidonet, on a board whose default network
+        //  is another one. The address the TIC is sent to is the downlink in
+        //  the zone of the area's network, in everything that is done with
+        //  it: the "To" line, the node's own entry, the outbound directory.
+        //
+        const twoD = extra => ({
+            defaultNetwork: 'fsxnet',
+            ticAreas: {
+                multi_gen: Object.assign(
+                    {
+                        areaTag: 'multiGeneral',
+                        network: 'fidonet',
+                        uplinks: [UPLINK],
+                        downlinks: ['103/999'],
+                    },
+                    extra
+                ),
+            },
+        });
+
+        it('is named with its zone in the TIC it is sent', async () => {
+            push(twoD());
+            await forward();
+            const tics = await ticsByRecipient();
+
+            assert.deepEqual(Object.keys(tics), [FIDO_DOWN], 'not "undefined:103/999"');
+            const { content } = tics[FIDO_DOWN];
+            assert.ok(!/undefined/.test(content), content);
+            assert.equal(value(content, 'From'), FIDO_US);
+            assert.ok(values(content, 'Seenby').includes(FIDO_DOWN));
+        });
+
+        it("is sent the password of the node's own entry", async () => {
+            push(twoD());
+            await forward();
+            const tics = await ticsByRecipient();
+            assert.equal(value(tics[FIDO_DOWN].content, 'Pw'), 'FIDOPASS');
+        });
+
+        it('is filed where the mailer looks for that node', async () => {
+            push(twoD());
+            const { BsoSpool } = require('../core/binkp/bso_spool');
+            const spool = new BsoSpool({
+                paths: { outbound: outboundDir },
+                networks: configModule.get().messageNetworks.ftn.networks,
+                defaultNetwork: configModule.get().scannerTossers.ftn_bso.defaultNetwork,
+            });
+
+            await forward();
+            const tics = await ticsByRecipient();
+            assert.equal(
+                tics[FIDO_DOWN].dir,
+                paths.dirname(spool._bsyPath(Address.fromString(FIDO_DOWN)))
+            );
+        });
+
+        it('takes the zone of localAddress when the network sets no defaultZone', async () => {
+            push(
+                Object.assign(twoD(), {
+                    networks: {
+                        fidonet: { localAddress: FIDO_US },
+                        fsxnet: { localAddress: FSX_US, defaultZone: 21 },
+                    },
+                })
+            );
+            await forward();
+            assert.deepEqual(Object.keys(await ticsByRecipient()), [FIDO_DOWN]);
+        });
+
+        it('has what a replaced file left queued taken out again', async () => {
+            push(twoD());
+            const first = await forward();
+            const before = await ticsByRecipient();
+            assert.deepEqual(Object.keys(before), [FIDO_DOWN]);
+
+            await forward({
+                newPath: storedPayload('COOLAPP2.ZIP'),
+                existingFileId: 1,
+                oldPath: first.newPath,
+            });
+
+            assert.ok(
+                !fs.existsSync(before[FIDO_DOWN].path),
+                'the superseded TIC must be unlinked'
+            );
+            const flow = fs
+                .readdirSync(before[FIDO_DOWN].dir)
+                .filter(n => /\.(flo|clo|dlo|hlo|ilo)$/i.test(n))
+                .map(n => fs.readFileSync(paths.join(before[FIDO_DOWN].dir, n), 'utf8'))
+                .join('\n');
+            assert.ok(!flow.includes(first.newPath), 'and its payload no longer queued');
+            assert.ok(flow.includes('COOLAPP2.ZIP'));
+        });
     });
 
     describe('overrides', () => {
