@@ -29,6 +29,7 @@ const SkipReasons = {
     IsUs: 'isUs',
     Unconfigured: 'unconfigured',
     Unparsable: 'unparsable',
+    NoZone: 'noZone',
 };
 
 //
@@ -139,14 +140,29 @@ function selectDownlinks({ ticFileInfo, downlinks, ourAddresses, defaultZone }) 
     const skipped = [];
 
     (downlinks || []).forEach(entry => {
-        const addr = toAddress(entry);
+        const written = toAddress(entry);
 
-        if (!addr) {
+        if (!written) {
             skipped.push({ address: entry, reason: SkipReasons.Unparsable });
             return;
         }
 
+        //
+        //  A downlink written 2D ("1/300") is sent to in the zone of the
+        //  area's network, which is also how it is compared below and how
+        //  buildSeenby() writes it. What is handed back is that address and
+        //  not the one as written: the caller writes it into the TIC's "To",
+        //  looks the node up by it and files the TIC under its zone, and an
+        //  address with no zone made that "To undefined:1/300" (#1501).
+        //
+        const addr = withZone(written, options);
+
         const skip = reason => skipped.push({ address: addr, reason });
+
+        //  no zone written and none to give it: there is nowhere to send to
+        if (!_.isNumber(addr.zone)) {
+            return skip(SkipReasons.NoZone);
+        }
 
         if (containsAddress(ourAddresses, addr, options)) {
             return skip(SkipReasons.IsUs);
@@ -168,6 +184,20 @@ function selectDownlinks({ ticFileInfo, downlinks, ourAddresses, defaultZone }) 
     });
 
     return { candidates, skipped };
+}
+
+//
+//  |downlinks| as addresses, each with the zone it is sent to in: the one
+//  written, or |defaultZone| for an entry written 2D. Entries that do not
+//  parse are left out. For what has to find a downlink's flow file again,
+//  which is filed by zone: the same address selectDownlinks() handed out.
+//
+function downlinkAddresses(downlinks, defaultZone) {
+    const options = { defaultZone };
+    return (downlinks || [])
+        .map(entry => toAddress(entry))
+        .filter(Boolean)
+        .map(addr => withZone(addr, options));
 }
 
 //
@@ -327,6 +357,7 @@ module.exports = {
     seenbyOf,
     addressOf,
     selectDownlinks,
+    downlinkAddresses,
     buildSeenby,
     downlinksOf,
 };

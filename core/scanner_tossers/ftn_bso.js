@@ -5946,13 +5946,22 @@ function FTNMessageScanTossModule() {
         });
 
         skipped.forEach(s => {
-            Log.debug(
+            //  a downlink nothing can be sent to is the operator's to fix;
+            //  the others are the ordinary course of forwarding
+            const noZone = ticForward.SkipReasons.NoZone === s.reason;
+            Log[noZone ? 'warn' : 'debug'](
                 {
                     area: localInfo.externalAreaTag,
-                    downlink: s.address.toString ? s.address.toString('5D') : s.address,
+                    downlink: noZone
+                        ? `${s.address.net}/${s.address.node}`
+                        : s.address.toString
+                          ? s.address.toString('5D')
+                          : s.address,
                     reason: s.reason,
                 },
-                'Downlink skipped for this TIC'
+                noZone
+                    ? 'Downlink has no zone and the area has none to give it; not forwarding to it'
+                    : 'Downlink skipped for this TIC'
             );
         });
 
@@ -6005,7 +6014,11 @@ function FTNMessageScanTossModule() {
         //  Every configured downlink, not only the candidates: one skipped as
         //  already having the file still has the *old* one queued.
         //
-        self.dequeueReplacedForDownlinks(localInfo, downlinks, areaNetworkName, () => {
+        //  By the address each is sent to, zone filled in: that is where the
+        //  old pair was filed.
+        //
+        const replacedFor = ticForward.downlinkAddresses(downlinks, defaultZone);
+        self.dequeueReplacedForDownlinks(localInfo, replacedFor, areaNetworkName, () => {
             self.queueTicForDownlinks(
                 ticFileInfo,
                 localInfo,
