@@ -1494,7 +1494,8 @@ module.exports = () => {
                 //  base. A board that turns this on can ask for the PING
                 //  flag in its nodelist entry. A user called "Ping" no
                 //  longer gets NetMail in those networks, unless
-                //  netMail.aliases gives the name back: { ping: "Ping" }.
+                //  messageNetworks.ftn.netMail.aliases gives the name
+                //  back: { ping: "Ping" }.
                 //
                 ping: {
                     //  the networks the robot is on for, by their names
@@ -1510,7 +1511,10 @@ module.exports = () => {
                     //  0 turns off every limit, |maxAnswers| included.
                     minIntervalSeconds: 60,
                     //  and at most this many answers are sent to everybody
-                    //  together in that time. 0: no limit on the total.
+                    //  together in that time, in every network together: a
+                    //  burst of forged PINGs can use it up for everyone for
+                    //  one window, and answers past it are dropped, not
+                    //  delayed. 0: no limit on the total.
                     maxAnswers: 10,
                 },
 
