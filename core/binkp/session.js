@@ -201,11 +201,12 @@ class BinkpSession extends EventEmitter {
         //  M_GET and are waiting for the sender to re-announce the file.
         this._pendingOffsetReq = null; // { name, size, timestamp, useGZ }
         this._pendingGots = new Map(); // `name\0size\0ts` → { name, path, size, timestamp, disposition }
-        //  Disposition side effects -- the unlink or truncate of a file the
-        //  remote has acknowledged -- still in flight. The session is not done
-        //  until these land: 'session-end' is what callers act on, and what
-        //  the process may exit after. A sent packet still on disk is picked
-        //  up by the next outbound scan and delivered a second time.
+        //  Cleanup side effects -- the unlink or truncate of a file the
+        //  remote has acknowledged, or the unlink of an abandoned inbound
+        //  temp file -- still in flight. The session is not done until these
+        //  land: 'session-end' is what callers act on, and what the process
+        //  may exit after. A sent packet still on disk is picked up by the
+        //  next outbound scan and delivered a second time.
         this._pendingDispositions = new Set();
         //  Files we have already asked to have resent uncompressed, so a
         //  second failure falls through to M_SKIP instead of looping.
@@ -1729,7 +1730,7 @@ class BinkpSession extends EventEmitter {
             this._currentRecv = null;
         }
         this._inboundTempPaths.delete(cr.tempPath);
-        fsp.unlink(cr.tempPath).catch(err => {
+        const cleanup = fsp.unlink(cr.tempPath).catch(err => {
             if ('ENOENT' !== err.code) {
                 Log.warn(
                     { path: cr.tempPath, error: err.message },
@@ -1737,6 +1738,10 @@ class BinkpSession extends EventEmitter {
                 );
             }
         });
+        //  Tracked like a sent-file disposition: the session must not report
+        //  itself finished while an abandoned temp file is still on disk.
+        this._pendingDispositions.add(cleanup);
+        cleanup.finally(() => this._pendingDispositions.delete(cleanup));
         this._emitAbandoned(cr);
     }
 

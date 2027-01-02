@@ -189,6 +189,68 @@ describe('BinkpSession — inbound write failures (#1090)', function () {
         assert.equal(await exists(failing.paths[0]), false, 'temp file removed');
     });
 
+    it('waits for the postponed temp file cleanup before ending the session', async () => {
+        const failing = failAllWritesUnder(tmp);
+        const realUnlink = fsp.unlink;
+        let cleanupStarted;
+        const started = new Promise(resolve => (cleanupStarted = resolve));
+        let releaseCleanup;
+        const cleanupGate = new Promise(resolve => (releaseCleanup = resolve));
+        fsp.unlink = function (p, ...rest) {
+            if (typeof p === 'string' && path.dirname(p) === tmp) {
+                cleanupStarted();
+                return cleanupGate.then(() => realUnlink.call(fsp, p, ...rest));
+            }
+            return realUnlink.call(fsp, p, ...rest);
+        };
+        restore = () => {
+            failing.restore();
+            fsp.unlink = realUnlink;
+        };
+
+        const { session } = await makeScriptedPair(
+            {
+                filesToSend: [
+                    {
+                        name: 'small.pkt',
+                        size: GOOD.length,
+                        timestamp: 1700000000,
+                        data: GOOD,
+                    },
+                ],
+            },
+            { tempDir: tmp }
+        );
+        const sent = tapSent(session);
+        const running = withDeadline(runSession(session), 'session');
+
+        let failure = null;
+        try {
+            await started;
+            const endedBeforeCleanup = await Promise.race([
+                running.then(() => true),
+                new Promise(resolve => setTimeout(() => resolve(false), 100)),
+            ]);
+            if (endedBeforeCleanup) {
+                failure = new Error(
+                    'session ended while the temp file cleanup was still pending'
+                );
+            }
+        } finally {
+            releaseCleanup();
+        }
+        await running;
+        restore();
+        restore = null;
+
+        if (failure) {
+            throw failure;
+        }
+        assert.deepEqual(namesFor(sent, Commands.M_SKIP), ['small.pkt']);
+        assert.equal(failing.paths.length, 1);
+        assert.equal(await exists(failing.paths[0]), false, 'temp file removed');
+    });
+
     it('postpones a compressed file whose write fails, and the session ends', async () => {
         const failing = failWritesUnder(tmp);
         restore = failing.restore;
