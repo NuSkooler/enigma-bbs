@@ -546,6 +546,23 @@
         }
     }
 
+    //
+    //  NetMail delivered to a user can be copied on to another FTN address,
+    //  a point the user reads mail on for one. Nothing is copied until there
+    //  is a rule. See "Carbon Copy" in the NetMail documentation.
+    //
+    //  messageNetworks: {
+    //      ftn: {
+    //          netMail: {
+    //              carbonCopy: [
+    //                  //  NetMail for the user "SysOp" that came in on fsxnet
+    //                  { to: "SysOp", network: "fsxnet", copyTo: "21:1/121.1" }
+    //              ]
+    //          }
+    //      }
+    //  }
+    //
+
     //  Configuration block for scanner/tosser modules
     scannerTossers: {
         //  The most popular being FTN/BSO style networks

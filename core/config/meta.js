@@ -542,6 +542,12 @@ module.exports = {
     'messageNetworks.ftn.areas': { openMap: true },
     'messageNetworks.ftn.netMail': { type: 'object', closedKeys: true },
     'messageNetworks.ftn.netMail.aliases': { openMap: true },
+    'messageNetworks.ftn.netMail.carbonCopy': {
+        type: 'array',
+        items: { type: 'object' },
+        description:
+            'Rules that send a copy of NetMail delivered to a local user on to another FTN address, such as a point of theirs: { to, copyTo, network, skipFrom }. "to" is the user name, "copyTo" an address NetMail can be sent to, "network" the network the mail came in on and the copy leaves in (by default the one "copyTo" is reached in), "skipFrom" the author names that are not copied (by default AreaFix, AreaMgr, FileFix and AllFix). Empty: no copies.',
+    },
     'messageNetworks.ftn.areaFixStatusPhrases': { type: 'object' },
     'messageNetworks.qwk': { type: 'object', closedKeys: true },
     //
