@@ -116,13 +116,16 @@ exports.ThemeManager = class ThemeManager {
                 const {
                     validateMenuReferences,
                     validateMenuModules,
+                    validateMenuMethods,
                 } = require('./config/refs.js');
                 const { defaultModuleResolver } = require('./config/module_resolver.js');
+                const { defaultMethodResolver } = require('./config/method_resolver.js');
 
                 return [
                     ...validateConfig(userConfig, mergedConfig, buildMenuSchema()),
                     ...validateMenuReferences(mergedConfig),
                     ...validateMenuModules(mergedConfig, defaultModuleResolver(Config())),
+                    ...validateMenuMethods(mergedConfig, defaultMethodResolver(Config())),
                 ];
             },
             onValidation: issues => {
