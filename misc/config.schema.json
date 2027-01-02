@@ -2060,6 +2060,31 @@
                             },
                             "additionalProperties": false
                         },
+                        "ping": {
+                            "type": "object",
+                            "properties": {
+                                "networks": {
+                                    "type": "array",
+                                    "default": []
+                                },
+                                "fromName": {
+                                    "type": "string",
+                                    "default": ""
+                                },
+                                "minIntervalSeconds": {
+                                    "type": "number",
+                                    "default": 60
+                                },
+                                "maxAnswers": {
+                                    "type": "number",
+                                    "default": 10
+                                }
+                            },
+                            "patternProperties": {
+                                "^_": true
+                            },
+                            "additionalProperties": false
+                        },
                         "tic": {
                             "type": "object",
                             "properties": {

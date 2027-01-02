@@ -1479,6 +1479,41 @@ module.exports = () => {
                     names: ['AreaFix', 'AreaMgr'],
                 },
 
+                //
+                //  The PING robot (FTS-5001, "Robot flags"). Off unless a
+                //  network is named in |networks|. In those networks:
+                //
+                //  * a NetMail for "PING" that is for this system is
+                //    answered to its author with when it arrived and the
+                //    Via lines it carried (PING);
+                //  * one that is passed on to another system (nodes{}
+                //    |routeNetMail|) goes on as any other, and its author
+                //    is told it passed (TRACE).
+                //
+                //  Neither the PING nor the answer is put in the message
+                //  base. A board that turns this on can ask for the PING
+                //  flag in its nodelist entry. A user called "Ping" no
+                //  longer gets NetMail in those networks, unless
+                //  netMail.aliases gives the name back: { ping: "Ping" }.
+                //
+                ping: {
+                    //  the networks the robot is on for, by their names
+                    //  in messageNetworks.ftn.networks: [ 'fidonet' ]
+                    networks: [],
+                    //  the name the answers are from; the sysop's when
+                    //  empty. Never "PING".
+                    fromName: '',
+                    //  one origin node (its points and every way to write
+                    //  its address count as that node) is answered at most
+                    //  once in this many seconds, PING and TRACE together;
+                    //  what arrives sooner is logged and dropped.
+                    //  0 turns off every limit, |maxAnswers| included.
+                    minIntervalSeconds: 60,
+                    //  and at most this many answers are sent to everybody
+                    //  together in that time. 0: no limit on the total.
+                    maxAnswers: 10,
+                },
+
                 tic: {
                     secureInOnly: true, //  only bring in from secure inbound (|secInbound| path, password protected)
                     uploadBy: 'ENiGMA TIC', //  default upload by username (override @ network)
