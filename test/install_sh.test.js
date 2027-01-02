@@ -15,6 +15,14 @@ const paths = require('path');
 const SCRIPT = paths.join(__dirname, '..', 'misc', 'install.sh');
 const HAVE_BASH = spawnSync('bash', ['--version']).status === 0;
 
+//  the throwaway repositories must not depend on the developer's git
+//  configuration, such as commit.gpgsign or tag.gpgsign
+const GIT_ENV = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+};
+
 describe('misc/install.sh', function () {
     this.timeout(20000);
 
@@ -258,7 +266,7 @@ exit 0
         before(function () {
             dir = paths.join(tmp, 'existing');
             const git = (...a) =>
-                spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8' });
+                spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: GIT_ENV });
             fs.mkdirSync(dir);
             git('init', '-q', '-b', 'master');
             git(
@@ -296,7 +304,7 @@ exit 0
             const mk = name => {
                 const d = paths.join(tmp, name);
                 const g = (...a) =>
-                    spawnSync('git', ['-C', d, ...a], { encoding: 'utf8' });
+                    spawnSync('git', ['-C', d, ...a], { encoding: 'utf8', env: GIT_ENV });
                 fs.mkdirSync(d);
                 g('init', '-q', '-b', 'master');
                 const commit = m =>
