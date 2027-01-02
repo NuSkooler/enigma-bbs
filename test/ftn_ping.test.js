@@ -867,6 +867,31 @@ describe('ftn_bso — the PING robot (#1469)', function () {
         assert.equal(outboundPackets().length, 0);
     });
 
+    it('leaves PING to a user that an alias of the name to itself gives it to', async () => {
+        const lookup = User.getUserIdAndNameByLookup;
+        User.getUserIdAndNameByLookup = (name, cb) =>
+            'ping' === String(name).toLowerCase()
+                ? cb(null, 2, 'Ping')
+                : lookup(name, cb);
+        try {
+            for (const aliases of [{ ping: 'ping' }, { PING: 'Ping' }]) {
+                testDb.exec('DELETE FROM message_meta; DELETE FROM message;');
+                config.messageNetworks.ftn.netMail = { aliases };
+                const m = netmail('for the user Ping', { from: ELSEWHERE });
+                const { err, stats } = await importPacket(
+                    writePacket(HUB, [m], HUB_PASSWORD)
+                );
+                const which = JSON.stringify(aliases);
+                assert.ok(!err, `${which}: ${err && err.message}`);
+                assert.equal(stats.pingCount, 0, which);
+                assert.equal(messageCount(), 1, `${which}: delivered as mail`);
+                assert.equal(outboundPackets().length, 0, which);
+            }
+        } finally {
+            User.getUserIdAndNameByLookup = lookup;
+        }
+    });
+
     it('answers as the configured name, and never as PING', async () => {
         setPing({ networks: ['fsxnet'], minIntervalSeconds: 0, fromName: 'Route Check' });
         await importPacket(
@@ -1133,6 +1158,93 @@ describe('ftn_bso — the PING robot (#1469)', function () {
             assert.ok(warned(/Failed to send the answer to a PING/), broken);
         }
         assert.deepEqual(outboundFiles(), []);
+    });
+
+    it('goes on with the packet when a later step of the answer throws, and counts nothing', async () => {
+        setPing({ networks: ['fsxnet'], minIntervalSeconds: 600, maxAnswers: 1 });
+        for (const broken of ['writeTransitNetMailPacket', 'queueNetMailPacket']) {
+            logged.length = 0;
+            const original = mod[broken];
+            mod[broken] = () => {
+                throw new Error(`${broken} failed`);
+            };
+            let result;
+            try {
+                result = await importPacket(
+                    writePacket(
+                        HUB,
+                        [
+                            netmail(broken, { from: ELSEWHERE }),
+                            netmail(`${broken} mail`, {
+                                from: ELSEWHERE,
+                                toName: 'SysOp',
+                            }),
+                        ],
+                        HUB_PASSWORD
+                    )
+                );
+            } finally {
+                mod[broken] = original;
+            }
+            const { err, stats } = result;
+            assert.ok(!err, `${broken}: ${err && err.message}`);
+            assert.equal(stats.pingCount, 1, broken);
+            assert.equal(
+                stats.areaSuccess.private_mail,
+                1,
+                `${broken}: the next one is in`
+            );
+            assert.equal(
+                warnings(/Failed to send the answer to a PING/).length,
+                1,
+                broken
+            );
+            assert.deepEqual(filesUnder(paths.join(root, 'temp')), [], broken);
+            assert.deepEqual(outboundFiles(), [], broken);
+        }
+
+        //  neither failure was charged: the node and the budget are there
+        const asked = netmail('now it works', { from: ELSEWHERE });
+        await importPacket(writePacket(HUB, [asked], HUB_PASSWORD));
+        const out = await readOutbound();
+        assert.equal(out.length, 1);
+        assert.equal(out[0].messages[0].subject, `Pong: ${asked.subject}`);
+    });
+
+    it('removes an answer moved to the outbound that its flow file could not take', async () => {
+        setPing({ networks: ['fsxnet'], minIntervalSeconds: 600, maxAnswers: 1 });
+        const append = mod.flowFileAppendRefs;
+        mod.flowFileAppendRefs = (flowFile, refs, directive, addr, cb) =>
+            cb(new Error('flow file busy'));
+        let result;
+        try {
+            result = await importPacket(
+                writePacket(
+                    HUB,
+                    [
+                        netmail('not referenced', { from: ELSEWHERE }),
+                        netmail('mail after it', { from: ELSEWHERE, toName: 'SysOp' }),
+                    ],
+                    HUB_PASSWORD
+                )
+            );
+        } finally {
+            mod.flowFileAppendRefs = append;
+        }
+        const { err, stats } = result;
+        assert.ok(!err, err && err.message);
+        assert.equal(stats.pingCount, 1);
+        assert.equal(stats.areaSuccess.private_mail, 1, 'the next one is in');
+        assert.equal(warnings(/Failed to send the answer to a PING/).length, 1);
+        assert.deepEqual(outboundPackets(), [], 'no packet left in the outbound');
+        assert.deepEqual(filesUnder(paths.join(root, 'temp')), []);
+
+        //  and it was not charged
+        const asked = netmail('now it works', { from: ELSEWHERE });
+        await importPacket(writePacket(HUB, [asked], HUB_PASSWORD));
+        const out = await readOutbound();
+        assert.equal(out.length, 1);
+        assert.equal(out[0].messages[0].subject, `Pong: ${asked.subject}`);
     });
 
     it('a PING refused for another reason does not count against the node', async () => {

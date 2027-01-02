@@ -1051,6 +1051,15 @@ describe('ftn_bso — requests to the AreaFix robot (#752)', function () {
             assert.equal(stored()[0].subject, 'for a human');
         });
 
+        it('leaves it to the user an alias of the name to itself gives it to', async () => {
+            config.messageNetworks.ftn.netMail = { aliases: { areafix: 'areafix' } };
+            const { err, stats } = await request({ text: '+FSX_GEN\r' });
+            assert.ok(!err, err && err.message);
+            assert.equal(stats.areaFixCount, 0);
+            assert.deepEqual(subscribed(), []);
+            assert.deepEqual(replies(), []);
+        });
+
         it('takes other names when areaFix.names says so', async () => {
             mod.moduleConfig.areaFix = { names: ['Conference Manager'] };
             await request({ toName: 'conference manager' });

@@ -2244,7 +2244,13 @@ function FTNMessageScanTossModule() {
     //  the node it is routed to and reference it from that node's flow file.
     //  The packet's final path is left in |exportOpts.exportedToPath|.
     //
+    //  A packet that was moved but could not be referenced (a busy node, a
+    //  flow file that could not be written) is removed again: in the outbound
+    //  with nothing pointing at it, it would never be sent, and whatever
+    //  tries again writes a packet of its own.
+    //
     this.queueNetMailPacket = function (exportOpts, cb) {
+        let moved = false;
         async.series(
             [
                 function moveToOutgoing(callback) {
@@ -2268,7 +2274,10 @@ function FTNMessageScanTossModule() {
                     return fse.move(
                         exportOpts.pktFileName,
                         exportOpts.exportedToPath,
-                        callback
+                        err => {
+                            moved = !err;
+                            return callback(err);
+                        }
                     );
                 },
                 function prepareFloFile(callback) {
@@ -2289,7 +2298,23 @@ function FTNMessageScanTossModule() {
                     );
                 },
             ],
-            err => cb(err)
+            err => {
+                if (!err || !moved) {
+                    return cb(err);
+                }
+                fs.unlink(exportOpts.exportedToPath, unlinkErr => {
+                    if (unlinkErr && 'ENOENT' !== unlinkErr.code) {
+                        Log.warn(
+                            {
+                                path: exportOpts.exportedToPath,
+                                error: unlinkErr.message,
+                            },
+                            'Could not remove a NetMail packet that was not queued'
+                        );
+                    }
+                    return cb(err);
+                });
+            }
         );
     };
 
@@ -2957,6 +2982,17 @@ function FTNMessageScanTossModule() {
         });
 
         return alias || lookup;
+    };
+
+    //
+    //  Is there a netMail.aliases entry for |name|, whatever it maps to? An
+    //  alias of a name to itself ({ ping: "ping" }) maps to what
+    //  getLocalUserNameFromAlias() gives back for no alias at all.
+    //
+    this.hasNetMailAlias = function (name) {
+        const lookup = String(name).toLowerCase();
+        const aliases = _.get(Config(), 'messageNetworks.ftn.netMail.aliases');
+        return _.some(_.keys(aliases), alias => alias.toLowerCase() === lookup);
     };
 
     this.getAddressesFromNetMailMessage = function (message) {
@@ -9229,10 +9265,7 @@ FTNMessageScanTossModule.prototype.isAreaFixRequest = function (message) {
     if (!areaFix.isRobotName(message.toUserName, this.getAreaFixConfig().names)) {
         return false;
     }
-    //  getLocalUserNameFromAlias() gives the name back, lower case, when no
-    //  alias has it
-    const name = String(message.toUserName);
-    return this.getLocalUserNameFromAlias(name) === name.toLowerCase();
+    return !this.hasNetMailAlias(message.toUserName);
 };
 
 //
@@ -9532,8 +9565,7 @@ FTNMessageScanTossModule.prototype.isPingRequest = function (packetHeader, messa
     if (!ftnPing.isEnabledFor(_.get(this, 'moduleConfig.ping'), networkName)) {
         return false;
     }
-    const name = String(message.toUserName).trim();
-    return this.getLocalUserNameFromAlias(name) === name.toLowerCase();
+    return !this.hasNetMailAlias(String(message.toUserName).trim());
 };
 
 //
@@ -9757,12 +9789,52 @@ FTNMessageScanTossModule.prototype.writePingAnswer = function (what, cb) {
     const { message: request, from, logInfo } = what;
     const config = self.getPingConfig();
 
+    //
+    //  sendPingAnswer()'s try sees only what runs before the first async
+    //  step. What runs after one is guarded here: a throw is an answer that
+    //  failed, logged, and the import goes on. A throw from what cb() set
+    //  going (the import's next step) is not the answer's, and is left alone.
+    //
+    let answered = false;
+    const answer = sent => {
+        answered = true;
+        return cb(sent);
+    };
+    const failed = err => {
+        if (answered) {
+            throw err;
+        }
+        Log.warn(
+            Object.assign({ error: err.message }, logInfo),
+            `Failed to send the answer to a ${what.what}`
+        );
+        return answer(false);
+    };
+    //  |step| for async: a throw before it calls back is its error
+    const guarded =
+        step =>
+        (...args) => {
+            const callback = args.pop();
+            let calledBack = false;
+            try {
+                return step(...args, (...results) => {
+                    calledBack = true;
+                    return callback(...results);
+                });
+            } catch (err) {
+                if (calledBack) {
+                    throw err;
+                }
+                return callback(err);
+            }
+        };
+
     const notAnswered = (reason, level = 'info') => {
         Log[level](
             Object.assign({ reason }, logInfo),
             `${what.what} not answered: ${reason}`
         );
-        return cb(false);
+        return answer(false);
     };
 
     const reason = self.pingNotAnsweredReason(request, from);
@@ -9786,7 +9858,7 @@ FTNMessageScanTossModule.prototype.writePingAnswer = function (what, cb) {
               })
             : from;
 
-    self.getNetMailExportOptions(handTo, { direct }, (err, exportOpts) => {
+    const answerWith = (err, exportOpts) => {
         if (err) {
             return notAnswered(err.message, 'warn');
         }
@@ -9809,6 +9881,13 @@ FTNMessageScanTossModule.prototype.writePingAnswer = function (what, cb) {
             );
         }
 
+        //
+        //  Asked here, charged once the answer is queued: nothing may answer
+        //  in between. That holds because imports run one at a time (the
+        //  eachSeries of importPacketEntries(), and tryImportNow() starting
+        //  none while one runs); answers written alongside an import would
+        //  each be let through, and go over the limits.
+        //
         const limiter = self.getPingLimiter();
         const limiterKey = ftnPing.limiterKeyOf(from);
         const refusal = limiter.refusal(
@@ -9823,7 +9902,7 @@ FTNMessageScanTossModule.prototype.writePingAnswer = function (what, cb) {
         const localAddress = new Address(exportOpts.network.localAddress);
         const msgId = ftnPing.oneLine(_.get(request, 'meta.FtnKludge.MSGID'), 80);
 
-        const answer = new Message({
+        const pong = new Message({
             toUserName: ftnPing.oneLine(request.fromUserName, 35) || 'SysOp',
             fromUserName: ftnPing.answerFromName(
                 _.get(self, 'moduleConfig.ping'),
@@ -9856,7 +9935,36 @@ FTNMessageScanTossModule.prototype.writePingAnswer = function (what, cb) {
             },
         });
 
-        self.prepareMessage(answer, exportOpts);
+        self.prepareMessage(pong, exportOpts);
+
+        const answerSent = err => {
+            if (err) {
+                Log.warn(
+                    Object.assign({ error: err.message }, logInfo),
+                    `Failed to send the answer to a ${what.what}`
+                );
+                //  not counted against anybody, and nothing of it left
+                //  behind: the packet it was written to, when it got
+                //  that far, is still in the temp area (queueNetMailPacket()
+                //  removes one it moved but could not queue)
+                if (!exportOpts.pktFileName) {
+                    return answer(false);
+                }
+                return fs.unlink(exportOpts.pktFileName, () => answer(false));
+            }
+            limiter.charge(limiterKey, config.minIntervalSeconds);
+            Log.info(
+                Object.assign(
+                    {
+                        route: exportOpts.routeAddress.toString(),
+                        network: exportOpts.networkName,
+                    },
+                    logInfo
+                ),
+                `${what.what} answered`
+            );
+            return answer(true);
+        };
 
         async.waterfall(
             [
@@ -9864,42 +9972,30 @@ FTNMessageScanTossModule.prototype.writePingAnswer = function (what, cb) {
                 callback => fse.mkdirs(self.exportTempDir, err => callback(err)),
                 callback =>
                     new ftnMailPacket.Packet().getMessageEntryBuffer(
-                        answer,
+                        pong,
                         exportOpts,
                         callback
                     ),
                 (packed, callback) =>
                     self.writeTransitNetMailPacket(packed, exportOpts, callback),
                 callback => self.queueNetMailPacket(exportOpts, callback),
-            ],
+            ].map(guarded),
             err => {
-                if (err) {
-                    Log.warn(
-                        Object.assign({ error: err.message }, logInfo),
-                        `Failed to send the answer to a ${what.what}`
-                    );
-                    //  not counted against anybody, and nothing of it left
-                    //  behind: the packet it was written to, when it got
-                    //  that far, is still in the temp area
-                    if (!exportOpts.pktFileName) {
-                        return cb(false);
-                    }
-                    return fs.unlink(exportOpts.pktFileName, () => cb(false));
+                try {
+                    return answerSent(err);
+                } catch (thrown) {
+                    return failed(thrown);
                 }
-                limiter.charge(limiterKey, config.minIntervalSeconds);
-                Log.info(
-                    Object.assign(
-                        {
-                            route: exportOpts.routeAddress.toString(),
-                            network: exportOpts.networkName,
-                        },
-                        logInfo
-                    ),
-                    `${what.what} answered`
-                );
-                return cb(true);
             }
         );
+    };
+
+    self.getNetMailExportOptions(handTo, { direct }, (err, exportOpts) => {
+        try {
+            return answerWith(err, exportOpts);
+        } catch (thrown) {
+            return failed(thrown);
+        }
     });
 };
 

@@ -761,6 +761,25 @@ describe('ftn_bso — NetMail in transit (#1463)', function () {
         assert.match(kept[0], /^notpassedon-pkt--/);
     });
 
+    it('leaves no packet in the outbound that its flow file could not take', async () => {
+        const append = mod.flowFileAppendRefs;
+        mod.flowFileAppendRefs = (flowFile, refs, directive, addr, cb) =>
+            cb(new Error('flow file busy'));
+        let result;
+        try {
+            result = await importPacket(
+                writePacket(POINT, [netmail('not referenced', { from: POINT })]),
+                'inbound'
+            );
+        } finally {
+            mod.flowFileAppendRefs = append;
+        }
+        assert.ok(!result.err, result.err && result.err.message);
+        assert.equal(result.stats.transitCount, 0);
+        assert.ok(warned(/not passed on: flow file busy/));
+        assert.deepEqual(outboundPackets(), []);
+    });
+
     it('does not pass on a message that has already been through this system', async () => {
         const m = netmail('loop', { from: POINT });
         m.body = Buffer.concat([
