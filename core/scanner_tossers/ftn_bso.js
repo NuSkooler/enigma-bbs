@@ -10260,15 +10260,25 @@ FTNMessageScanTossModule.prototype.getCarbonCopyDelivery = function (address) {
     );
 
     if (ourNode && isPoint) {
-        const named = Object.keys(_.get(this, 'moduleConfig.nodes') || {}).some(key => {
+        //  the entry the copy is exported with is the one that matches
+        //  |address| best, as getNodeConfigByAddress() finds it, and that
+        //  must be the one naming the point: a wildcard found instead (an
+        //  entry written with a domain |address| does not have is not found)
+        //  would lend the point its packetPassword
+        const nodes = _.get(this, 'moduleConfig.nodes') || {};
+        const names = key => {
             const entry = /[*?]/.test(key) ? undefined : Address.fromString(key);
-            return entry && carbonCopy.sameAddress(entry, address);
-        });
-        return named
-            ? { handTo: address, direct: true }
-            : {
-                  error: 'a point of this system needs a "nodes" entry that names it',
-              };
+            return !!entry && carbonCopy.sameAddress(entry, address);
+        };
+        const best = Address.findBestPatternMatch(nodes, address);
+        if (best && names(best.pattern)) {
+            return { handTo: address, direct: true };
+        }
+        return {
+            error: Object.keys(nodes).some(names)
+                ? `the "nodes" entry that names the point is not the one that matches "${address.toString()}" best: write "copyTo" as that entry is written, domain included`
+                : 'a point of this system needs a "nodes" entry that names it',
+        };
     }
 
     const handTo = isPoint
@@ -10412,13 +10422,15 @@ FTNMessageScanTossModule.prototype.logCarbonCopyDiagnostics = function () {
                 `NetMail carbon copy: ${rules.length} rule(s) in use`
             );
 
-            _.uniqBy(rules, rule => rule.to).forEach(rule => {
-                User.getUserIdAndName(rule.to, err => {
+            //  by |to| as written: the user database folds the case of
+            //  ASCII letters only, so "émile" would not find "Émile"
+            _.uniqBy(rules, rule => rule.toName).forEach(rule => {
+                User.getUserIdAndName(rule.toName, err => {
                     //  only when told nobody has the name: a lookup that
                     //  failed says nothing about the rule
                     if (err && ErrorCodes.DoesNotExist === err.code) {
                         Log.warn(
-                            { rule: rule.index + 1, to: rule.to },
+                            { rule: rule.index + 1, to: rule.toName },
                             `netMail.carbonCopy rule ${rule.index + 1}: "to" is not the user name of anybody, so nothing is copied for it`
                         );
                     }

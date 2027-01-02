@@ -51,9 +51,11 @@ function sameAddress(a, b) {
 //  The rules of |config| (messageNetworks.ftn.netMail.carbonCopy) that can
 //  be read, and what is wrong with the others.
 //
-//  Returns { rules: [ { index, to, network, copyTo, skipFrom } ], problems:
-//  [ { index, reason } ] } where |to| and |skipFrom| are lower case, |copyTo|
-//  is an Address and |network| is undefined when the rule names none.
+//  Returns { rules: [ { index, to, toName, network, copyTo, skipFrom } ],
+//  problems: [ { index, reason } ] } where |to| and |skipFrom| are lower
+//  case, |toName| is |to| as written (for a lookup in the user database,
+//  whose NOCASE folds only ASCII letters), |copyTo| is an Address and
+//  |network| is undefined when the rule names none.
 //
 function readRules(config) {
     const rules = [];
@@ -110,6 +112,7 @@ function readRules(config) {
         rules.push({
             index,
             to: entry.to.trim().toLowerCase(),
+            toName: entry.to.trim(),
             network: isNonEmptyString(entry.network) ? entry.network.trim() : undefined,
             copyTo,
             skipFrom: skipFrom.map(name => name.trim().toLowerCase()).filter(Boolean),
