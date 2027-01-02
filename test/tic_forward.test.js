@@ -57,6 +57,12 @@ describe('TIC forwarding decisions', () => {
             ?.reason;
 
     describe('selectDownlinks', () => {
+        it('fills in the zone of a 2D downlink', async () => {
+            const info = await parse(['Area FSX_GEN', 'From 21:1/100']);
+            const { candidates } = select(info, ['1/200']);
+            assert.deepEqual(names(candidates), ['21:1/200']);
+        });
+
         it('forwards to a downlink that has not seen the file', async () => {
             const info = await parse([
                 'Area FSX_GEN',

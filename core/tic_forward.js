@@ -164,7 +164,8 @@ function selectDownlinks({ ticFileInfo, downlinks, ourAddresses, defaultZone }) 
             return skip(SkipReasons.IsOrigin);
         }
 
-        candidates.push(addr);
+        //  a 2D entry must not reach the TIC "To" as "undefined:1/300"
+        candidates.push(withZone(addr, options));
     });
 
     return { candidates, skipped };
